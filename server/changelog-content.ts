@@ -15,6 +15,20 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.118",
+    "date": "2026-12-14",
+    "items": [
+      {
+        "category": "feature",
+        "text": "小应用数据桥新增实时变更订阅（window.notes.onChange 与 db.onChange）：成员工作区复用既有 WebSocket 实时同步、公开分享页经同源 SSE 推送，数据源变动后自动触发页面更新，无需手动轮询。"
+      },
+      {
+        "category": "fix",
+        "text": "修复小应用宿主桥在工作区页面更新时被重复重建的问题，保持数据连接与实时订阅稳定。"
+      }
+    ]
+  },
+  {
     "version": "0.1.117",
     "date": "2026-12-14",
     "items": [
