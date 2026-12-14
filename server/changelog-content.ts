@@ -15,6 +15,20 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.119",
+    "date": "2026-12-14",
+    "items": [
+      {
+        "category": "feature",
+        "text": "小应用新增服务端受控外部 HTTP 连接（window.notes.fetch）与声明式定时采集写库：支持在应用管理面板或 CLI 配置基址白名单、服务端密钥头、公开分享缓存限流及定时 JSON 增量同步，写入数据库后自动经 window.notes.onChange 实时推送至成员页与公开分享页。"
+      },
+      {
+        "category": "improvement",
+        "text": "新增 CLI 命令 app-conn* / app-fetch / app-sync*，放行 app-check 对 window.notes.fetch 的静态校验，并更新 SKILL.md 小应用微应用设计指南。"
+      }
+    ]
+  },
+  {
     "version": "0.1.118",
     "date": "2026-12-14",
     "items": [
