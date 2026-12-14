@@ -4,6 +4,7 @@ import type { NotePage } from "../../core/types";
 import { APP_SOURCE_BUDGET_BYTES } from "../../core/artifact";
 import { isPageFullWidth } from "../../core/workspace-state";
 import { AppSurface } from "./AppSurface";
+import { AppConnectionsTab } from "./AppConnectionsTab";
 import { Select } from "../../components/Select";
 import { usePages } from "../../app/workspace-store";
 import { useWorkspace } from "../../app/workspace-context";
@@ -22,7 +23,7 @@ interface Props {
   onToggleFullscreen?: () => void;
 }
 
-type SheetTab = "data" | "code" | "general";
+type SheetTab = "data" | "connections" | "code" | "general";
 
 const KB = 1024;
 const sizeLabel = (bytes: number) => `${Math.round(bytes / KB)} KB`;
@@ -176,6 +177,7 @@ export function AppPage({ page, fullscreen = false, onToggleFullscreen }: Props)
           <header className="app-sheet__head">
             <div className="seg seg--compact" role="tablist">
               <button type="button" role="tab" aria-selected={sheet === "data"} className={sheet === "data" ? "is-on" : ""} onClick={() => openSheet("data")}>数据源</button>
+              <button type="button" role="tab" aria-selected={sheet === "connections"} className={sheet === "connections" ? "is-on" : ""} onClick={() => openSheet("connections")}>连接与定时</button>
               <button type="button" role="tab" aria-selected={sheet === "code"} className={sheet === "code" ? "is-on" : ""} onClick={() => openSheet("code")}>源码</button>
               <button type="button" role="tab" aria-selected={sheet === "general"} className={sheet === "general" ? "is-on" : ""} onClick={() => openSheet("general")}>通用</button>
             </div>
@@ -256,6 +258,10 @@ export function AppPage({ page, fullscreen = false, onToggleFullscreen }: Props)
                 ) : null}
               </div>
             </div>
+          )}
+
+          {sheet === "connections" && (
+            <AppConnectionsTab appPageId={page.id} editable={editable} pages={pages} />
           )}
 
           {sheet === "code" && (

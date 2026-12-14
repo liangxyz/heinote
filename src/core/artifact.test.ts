@@ -45,4 +45,10 @@ describe("appDocument", () => {
     expect(doc).toContain("onChange: (fn) => subscribeChange(fn)");
     expect(doc).toContain('new CustomEvent("notes:change"');
   });
+
+  it("wires window.notes.fetch and connections in APP_SHIM", () => {
+    const doc = appDocument("<html><body>x</body></html>", "light");
+    expect(doc).toContain("window.notes.connections =");
+    expect(doc).toContain('call("net.fetch"');
+  });
 });

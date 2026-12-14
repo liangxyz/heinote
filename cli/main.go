@@ -346,6 +346,82 @@ func init() {
 		requireToken: true,
 		run:          cmdEnable,
 	})
+	register("app-conn", commandSpec{
+		group:        "页面与搜索",
+		usage:        "heinote app-conn <app_id>",
+		help:         "列出小应用已配置的外部 HTTP 连接（不回显密钥头值）",
+		requireToken: true,
+		run:          cmdAppConnList,
+	})
+	register("app-conn-set", commandSpec{
+		group: "页面与搜索",
+		usage: "heinote app-conn-set <app_id> <name> --base-url URL [--methods GET,POST] [--header K:V] [--allow-public] [--cache SEC]",
+		help:  "为小应用创建或更新受控外部 HTTP 连接（供 window.notes.fetch 与定时采集使用）",
+		flags: []flagSpec{
+			{name: "base-url", valueName: "URL", help: "允许访问的基址 URL（必填）"},
+			{name: "methods", valueName: "LIST", help: "允许的 HTTP 方法，逗号分隔，默认 GET"},
+			{name: "header", valueName: "K:V", multi: true, help: "服务端自动注入的请求头（可重复，保存后永不回显）"},
+			{name: "clear-headers", isBool: true, help: "清空已保存的服务端请求头"},
+			{name: "allow-public", isBool: true, help: "允许公开分享访客调用此连接"},
+			{name: "no-allow-public", isBool: true, help: "禁止公开分享访客调用此连接"},
+			{name: "cache", valueName: "SECONDS", help: "GET 响应服务端缓存秒数（0-86400）"},
+			{name: "timeout", valueName: "MS", help: "上游请求超时毫秒数（1000-30000）"},
+		},
+		requireToken: true,
+		run:          cmdAppConnSet,
+	})
+	register("app-conn-delete", commandSpec{
+		group:        "页面与搜索",
+		usage:        "heinote app-conn-delete <app_id> <name>",
+		help:         "删除小应用的指定外部 HTTP 连接",
+		requireToken: true,
+		run:          cmdAppConnDelete,
+	})
+	register("app-fetch", commandSpec{
+		group: "页面与搜索",
+		usage: "heinote app-fetch <app_id> <name> [--path PATH] [--method GET] [--header K:V] [--body JSON|STR]",
+		help:  "通过小应用的受控连接由服务端代发一次 HTTP 请求（可用于调试验证）",
+		flags: []flagSpec{
+			{name: "path", valueName: "PATH", help: "相对于连接基址的路径与查询串"},
+			{name: "method", valueName: "METHOD", help: "HTTP 方法，默认 GET"},
+			{name: "header", valueName: "K:V", multi: true, help: "附加非敏感请求头"},
+			{name: "body", valueName: "JSON|STR", help: "请求体（POST/PUT/PATCH）"},
+		},
+		requireToken: true,
+		run:          cmdAppFetch,
+	})
+	register("app-sync", commandSpec{
+		group:        "页面与搜索",
+		usage:        "heinote app-sync <app_id>",
+		help:         "列出小应用的服务端定时采集任务及最近执行状态",
+		requireToken: true,
+		run:          cmdAppSyncList,
+	})
+	register("app-sync-set", commandSpec{
+		group: "页面与搜索",
+		usage: "heinote app-sync-set <app_id> --data <JSON|FILE|-> [--job-id ID]",
+		help:  "创建或更新小应用的定时采集任务（定时拉取 JSON 并增量写入绑定数据库）",
+		flags: []flagSpec{
+			{name: "data", valueName: "JSON|FILE|-", help: "任务配置 JSON（name/connectionName/path/databaseId/mapping/intervalMinutes）"},
+			{name: "job-id", valueName: "ID", help: "指定已有任务 ID 时执行增量更新（PATCH）"},
+		},
+		requireToken: true,
+		run:          cmdAppSyncSet,
+	})
+	register("app-sync-delete", commandSpec{
+		group:        "页面与搜索",
+		usage:        "heinote app-sync-delete <app_id> <job_id>",
+		help:         "删除小应用的指定定时采集任务",
+		requireToken: true,
+		run:          cmdAppSyncDelete,
+	})
+	register("app-sync-run", commandSpec{
+		group:        "页面与搜索",
+		usage:        "heinote app-sync-run <app_id> <job_id>",
+		help:         "立即执行一次小应用定时采集任务并返回同步摘要",
+		requireToken: true,
+		run:          cmdAppSyncRun,
+	})
 	register("app-check", commandSpec{
 		group: "页面与搜索",
 		usage: "heinote app-check [file|-] [--app ID] [--db ID[:r|w|rw]] [--mock JSON|FILE] [--themes light,dark] [--viewport WxH] [--mobile] [--wait-ms N] [--screenshots DIR | --no-screenshots] [--static-only] [--allow-write] [--browser PATH]",

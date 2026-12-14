@@ -66,6 +66,7 @@ export const APP_SHIM = `(() => {
        *  no answer, so end them instead of leaving them pending. */
       for (const [id, waiter] of pending) { pending.delete(id); waiter.reject(Object.assign(new Error("小应用已重新启动。"), { code: "restarted" })); }
       window.notes.databases = (msg.databases || []).map(bind);
+      window.notes.connections = Array.isArray(msg.connections) ? msg.connections : [];
       window.notes.preview = msg.preview === true;
       window.notes.public = msg.public === true;
       window.dispatchEvent(new Event("notes:ready"));
@@ -88,12 +89,25 @@ export const APP_SHIM = `(() => {
   });
   window.notes = {
     databases: [],
+    connections: [],
     preview: false,
     /* Set by the public reader's init: no databases follow, and calls
      *  made against the empty list stay errors — the app must degrade. */
     public: false,
     ready: () => new Promise((resolve) => init ? resolve(init) : window.addEventListener("notes:ready", () => resolve(init), { once: true })),
     onChange: (fn) => subscribeChange(fn),
+    fetch: (connection, options) => {
+      if (typeof connection !== "string" || !connection)
+        throw Object.assign(new Error("fetch 需要连接名。"), { code: "bad_request" });
+      const opts = isObject(options) ? options : {};
+      return call("net.fetch", {
+        connection,
+        path: typeof opts.path === "string" ? opts.path : "",
+        method: typeof opts.method === "string" ? opts.method.toUpperCase() : "GET",
+        ...(isObject(opts.headers) ? { headers: opts.headers } : {}),
+        ...(opts.body !== undefined ? { body: opts.body } : {}),
+      });
+    },
   };
   window.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) {
@@ -134,11 +148,19 @@ export interface BoundDb extends AppBinding {
   title: string;
 }
 
+/** Public-safe metadata for an authorized server-side HTTP connection. */
+export interface BoundConnection {
+  name: string;
+  methods: string[];
+  allowPublic?: boolean;
+  cacheSeconds?: number;
+}
+
 /** `call` carries the app's arguments; `db` names the bound database,
  *  defaulting to the first one when the app binds exactly one. `requestId`
  *  makes a write idempotent; reads never need it. */
 export type AppMsg =
-  | { t: "init"; instance: string; databases: BoundDb[]; preview?: boolean; public?: boolean }
+  | { t: "init"; instance: string; databases: BoundDb[]; connections?: BoundConnection[]; preview?: boolean; public?: boolean }
   | { t: "change"; instance: string; databaseId: string; at: number }
   | { t: "call"; instance: string; id: string; requestId?: string; op: string; args: Record<string, unknown> }
   | { t: "result"; instance: string; id: string; ok: true; data: unknown }
@@ -146,9 +168,9 @@ export type AppMsg =
   | { t: "diag"; kind: "error" | "unhandledrejection" | "csp"; message: string; line?: number };
 
 /** Every message the shim sends is one of these ops. `rows.list` reads all
- *  rows unfiltered; `rows.update` rewrites one row; rows leave by page
- *  archive, not by the bridge. */
-export type AppOp = "schema" | "rows.list" | "rows.query" | "rows.create" | "rows.update";
+ *  rows unfiltered; `rows.update` rewrites one row; `net.fetch` proxies
+ *  through an authorized server-side connection. */
+export type AppOp = "schema" | "rows.list" | "rows.query" | "rows.create" | "rows.update" | "net.fetch";
 
 /** The source with the bridge shim and the CSP injected. If it names a
  *  `<head>`, the tags go inside it; otherwise they lead the document.

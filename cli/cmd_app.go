@@ -73,6 +73,7 @@ const appProductionShim = `(() => {
       instance = msg.instance; init = msg;
       for (const [id, waiter] of pending) { pending.delete(id); waiter.reject(Object.assign(new Error("小应用已重新启动。"), { code: "restarted" })); }
       window.notes.databases = (msg.databases || []).map(bind);
+      window.notes.connections = Array.isArray(msg.connections) ? msg.connections : [];
       window.notes.preview = msg.preview === true;
       window.notes.public = msg.public === true;
       window.dispatchEvent(new Event("notes:ready"));
@@ -95,10 +96,23 @@ const appProductionShim = `(() => {
   });
   window.notes = {
     databases: [],
+    connections: [],
     preview: false,
     public: false,
     ready: () => new Promise((resolve) => init ? resolve(init) : window.addEventListener("notes:ready", () => resolve(init), { once: true })),
     onChange: (fn) => subscribeChange(fn),
+    fetch: (connection, options) => {
+      if (typeof connection !== "string" || !connection)
+        throw Object.assign(new Error("fetch 需要连接名。"), { code: "bad_request" });
+      const opts = isObject(options) ? options : {};
+      return call("net.fetch", {
+        connection,
+        path: typeof opts.path === "string" ? opts.path : "",
+        method: typeof opts.method === "string" ? opts.method.toUpperCase() : "GET",
+        ...(isObject(opts.headers) ? { headers: opts.headers } : {}),
+        ...(opts.body !== undefined ? { body: opts.body } : {}),
+      });
+    },
   };
   window.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) {
@@ -419,12 +433,19 @@ func analyzeAppHTML(source string, hasBindings bool) appStaticReport {
 
 		jsCode := maskJSComments(body)
 		for _, m := range reJSNetworkCall.FindAllStringIndex(jsCode, -1) {
+			matched := strings.TrimSpace(jsCode[m[0]:m[1]])
+			if strings.HasPrefix(matched, "fetch") {
+				prefix := strings.TrimRight(jsCode[:m[0]], " \t\r\n")
+				if strings.HasSuffix(prefix, "notes.") || strings.HasSuffix(prefix, "notes?.") {
+					continue
+				}
+			}
 			report.Errors = append(report.Errors, appStaticIssue{
 				Severity: "error",
 				Code:     "csp_network_api",
 				Line:     lineNumberAt(masked, bodyStartOffset+m[0]),
-				Message:  fmt.Sprintf("检测到网络请求调用 %q，小应用 CSP (default-src 'none') 禁止外联网络。", strings.TrimSpace(jsCode[m[0]:m[1]])),
-				Hint:     "读写小黑笔记数据请使用 window.notes 桥接，不要直接发网络请求。",
+				Message:  fmt.Sprintf("检测到直接网络请求调用 %q，小应用 CSP (default-src 'none') 禁止浏览器直连外网。", matched),
+				Hint:     "读写小黑笔记数据请使用 window.notes.databases；调用外部 HTTP 接口请在应用管理配置连接并改用 window.notes.fetch(connectionName, { path, method, body })。",
 			})
 		}
 		for _, m := range reJSStorageCall.FindAllStringIndex(jsCode, -1) {

@@ -1,4 +1,4 @@
-import type { AppMsg, BoundDb } from "../../core/artifact";
+import type { AppMsg, BoundConnection, BoundDb } from "../../core/artifact";
 import { uuid } from "../../core/ids";
 import { api, ApiError } from "../account/api";
 
@@ -53,9 +53,9 @@ export class PublicBridge {
     const runInstance = uuid();
     this.instance = runInstance;
     const base = `/api/public/${encodeURIComponent(this.shareToken)}/apps/${encodeURIComponent(this.appPageId)}`;
-    const { databases } = await api<{ databases: BoundDb[] }>(base);
+    const { databases, connections = [] } = await api<{ databases: BoundDb[]; connections?: BoundConnection[] }>(base);
     if (this.instance !== runInstance || !this.frame?.contentWindow) return;
-    this.frame.contentWindow.postMessage({ t: "init", instance: this.instance, databases, public: true } satisfies AppMsg, "*");
+    this.frame.contentWindow.postMessage({ t: "init", instance: this.instance, databases, connections, public: true } satisfies AppMsg, "*");
     if (databases.length > 0 && typeof EventSource !== "undefined") {
       const es = new EventSource(`${base}/events`);
       es.addEventListener("change", (event) => {
@@ -97,6 +97,20 @@ export class PublicBridge {
   }
 
   private async dispatch(msg: Extract<AppMsg, { t: "call" }>): Promise<unknown> {
+    if (msg.op === "net.fetch") {
+      const base = `/api/public/${encodeURIComponent(this.shareToken)}/apps/${encodeURIComponent(this.appPageId)}/fetch`;
+      const args = (msg.args && typeof msg.args === "object" ? msg.args : {}) as Record<string, unknown>;
+      return api(base, {
+        method: "POST",
+        body: JSON.stringify({
+          connection: args.connection,
+          path: typeof args.path === "string" ? args.path : "",
+          method: typeof args.method === "string" ? args.method : "GET",
+          ...(args.headers && typeof args.headers === "object" ? { headers: args.headers } : {}),
+          ...(args.body !== undefined ? { body: args.body } : {}),
+        }),
+      });
+    }
     const base = `/api/public/${encodeURIComponent(this.shareToken)}/apps/${encodeURIComponent(this.appPageId)}/data`;
     const body = { op: msg.op, args: msg.args ?? {}, ...(msg.requestId ? { requestId: msg.requestId } : {}) };
     return api(base, { method: "POST", body: JSON.stringify(body) });

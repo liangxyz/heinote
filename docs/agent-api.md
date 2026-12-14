@@ -253,18 +253,40 @@ POST /api/v1/pages/:id/copy
 
 | 属性 / 方法 | 返回 / 说明 |
 | --- | --- |
-| `window.notes.ready()` | 返回 `Promise<{ instance, databases, preview?, public? }>`；必须等待其 resolve（或监听 `notes:ready` 事件）后再调用绑定数据库 |
+| `window.notes.ready()` | 返回 `Promise<{ instance, databases, connections?, preview?, public? }>`；必须等待其 resolve（或监听 `notes:ready` 事件）后再调用绑定数据库或连接 |
 | `window.notes.databases` | 已绑定数据源数组，每项包含 `{ id, title, read, write, schema(), onChange(fn), rows }` |
-| `window.notes.preview` | 布尔值；草稿预览或只读调试时为 `true`，此时所有写入操作会返回 `code: "preview"` |
+| `window.notes.connections` | 已授权外部 HTTP 连接摘要数组（仅含 `{ name, methods, allowPublic?, cacheSeconds? }`，绝不含凭证头值） |
+| `window.notes.preview` | 布尔值；草稿预览或只读调试时为 `true`，此时数据库写入与非 GET/HEAD 外部请求会返回 `code: "preview"` |
 | `window.notes.public` | 布尔值；公开分享页面运行时为 `true` |
 | `window.notes.onChange(fn)` | 订阅任意已绑定数据源的实时变更；回调接收 `{ databaseId, at }`，返回取消订阅函数 `() => void`。同时在 `window` 上派发 `notes:change` 自定义事件。成员页复用现有 WebSocket 实时同步，公开分享页经同源 SSE 推送，批量写入自动约 120ms 合并防抖 |
+| `window.notes.fetch(name, opts?)` | 通过小黑服务端代发受控 HTTP 请求（绕过 iframe CSP 与浏览器 CORS、服务端自动注入密钥头）；`opts` 支持 `{ path?, method?, headers?, body? }`，返回 `Promise<{ ok, status, statusText, headers, body, json, cached, fetchedAt }>` |
 | `db.onChange(fn)` | 仅订阅当前数据库 `db.id` 的实时变更；回调接收 `{ databaseId, at }`，返回取消订阅函数 `() => void` |
 | `db.schema()` | 返回 `Promise<{ id, title, revision, properties, views }>` |
 | `db.rows.list(args?)` / `db.rows.query(args?)` | 可选 `{ viewId?, filter?, filters?, sorts?, query?, offset?, limit? }`；返回 `{ databaseId, revision, rows: [{ id, title, revision, values, ... }], total, hasMore, nextOffset }` |
 | `db.rows.create(args)` | 必填 `requestId`，可选 `title`/`text`/`properties`/`propertyFiles`；返回新行 DTO |
 | `db.rows.update(args)` | 必填 `requestId`、`rowId`、`baseRevision`（来自 `rows.list`/`rows.query`），可选 `title`/`properties`/`propertyFiles`；返回更新后行 DTO |
 
-常见桥接错误码（挂载在 `Error.code`）：`not_ready`（尚未收到 `init`）、`bad_request`（缺必填参数）、`forbidden`（未绑定或缺少读/写权限）、`preview`（预览只读禁写）、`restarted`（容器重启）、`409`（`baseRevision` 冲突）。运行时同步错误、未处理 Promise 拒绝与 CSP 拦截会自动通过桥接上报给宿主页面显示。
+常见桥接错误码（挂载在 `Error.code`）：`not_ready`（尚未收到 `init`）、`bad_request`（缺必填参数）、`forbidden`（未绑定、缺少权限、方法不允许或未对公开分享开放）、`preview`（预览只读禁写）、`restarted`（容器重启）、`409`（`baseRevision` 冲突）。运行时同步错误、未处理 Promise 拒绝与 CSP 拦截会自动通过桥接上报给宿主页面显示。
+
+#### 小应用外部连接与定时采集接口
+
+小应用支持在服务端声明受控外部 HTTP 连接与声明式定时采集任务，使小应用可以安全调用外部 API、向外发请求，并按固定间隔把外部 JSON 增量写入绑定数据库（配合 `window.notes.onChange` 实现全链路实时刷新）：
+
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| GET | `/pages/:id/connections` | 列出小应用已配置的外部连接摘要（返回 `headerKeys`，绝不回显密钥头值） |
+| PUT | `/pages/:id/connections/:name` | 创建或更新外部连接（`{ baseUrl, methods?, headers?, allowPublic?, cacheSeconds?, timeoutMs? }`；更新时省略 `headers` 保留原密钥，传 `{}` 清空） |
+| DELETE | `/pages/:id/connections/:name` | 删除指定外部连接并清空其响应缓存 |
+| POST | `/pages/:id/connections/:name/fetch` | 由服务端代发一次受控 HTTP 请求（`{ path?, method?, headers?, body? }`），受路径前缀校验、SSRF/DNS 防护与 `redirect: "manual"` 保护 |
+| GET | `/pages/:id/sync-jobs` | 列出小应用的定时采集任务及最近执行状态（`lastRunAt`/`lastStatus`/`lastSummary`/`lastError`/`nextRunAt`） |
+| POST | `/pages/:id/sync-jobs` | 创建定时采集任务（`{ name, connectionName, path?, method?, body?, databaseId, mapping, intervalMinutes?, enabled? }`） |
+| PATCH | `/pages/:id/sync-jobs/:jobId` | 修改定时采集任务配置或启停状态 |
+| DELETE | `/pages/:id/sync-jobs/:jobId` | 删除指定定时采集任务 |
+| POST | `/pages/:id/sync-jobs/:jobId/run` | 立即手动触发一次采集并返回执行结果摘要 |
+
+安全边界：连接凭证仅存于服务端 `app_connections` 表，不进入 `records`、WebSocket 同步、公开分享或工作区导出；请求 `path` 严格限制在 `baseUrl` 同源与路径前缀内；内网/本机地址默认由 SSRF 防护拦截（沿用管理员 `webhookAllowPrivateNet` 开关）；公开分享默认禁止调用外部连接，仅当显式设置 `allowPublic: true` 时放行（建议同时配置 `cacheSeconds`）。
+
+`mapping` 字段结构：`{ itemsPath?, keyPath?, keyProp?, titlePath?, fields: { "<dbPropId>": "<json.dot.path>" }, pruneMissing? }`。服务端使用安全点路径提取 JSON（拒绝原型链键），当配置 `keyPath` + `keyProp` 时执行增量 Upsert，设 `pruneMissing: true` 会将上游已消失的条目自动移入回收站。
 
 本地开发与验收优先使用 `heinote app-check <file.html>`（静态体检 + 本机无头浏览器 1:1 沙箱运行、抓报错/CSP/数据桥并输出浅/深色截图）与 `heinote app-dev <file.html>`（免登录本地 1:1 沙箱宿主，支持 `--app`/`--db` 代理真实数据库或 `--mock` 离线模拟）。
 

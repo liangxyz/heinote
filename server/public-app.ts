@@ -7,6 +7,10 @@ import { fail, type Actor, type Store } from "./store.ts";
 import { BoundedRateLimiter, clientIpFromRequest } from "./rate-limit.ts";
 import { activePage, mutation } from "./mutation.ts";
 import {
+  appFetchInputSchema,
+  type AppConnectionsService,
+} from "./app-connections.ts";
+import {
   checkFilter, checkFilters, checkRevision, checkSorts, commit, createPage, createRowSchema, database, pagePatch,
   relationPeers, rowDto, rowPatch, updateRowSchema,
   type Database,
@@ -53,22 +57,51 @@ const MAX_PUBLIC_APP_STREAMS_GLOBAL = 200;
 const PUBLIC_APP_CHANGE_COALESCE_MS = 120;
 const PUBLIC_APP_HEARTBEAT_MS = 25_000;
 
-export function attachPublicApp(app: Express, store: Store): PublicAppHandle {
+export function attachPublicApp(app: Express, store: Store, appConnections?: AppConnectionsService): PublicAppHandle {
   const readLimiter = new BoundedRateLimiter({ windowMs: 60_000, max: 120 });
   const writeLimiter = new BoundedRateLimiter({ windowMs: 60_000, max: 20 });
   const activeCleanups = new Set<() => void>();
   const streamsByIp = new Map<string, number>();
 
-  /* The bridge's open handshake: the app's bound databases, titles and
-   *  flags only — the binding list itself stays off the share payload. */
+  /* The bridge's open handshake: the app's bound databases and public-enabled
+   *  connections (metadata only — never secret headers or baseUrl credentials). */
   app.get("/api/public/:token/apps/:appId", (req: Request, res: Response) => {
     readLimiter.consume(clientIpFromRequest(req));
-    const { owner, app, bindings } = sharedApp(store, String(req.params.token), String(req.params.appId));
-    if (!app.app?.enabled) fail(404, "小应用尚未启用。", "not_found");
-    res.json({ databases: bindings.map((binding) => ({
-      ...binding,
-      title: store.page(owner, binding.id)?.page?.title ?? binding.id,
-    })) });
+    const { owner, app: appPage, bindings } = sharedApp(store, String(req.params.token), String(req.params.appId));
+    if (!appPage.app?.enabled) fail(404, "小应用尚未启用。", "not_found");
+    const appScope = store.page(owner, appPage.id)?.scope;
+    const connections = appConnections && appScope ? appConnections.listPublicConnections(appPage.id, appScope) : [];
+    res.json({
+      databases: bindings.map((binding) => ({
+        ...binding,
+        title: store.page(owner, binding.id)?.page?.title ?? binding.id,
+      })),
+      connections,
+    });
+  });
+
+  app.post("/api/public/:token/apps/:appId/fetch", async (req: Request, res: Response, next) => {
+    try {
+      if (!appConnections) fail(404, "外部连接代理未启用。", "not_found");
+      const raw = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
+      const connectionName = safeKey.parse(raw.connection);
+      const { connection: _c, ...rest } = raw;
+      const input = appFetchInputSchema.parse(rest);
+      const ip = clientIpFromRequest(req);
+      if (input.method !== "GET" && input.method !== "HEAD") {
+        writeLimiter.consume(ip, "外部写入请求过于频繁，请稍后再试。");
+      } else {
+        readLimiter.consume(ip);
+      }
+      const { owner, app: appPage } = sharedApp(store, String(req.params.token), String(req.params.appId));
+      if (!appPage.app?.enabled) fail(404, "小应用尚未启用。", "not_found");
+      const appScope = store.page(owner, appPage.id)?.scope;
+      if (!appScope) fail(404, "小应用不存在。", "not_found");
+      const result = await appConnections.fetchForApp(appPage.id, appScope, connectionName, input, { isPublic: true });
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
   });
 
   /* Live change stream for a public app's bound databases. Only emits

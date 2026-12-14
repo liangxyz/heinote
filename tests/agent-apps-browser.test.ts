@@ -452,3 +452,156 @@ test("window.notes.onChange pushes live database updates in member workspace and
 
   await guest.close();
 });
+
+test("window.notes.fetch proxies external HTTP requests with server secrets and sync jobs push live onChange updates", async ({ page, browser }) => {
+  const { createServer } = await import("node:http");
+  let upstreamCount = 1;
+  const upstream = createServer((req, res) => {
+    if (req.url?.startsWith("/v1/ping")) {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true, secretSeen: req.headers["x-svc-token"] === "top-secret", method: req.method }));
+      return;
+    }
+    if (req.url?.startsWith("/v1/feed")) {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        items: Array.from({ length: upstreamCount }, (_, idx) => ({ id: `k-${idx + 1}`, name: `外部项${idx + 1}` })),
+      }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", () => resolve()));
+  const addr = upstream.address();
+  const upstreamUrl = `http://127.0.0.1:${typeof addr === "object" && addr ? addr.port : 0}`;
+
+  const MICROSERVICE_APP = `<!doctype html><html><body>
+  <div id="fetch-out">pending</div>
+  <div id="sync-out">init</div>
+  <button id="call-btn">调用外部接口</button>
+  <script>
+    async function loadRows(db) {
+      const res = await db.rows.list({ limit: 50 });
+      document.getElementById("sync-out").textContent = "synced:" + res.total + ":" + res.rows.map((r) => r.title).sort().join(",");
+    }
+    window.notes.ready().then(async () => {
+      const db = window.notes.databases[0];
+      await loadRows(db);
+      db.onChange(() => loadRows(db));
+      document.getElementById("call-btn").addEventListener("click", async () => {
+        const r = await window.notes.fetch("svc", { path: "ping", method: "GET" });
+        document.getElementById("fetch-out").textContent = "ok:" + r.json.ok + ":secret:" + r.json.secretSeen;
+      });
+    });
+  </script></body></html>`;
+
+  try {
+    // Enable private-net outbound for loopback upstream test via site admin (`appmaker` from test 1, or register if running solo).
+    const adminLogin = await fetch(`${server.url}/api/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ handle: "appmaker", password }),
+    });
+    let adminCookie = adminLogin.headers.get("set-cookie")?.split(";")[0] ?? "";
+    if (!adminCookie) {
+      await register(page, "microappuser");
+      const enablePriv = await page.request.patch(`${server.url}/api/admin/settings`, {
+        data: { webhookAllowPrivateNet: true },
+      });
+      expect(enablePriv.status()).toBe(200);
+    } else {
+      const enablePriv = await fetch(`${server.url}/api/admin/settings`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json", cookie: adminCookie },
+        body: JSON.stringify({ webhookAllowPrivateNet: true }),
+      });
+      expect(enablePriv.status).toBe(200);
+      await register(page, "microappuser");
+    }
+
+    await page.getByRole("button", { name: "设置", exact: true }).click();
+    const token = await createToken(page, "微服务 Agent", "write");
+    await page.getByRole("button", { name: "关闭设置", exact: true }).click();
+
+    const db = await agent(token, "POST", "/api/v1/databases", {
+      requestId: "ms-db-1",
+      title: "外部同步库",
+      database: { title_name: "名称", properties: [{ id: "ext_id", name: "外部ID", type: "text" }] },
+    });
+    expect(db.status).toBe(201);
+
+    const app = await agent(token, "POST", "/api/v1/pages", { kind: "app", title: "微服务小应用" });
+    expect(app.status).toBe(201);
+    const drafted = await agent(token, "PATCH", `/api/v1/pages/${app.body.id}`, {
+      baseRevision: app.body.revision,
+      app: { draft: MICROSERVICE_APP, databases: [{ id: db.body.id, read: true, write: false }] },
+    });
+    expect(drafted.status).toBe(200);
+    const enabled = await agent(token, "POST", `/api/v1/pages/${app.body.id}/enable`, {
+      requestId: "ms-enable-1",
+      baseRevision: drafted.body.revision,
+    });
+    expect(enabled.status).toBe(200);
+
+    const conn = await agent(token, "PUT", `/api/v1/pages/${app.body.id}/connections/svc`, {
+      baseUrl: `${upstreamUrl}/v1/`,
+      methods: ["GET"],
+      headers: { "X-Svc-Token": "top-secret" },
+      allowPublic: true,
+      cacheSeconds: 30,
+    });
+    expect(conn.status).toBe(201);
+
+    const job = await agent(token, "POST", `/api/v1/pages/${app.body.id}/sync-jobs`, {
+      name: "拉取 Feed",
+      connectionName: "svc",
+      path: "feed",
+      method: "GET",
+      databaseId: db.body.id,
+      intervalMinutes: 5,
+      mapping: {
+        itemsPath: "items",
+        keyPath: "id",
+        keyProp: "ext_id",
+        titlePath: "name",
+        fields: {},
+        pruneMissing: true,
+      },
+    });
+    expect(job.status).toBe(201);
+
+    // 1. Member workspace: click button -> window.notes.fetch hits upstream with server secret.
+    await page.goto(`${server.url}/?page=${app.body.id}`);
+    const frame = page.frameLocator("iframe.app-surface__frame");
+    await expect(frame.locator("#sync-out")).toHaveText("synced:0:");
+    await frame.locator("#call-btn").click();
+    await expect(frame.locator("#fetch-out")).toHaveText("ok:true:secret:true");
+
+    // 2. Trigger server-side sync job -> member iframe receives onChange live without reload.
+    const run1 = await agent(token, "POST", `/api/v1/pages/${app.body.id}/sync-jobs/${job.body.job.id}/run`);
+    expect(run1.status).toBe(200);
+    await expect(frame.locator("#sync-out")).toHaveText("synced:1:外部项1", { timeout: 10000 });
+
+    // 3. Public share: guest calls allowPublic connection AND receives live SSE update on next sync.
+    const share = await page.request.post(`${server.url}/api/shares`, { data: { pageId: app.body.id } });
+    expect(share.status()).toBe(201);
+    const shareUrl = new URL((await share.json()).url as string, server.url).toString();
+    const guest = await browser.newContext();
+    const guestPage = await guest.newPage();
+    await guestPage.goto(shareUrl);
+    const guestFrame = guestPage.frameLocator("iframe.app-surface__frame");
+    await expect(guestFrame.locator("#sync-out")).toHaveText("synced:1:外部项1");
+    await guestFrame.locator("#call-btn").click();
+    await expect(guestFrame.locator("#fetch-out")).toHaveText("ok:true:secret:true");
+
+    upstreamCount = 2;
+    const run2 = await agent(token, "POST", `/api/v1/pages/${app.body.id}/sync-jobs/${job.body.job.id}/run`);
+    expect(run2.status).toBe(200);
+    await expect(guestFrame.locator("#sync-out")).toHaveText("synced:2:外部项1,外部项2", { timeout: 10000 });
+
+    await guest.close();
+  } finally {
+    await new Promise<void>((resolve) => upstream.close(() => resolve()));
+  }
+});

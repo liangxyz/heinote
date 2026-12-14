@@ -299,6 +299,34 @@ func TestAppSandboxServer_ProxiesLiveAPI(t *testing.T) {
 	}
 }
 
+func TestAppStaticCheck_AllowsNotesFetchButBlocksRawFetch(t *testing.T) {
+	okHTML := `<!doctype html><html><body><script>
+		window.notes.ready().then(async () => {
+			await window.notes.fetch("weather", { path: "now" });
+		});
+	</script></body></html>`
+	r1 := analyzeAppHTML(okHTML, false)
+	for _, issue := range r1.Errors {
+		if issue.Code == "csp_network_api" {
+			t.Fatalf("expected window.notes.fetch to be allowed, got error: %+v", issue)
+		}
+	}
+
+	badHTML := `<!doctype html><html><body><script>
+		fetch("https://example.com/api");
+	</script></body></html>`
+	r2 := analyzeAppHTML(badHTML, false)
+	found := false
+	for _, issue := range r2.Errors {
+		if issue.Code == "csp_network_api" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected raw fetch() to still trigger csp_network_api error")
+	}
+}
+
 func TestAppCheck_EndToEndHeadlessIfBrowserAvailable(t *testing.T) {
 	browser := detectHeadlessBrowser("")
 	if browser == "" {

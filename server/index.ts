@@ -59,6 +59,7 @@ import {
 import { attachShareJoinRequests, pendingJoinRequestsForOwner, viewerStateForPublicShare } from "./share-join-requests.ts";
 import { attachAgentOnboarding } from "./agent-onboarding.ts";
 import { attachCliDistribution, type CliDistributionOptions } from "./cli-distribution.ts";
+import { attachAppConnections } from "./app-connections.ts";
 import { attachPublicApp } from "./public-app.ts";
 import {
   buildPublicShareRenderData,
@@ -1654,7 +1655,12 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   attachAgentFiles(app, store, actor);
   attachAgentImports(app, store, actor);
   app.get("/api/v1/export", handleExport);
-  const publicApp = attachPublicApp(app, store);
+  const appConnections = attachAppConnections(app, {
+    store,
+    actor,
+    isPrivateNetAllowed: isWebhookPrivateNetAllowed,
+  });
+  const publicApp = attachPublicApp(app, store, appConnections);
   const mcpOAuth = attachMcpOAuth(app, {
     store,
     sessionUser,
@@ -1976,7 +1982,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   const defaultShare = resolveShareOrigin({ publicUrl, listenPort, lanAddresses: resolvedLanAddresses });
   webhooks.setDefaultSiteUrl(defaultShare.shareOrigin ?? url);
   webhooks.start();
-  return { url, port: listenPort, shareOrigin: defaultShare.shareOrigin, lanOrigins: defaultShare.lanOrigins, webhooks, async close() { webhooks.stop(); publicApp.stop(); setImportUpdateListener(undefined); store.maintenance.stop(); store.purge.stop(); backups.stop(); collaborationSocket?.close(); await vite?.close(); await shutdownImports(); server.closeAllConnections(); await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); store.db.close(); } };
+  return { url, port: listenPort, shareOrigin: defaultShare.shareOrigin, lanOrigins: defaultShare.lanOrigins, webhooks, async close() { webhooks.stop(); appConnections.stop(); publicApp.stop(); setImportUpdateListener(undefined); store.maintenance.stop(); store.purge.stop(); backups.stop(); collaborationSocket?.close(); await vite?.close(); await shutdownImports(); server.closeAllConnections(); await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); store.db.close(); } };
 }
 
 const isDirectRun = (() => {

@@ -178,6 +178,17 @@ heinote enable <id>                           # 启用应用页面草稿
 heinote set-app <id> [--file F] [--db DB[:r|w|rw]] [--databases JSON] [--draft-only]
                                               # 上传应用源码或绑定数据源并启用（--file - 读 stdin）
 heinote get-app <id> [--out F]                # 读出应用源码（draft 优先于 enabled）
+heinote app-conn <app_id>                     # 列出小应用的外部 HTTP 连接（不回显密钥）
+heinote app-conn-set <app_id> <name> --base-url URL [--methods GET,POST] [--header K:V] [--allow-public] [--cache SEC]
+                                              # 创建或更新受控外部 HTTP 连接（供 window.notes.fetch 与定时采集使用）
+heinote app-conn-delete <app_id> <name>       # 删除小应用的外部 HTTP 连接
+heinote app-fetch <app_id> <name> [--path P] [--method GET] [--body JSON]
+                                              # 通过服务端受控连接代发一次 HTTP 请求（调试验证）
+heinote app-sync <app_id>                     # 列出小应用的服务端定时采集任务及运行状态
+heinote app-sync-set <app_id> --data F [--job-id ID]
+                                              # 创建或更新定时采集任务（定时拉取外部 JSON 增量写入数据库）
+heinote app-sync-delete <app_id> <job_id>     # 删除定时采集任务
+heinote app-sync-run <app_id> <job_id>        # 立即触发一次定时采集并返回同步摘要
 heinote db <id>                               # 读数据库配置与修订
 heinote db-query <id> [--query F]             # 只读查询条目
 heinote db-create --data F
@@ -366,23 +377,24 @@ HTTP 提交时缺它会返回 400「数值范围与结构操作必须携带页�
 `query` 字段搜索条目标题。`sorts` 用 `{"property_id":"status","direction":"asc"}`。
 完整运算符表见 `docs/agent-api.md` 的「视图」一节。
 
-## 编写与调试嵌入应用 HTML
+## 编写与调试小应用（微应用指南）
 
-嵌入的应用运行在 `sandbox="allow-scripts"` 的 srcdoc iframe 里，CSP 为
-`default-src 'none'` 加内联脚本/样式白名单。写 HTML 时遵守：
+小应用不是静态 HTML 快照，而是**带持久化数据库、实时推送、受控外部 HTTP 连接与定时采集能力**的轻量微应用。构建任何小应用前，先按场景选对架构：
 
-- **完全自包含**：一切外链资源（CDN 脚本、网络字体、外链图片）与 `fetch`/XHR/WebSocket
-  都会被 CSP 拦截；`localStorage`/`sessionStorage`/`document.cookie`/`indexedDB`
-  会因不透明源抛 `SecurityError`。脚本样式全部内联，图标用内联 SVG 或 data URI。
-- **明暗主题读 `data-theme`，不要靠媒体查询**：sandbox srcdoc iframe 不映射
-  `prefers-color-scheme`，`window.matchMedia` 在里面不可靠。宿主会在
-  `<html>` 上注入 `data-theme="light|dark"` 并随主题切换重建文档——CSS 用
-  `html[data-theme="dark"]` 选择器，脚本先读 `document.documentElement.dataset.theme`。
-- **数据读写与实时订阅走 `window.notes` 桥**：必须先 `await window.notes.ready()` 再读
-  `window.notes.databases`；每项提供 `schema()`、`onChange(fn)`、`rows.list(args?)`、`rows.query(args?)`、
-  `rows.create({ requestId, title?, properties? })`、`rows.update({ requestId, rowId, baseRevision, ... })`，
-  顶层同时提供 `window.notes.onChange(fn)` 监听全部绑定库变更（返回取消订阅函数，成员端走 WebSocket、公开分享走 SSE，无需手写定时轮询）。
-  完整返回结构与错误码见 `docs/agent-api.md`「`window.notes` 沙箱运行时与数据桥」。
+| 场景 | 正确做法（活应用闭环） | 禁止的反模式 |
+| --- | --- | --- |
+| **交互 / 多人协作**（投票、打卡、任务看板、表单） | 建真实数据库 → `set-app --db <id>:rw` 绑定 → 前端用 `window.notes.databases` 读写并用 `window.notes.onChange` 实时刷新 | 用内存假数据刷新即丢；或靠用户手动点刷新按钮 |
+| **按需调外部 API / 向外发请求**（查天气、触发 Webhook、调内部接口） | 用 `app-conn-set` 在服务端配置连接（基址 + 允许方法 + 密钥头）→ 前端调 `window.notes.fetch(name, { path, method, body })` | 在 HTML 里直接写 `fetch()`（会被 CSP 拦截）或把 Token/密钥硬编码进 HTML 源码 |
+| **外部数据实时看板**（MR 透视图、监控大屏、每日热榜） | 建结构化数据库 + `app-conn-set` 配上游连接 + `app-sync-set` 配服务端定时增量采集写库 + 前端绑库用 `window.notes.onChange` 自动刷新 | 把外部数据抓一次烘焙成静态 JSON 塞进 HTML；或要求用户手动双击本地脚本刷新 |
+
+### 运行约束与编码红线
+
+嵌入的应用运行在 `sandbox="allow-scripts"` 的 srcdoc iframe 里，CSP 为 `default-src 'none'` 加内联脚本/样式白名单。写 HTML 时遵守：
+
+- **完全自包含，外联只走 `window.notes.fetch`**：一切外链资源（CDN 脚本、网络字体、外链图片）与浏览器原生 `fetch`/XHR/WebSocket 都会被 CSP 拦截；`localStorage`/`sessionStorage`/`document.cookie`/`indexedDB` 会因不透明源抛 `SecurityError`。脚本样式全部内联，图标用内联 SVG 或 data URI；所有外部 HTTP 调用统一通过 `window.notes.fetch(connectionName, { path, method, headers, body })` 经小黑服务端安全代理（自动绕过 CORS、注入服务端密钥头、遵守 SSRF 防护）。
+- **凭证绝不进 HTML，公开分享慎开外联**：Token、API Key、Webhook 密钥一律用 `heinote app-conn-set ... --header "Authorization: Bearer ..."` 存在服务端，永不写进源码；公开分享的连接默认关闭，只有确需访客触发时才加 `--allow-public` 并务必同时配置 `--cache <秒>` 防刷爆上游。
+- **明暗主题读 `data-theme`，不要靠媒体查询**：sandbox srcdoc iframe 不映射 `prefers-color-scheme`，`window.matchMedia` 在里面不可靠。宿主会在 `<html>` 上注入 `data-theme="light|dark"` 并随主题切换重建文档——CSS 用 `html[data-theme="dark"]` 选择器，脚本先读 `document.documentElement.dataset.theme`。
+- **数据读写与实时订阅走 `window.notes` 桥**：必须先 `await window.notes.ready()` 再读 `window.notes.databases` 与 `window.notes.connections`；每个库提供 `schema()`、`onChange(fn)`、`rows.list(args?)`、`rows.query(args?)`、`rows.create({ requestId, title?, properties? })`、`rows.update({ requestId, rowId, baseRevision, ... })`；顶层提供 `window.notes.onChange(fn)` 监听全部绑定库实时变更（成员端走 WebSocket、公开分享走 SSE，零轮询），以及 `window.notes.fetch(name, opts?)` 发起受控外部请求。完整返回结构与错误码见 `docs/agent-api.md`「`window.notes` 沙箱运行时与数据桥」。
 - **推送前必须用 CLI 1:1 沙箱自检（免登录网页端、免开分享）**：
   1. 跑 `heinote app-check app.html [--app <app_id> | --db <db_id>:r | --mock mock.json] [--mobile]`：
      自动执行静态体检（外链/网络/存储/JS 语法/主题/`requestId`）+ 启动本地 1:1 沙箱无头跑完浅/深色主题，
@@ -390,7 +402,7 @@ HTTP 提交时缺它会返回 400「数值范围与结构操作必须携带页�
      默认只读保护（`--allow-write` 可显式放开写入），无浏览器环境自动降级为静态检查（也可 `--static-only`）。
   2. 需要交互式点击或实时边改边看时，跑 `heinote app-dev app.html [--app <id> | --mock mock.json]`：
      在 `127.0.0.1` 起免登录本地沙箱壳，实时代理数据源并把报错打印到终端及 `/__debug/report`，改本地文件刷新即生效。
-  3. 确认 `ok: true` 且浅/深色画面正常后，再执行 `heinote set-app <app_id> --file app.html` 上线。
+  3. 确认 `ok: true` 且浅/深色画面正常后，再执行 `heinote set-app <app_id> --file app.html` 上线；若配了定时采集，顺手跑一次 `heinote app-sync-run <app_id> <job_id>` 实测入库成功。
 
 ## 写入规则（curl 兜底时适用）
 

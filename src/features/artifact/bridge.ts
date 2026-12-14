@@ -1,4 +1,4 @@
-import type { AppBinding, AppMsg, BoundDb } from "../../core/artifact";
+import type { AppBinding, AppMsg, BoundConnection } from "../../core/artifact";
 import { normalizeBindings } from "../../core/artifact";
 import { uuid } from "../../core/ids";
 import type { NotePage } from "../../core/types";
@@ -186,12 +186,17 @@ export class AppBridge {
     this.instance = runInstance;
     const { bindings } = await loadApp(this.appPageId);
     if (this.instance !== runInstance || !this.frame?.contentWindow) return;
-    const databases: BoundDb[] = await Promise.all(bindings.map(async (binding) => ({
-      ...binding,
-      title: this.titleOf(binding.id) ?? (await dbPage(binding.id).catch(() => undefined))?.title ?? binding.id,
-    })));
+    const [databases, connections] = await Promise.all([
+      Promise.all(bindings.map(async (binding) => ({
+        ...binding,
+        title: this.titleOf(binding.id) ?? (await dbPage(binding.id).catch(() => undefined))?.title ?? binding.id,
+      }))),
+      api<{ connections?: BoundConnection[] }>(`/api/v1/pages/${encodeURIComponent(this.appPageId)}/connections`)
+        .then((res) => (Array.isArray(res?.connections) ? res.connections : []))
+        .catch(() => [] as BoundConnection[]),
+    ]);
     if (this.instance !== runInstance || !this.frame?.contentWindow) return;
-    this.frame.contentWindow.postMessage({ t: "init", instance: this.instance, databases, ...(this.preview ? { preview: true } : {}) } satisfies AppMsg, "*");
+    this.frame.contentWindow.postMessage({ t: "init", instance: this.instance, databases, connections, ...(this.preview ? { preview: true } : {}) } satisfies AppMsg, "*");
     this.startWatching(bindings);
   }
 
@@ -224,6 +229,24 @@ export class AppBridge {
 
   private async dispatch(msg: Extract<AppMsg, { t: "call" }>): Promise<unknown> {
     const args = (msg.args && typeof msg.args === "object" ? msg.args : {}) as Record<string, unknown>;
+    if (msg.op === "net.fetch") {
+      const connection = str(args.connection);
+      if (!connection) throw ERR("bad_request", "fetch 需要连接名。");
+      const method = (str(args.method) ?? "GET").toUpperCase();
+      if (this.preview && method !== "GET" && method !== "HEAD") {
+        throw ERR("preview", "预览只读，不能发送修改类外部请求。");
+      }
+      const payload: Record<string, unknown> = {
+        path: typeof args.path === "string" ? args.path : "",
+        method,
+        ...(args.headers && typeof args.headers === "object" ? { headers: args.headers } : {}),
+        ...(args.body !== undefined ? { body: args.body } : {}),
+      };
+      return api(`/api/v1/pages/${encodeURIComponent(this.appPageId)}/connections/${encodeURIComponent(connection)}/fetch`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+    }
     const { bindings, scope } = await loadApp(this.appPageId);
     const wantsWrite = msg.op === "rows.create" || msg.op === "rows.update";
     if (wantsWrite && this.preview) throw ERR("preview", "预览只读，不能写入数据源。");
