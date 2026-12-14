@@ -15,6 +15,16 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.116",
+    "date": "2026-12-14",
+    "items": [
+      {
+        "category": "fix",
+        "text": "修复正文图片边缘被裁掉的问题。缺少宽高信息的图片也会按原图比例完整显示，拖动调宽时保持比例。"
+      }
+    ]
+  },
+  {
     "version": "0.1.115",
     "date": "2026-12-12",
     "items": [
