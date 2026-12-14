@@ -204,6 +204,48 @@ test("the picture viewer zooms, pans and takes temporary marks", async ({ page }
   await expect(stage(page)).toHaveCount(0);
 });
 
+test("inline pictures without stored dimensions keep their natural shape when resized", async ({ page }) => {
+  await register(page, "uc45-ratio");
+  const token = await createToken(page, "UC-45 ratio");
+  const { default: sharp } = await import("sharp");
+  const sizes = [[641, 273], [173, 355]];
+  const lines = [];
+  for (const [width, height] of sizes) {
+    const name = `ratio-${width}.png`;
+    const upload = await page.request.put(`${server.url}/api/v1/files/personal?name=${name}`, {
+      headers: { authorization: `Bearer ${token}`, "content-type": "image/png" },
+      data: await sharp({ create: { width, height, channels: 3, background: "navy" } }).png().toBuffer(),
+    });
+    expect(upload.status()).toBe(201);
+    const file = await upload.json();
+    expect(file.width).toBeUndefined();
+    lines.push(`![${name}](/api/v1/files/personal?path=${encodeURIComponent(file.path)})`);
+  }
+  const doc = await agent(token, "POST", "/api/v1/pages", { title: "图片比例", markdown: lines.join("\n\n") });
+  expect(doc.status).toBe(201);
+  await page.goto(`${server.url}/p/${doc.body.id}`);
+  const pictures = page.locator('.mention[data-mention="image"]');
+  await expect(pictures).toHaveCount(2);
+  for (const [index, [width, height]] of sizes.entries()) {
+    const picture = pictures.nth(index);
+    await expect(picture).toHaveCSS("background-size", "contain");
+    await expect.poll(async () => {
+      const box = await picture.boundingBox();
+      return Math.abs(box!.height - box!.width * height / width);
+    }).toBeLessThan(1);
+  }
+  const wide = pictures.first();
+  const box = (await wide.boundingBox())!;
+  await page.mouse.move(box.x + box.width - 4, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width + 56, box.y + box.height / 2, { steps: 5 });
+  await page.mouse.up();
+  await expect(wide).toHaveAttribute("data-width", /\d+/);
+  const resized = (await wide.boundingBox())!;
+  expect(resized.width).toBeGreaterThan(box.width);
+  expect(resized.height).toBeCloseTo(resized.width * sizes[0][1] / sizes[0][0], 0);
+});
+
 test("a cell's pictures keep their own marks while stepping", async ({ page }) => {
   await register(page, "uc45-tester-2");
   const token = await createToken(page, "UC-45 验收");

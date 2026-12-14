@@ -3118,7 +3118,7 @@ pre.block__editable {
   background-color: var(--fill);
   background-position: center;
   background-repeat: no-repeat;
-  background-size: cover;
+  background-size: contain;
 }
 
 .mention[data-mention="image"]:hover {
@@ -3193,7 +3193,7 @@ pre.block__editable {
 }
 
 .carry-copy--picture {
-  background: var(--fill) center / cover no-repeat;
+  background: var(--fill) center / contain no-repeat;
 }
 
 .carry-copy--lines {

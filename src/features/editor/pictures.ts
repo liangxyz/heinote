@@ -1,7 +1,7 @@
 import { useEffect, useRef, type RefObject } from "react";
 import { MENTION_CHAR, mentionFromAttributes } from "../../core/inline-content";
 import type { Mention, StoredFile } from "../../core/types";
-import type { ShownFile } from "./file-store";
+import { naturalSize, type ShownFile } from "./file-store";
 import { landingAt, type Spot } from "./drop-spot";
 import { carry } from "./carry";
 import type { UploadState } from "./MediaBlocks";
@@ -99,6 +99,9 @@ export function usePictures({ root, readOnly, uploads, progress, show, resize, r
     const element = root.current;
     if (!element) return;
     const shown = new Map<HTMLElement, { path: string; view: ShownFile }>();
+    // Resizing replaces the token. Reuse measured ratios immediately so
+    // the new token never jumps back to the placeholder shape.
+    const measuredRatios = new Map<string, string>();
     const icons = new Map<HTMLElement, { path: string; view: ShownFile }>();
     const paint = () => {
       for (const [token, held] of shown) {
@@ -119,10 +122,24 @@ export function usePictures({ root, readOnly, uploads, progress, show, resize, r
         if (shown.has(token)) continue;
         const picture = pictureOf(token);
         if (!picture) continue;
-        const view = context.current.show(picture.file);
-        shown.set(token, { path: picture.file.path, view });
+        const { file } = picture;
+        const measured = measuredRatios.get(file.path);
+        if (measured) token.style.aspectRatio = measured;
+        const view = context.current.show(file);
+        shown.set(token, { path: file.path, view });
         view.ready
-          .then((url) => { token.style.backgroundImage = `url("${url}")`; })
+          .then(async (url) => {
+            if (shown.get(token)?.view !== view) return;
+            token.style.backgroundImage = `url("${url}")`;
+            // Agent uploads and older files can lack dimensions. Keep the
+            // chosen width and derive only the missing ratio from the bytes.
+            if (measured || (file.width && file.height)) return;
+            const { width, height } = await naturalSize(url);
+            if (width && height && shown.get(token)?.view === view) {
+              token.style.aspectRatio = `${width} / ${height}`;
+              measuredRatios.set(file.path, token.style.aspectRatio);
+            }
+          })
           .catch(() => { token.dataset.state = "missing"; });
       }
       for (const token of element.querySelectorAll<HTMLElement>(FILE_TOKEN)) {

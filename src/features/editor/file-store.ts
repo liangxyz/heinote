@@ -318,7 +318,7 @@ export async function downloadFile(files: Files, file: StoredFile): Promise<void
 
 /** Header-only: an <img> knows its size once loaded, long before anything
  *  forces a full decode. */
-function naturalSize(url: string): Promise<{ width?: number; height?: number }> {
+export function naturalSize(url: string): Promise<{ width?: number; height?: number }> {
   if (typeof Image === "undefined") return Promise.resolve({});
   return new Promise((resolve) => {
     const image = new Image();
