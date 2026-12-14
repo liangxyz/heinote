@@ -548,7 +548,11 @@ export function attachAgentDatabases(app: Express, store: Store, actor: (req: Re
       }
       if (config.properties.length > 100) bad("数据库最多包含 100 个属性。");
       config.views.forEach((view) => checkView(view, config));
-      const pageId = createPage(store, who, scope, "database", input.parentId ?? null, input.title, "", { database: config, ...(!input.parentId && !scope.startsWith("user:") ? { share_space_id: scope } : {}) });
+      const parentId = input.parentId ?? store.knowledgeBases.get(scope)?.homePageId ?? null;
+      const pageId = createPage(store, who, scope, "database", parentId, input.title, "", {
+        database: config,
+        ...(!parentId && !scope.startsWith("user:") ? { share_space_id: scope } : {}),
+      });
       recordTokenEvent(store.db, who.tokenId, { action: "database", pageId, pageTitle: input.title });
       return { status: 201, body: store.pageDto(who, pageId), scope, pageIds: [pageId] };
     });

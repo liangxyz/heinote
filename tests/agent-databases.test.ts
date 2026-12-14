@@ -679,6 +679,22 @@ test("UC-14: private databases and rows stay isolated even from another site adm
   assert.equal((await a.query(db.id)).rows[0].values[UC], "Secret");
 });
 
+test("UC-14: a database in a knowledge base inherits its home unless a parent is specified", async (t) => {
+  const f = await fixture(t);
+  const kb = ok(await f.owner.request("/api/knowledge-bases", {
+    method: "POST", body: { requestId: randomUUID(), name: "声波编辑部" },
+  }), 201);
+  const { spaceId } = kb;
+  const db = await f.agent.create({ spaceId, title: "播客制作表" });
+  assert.equal(db.page.parent_id, kb.knowledgeBase.homePageId);
+  assert.equal(db.page.share_space_id, undefined);
+  assert.equal((await f.agent.get(db.id)).collaboration.scope, spaceId);
+
+  const parent = await document(f.agent, { spaceId, title: "往期节目" });
+  const nested = await f.agent.create({ spaceId, parentId: parent.id, title: "归档" });
+  assert.equal(nested.page.parent_id, parent.id);
+});
+
 test("UC-14: shared editors create under an existing parent, viewers cannot write, and revoked replays fail", async (t) => {
   const f = await fixture(t); const a = f.agent;
   const editor = f.browser(); const editorUser = await register(editor, "editor");
