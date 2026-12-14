@@ -254,9 +254,11 @@ POST /api/v1/pages/:id/copy
 | 属性 / 方法 | 返回 / 说明 |
 | --- | --- |
 | `window.notes.ready()` | 返回 `Promise<{ instance, databases, preview?, public? }>`；必须等待其 resolve（或监听 `notes:ready` 事件）后再调用绑定数据库 |
-| `window.notes.databases` | 已绑定数据源数组，每项包含 `{ id, title, read, write, schema(), rows }` |
+| `window.notes.databases` | 已绑定数据源数组，每项包含 `{ id, title, read, write, schema(), onChange(fn), rows }` |
 | `window.notes.preview` | 布尔值；草稿预览或只读调试时为 `true`，此时所有写入操作会返回 `code: "preview"` |
 | `window.notes.public` | 布尔值；公开分享页面运行时为 `true` |
+| `window.notes.onChange(fn)` | 订阅任意已绑定数据源的实时变更；回调接收 `{ databaseId, at }`，返回取消订阅函数 `() => void`。同时在 `window` 上派发 `notes:change` 自定义事件。成员页复用现有 WebSocket 实时同步，公开分享页经同源 SSE 推送，批量写入自动约 120ms 合并防抖 |
+| `db.onChange(fn)` | 仅订阅当前数据库 `db.id` 的实时变更；回调接收 `{ databaseId, at }`，返回取消订阅函数 `() => void` |
 | `db.schema()` | 返回 `Promise<{ id, title, revision, properties, views }>` |
 | `db.rows.list(args?)` / `db.rows.query(args?)` | 可选 `{ viewId?, filter?, filters?, sorts?, query?, offset?, limit? }`；返回 `{ databaseId, revision, rows: [{ id, title, revision, values, ... }], total, hasMore, nextOffset }` |
 | `db.rows.create(args)` | 必填 `requestId`，可选 `title`/`text`/`properties`/`propertyFiles`；返回新行 DTO |

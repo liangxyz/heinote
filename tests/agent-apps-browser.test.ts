@@ -362,3 +362,93 @@ test("UC-15: tall public app and multi-page app share stay single-scroll on desk
 
   await guest.close();
 });
+
+test("window.notes.onChange pushes live database updates in member workspace and public share without polling", async ({ page, browser }) => {
+  const LIVE_APP = `<!doctype html><html><body>
+  <div id="count">init</div>
+  <div id="events">0</div>
+  <script>
+    let evCount = 0;
+    async function refresh(db) {
+      const res = await db.rows.list({ limit: 50 });
+      document.getElementById("count").textContent = "rows:" + res.total + ":" + res.rows.map((r) => r.title).sort().join(",");
+    }
+    window.notes.ready().then(async () => {
+      const db = window.notes.databases[0];
+      await refresh(db);
+      db.onChange(() => {
+        evCount += 1;
+        document.getElementById("events").textContent = String(evCount);
+        refresh(db);
+      });
+    });
+  </script></body></html>`;
+
+  await register(page, "liveappmaker");
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  const token = await createToken(page, "实时同步 Agent", "write");
+  await page.getByRole("button", { name: "关闭设置", exact: true }).click();
+
+  const db = await agent(token, "POST", "/api/v1/databases", {
+    requestId: "live-db-1",
+    title: "实时看板库",
+    database: { title_name: "名称", properties: [{ id: "note", name: "备注", type: "text" }] },
+  });
+  expect(db.status).toBe(201);
+  const firstRow = await agent(token, "POST", `/api/v1/databases/${db.body.id}/rows`, {
+    requestId: "live-row-1",
+    baseRevision: db.body.revision,
+    title: "条目A",
+  });
+  expect(firstRow.status).toBe(201);
+
+  const app = await agent(token, "POST", "/api/v1/pages", { kind: "app", title: "实时小应用" });
+  expect(app.status).toBe(201);
+  const drafted = await agent(token, "PATCH", `/api/v1/pages/${app.body.id}`, {
+    baseRevision: app.body.revision,
+    app: { draft: LIVE_APP, databases: [{ id: db.body.id, read: true, write: false }] },
+  });
+  expect(drafted.status).toBe(200);
+  const enabled = await agent(token, "POST", `/api/v1/pages/${app.body.id}/enable`, {
+    requestId: "live-enable-1",
+    baseRevision: drafted.body.revision,
+  });
+  expect(enabled.status).toBe(200);
+
+  // 1. Member workspace: open app and verify external Agent write pushes via WS -> onChange.
+  await page.goto(`${server.url}/?page=${app.body.id}`);
+  const memberFrame = page.frameLocator("iframe.app-surface__frame");
+  await expect(memberFrame.locator("#count")).toHaveText("rows:1:条目A");
+
+  const secondRow = await agent(token, "POST", `/api/v1/databases/${db.body.id}/rows`, {
+    requestId: "live-row-2",
+    baseRevision: db.body.revision,
+    title: "条目B",
+  });
+  expect(secondRow.status).toBe(201);
+  await expect(memberFrame.locator("#count")).toHaveText("rows:2:条目A,条目B", { timeout: 10000 });
+  await expect(memberFrame.locator("#events")).not.toHaveText("0");
+
+  // 2. Public share: guest opens share URL (no login) and receives external write via SSE -> onChange.
+  const share = await page.request.post(`${server.url}/api/shares`, { data: { pageId: app.body.id } });
+  expect(share.status()).toBe(201);
+  const shareUrl = new URL((await share.json()).url as string, server.url).toString();
+  const guest = await browser.newContext();
+  const guestPage = await guest.newPage();
+  await guestPage.goto(shareUrl);
+  const guestFrame = guestPage.frameLocator("iframe.app-surface__frame");
+  await expect(guestFrame.locator("#count")).toHaveText("rows:2:条目A,条目B");
+
+  const thirdRow = await agent(token, "POST", `/api/v1/databases/${db.body.id}/rows`, {
+    requestId: "live-row-3",
+    baseRevision: db.body.revision,
+    title: "条目C",
+  });
+  expect(thirdRow.status).toBe(201);
+  await expect(guestFrame.locator("#count")).toHaveText("rows:3:条目A,条目B,条目C", { timeout: 10000 });
+  await expect(guestFrame.locator("#events")).not.toHaveText("0");
+  // Member view also receives the third row live without reload.
+  await expect(memberFrame.locator("#count")).toHaveText("rows:3:条目A,条目B,条目C", { timeout: 10000 });
+
+  await guest.close();
+});

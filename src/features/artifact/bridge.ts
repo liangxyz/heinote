@@ -1,7 +1,33 @@
 import type { AppBinding, AppMsg, BoundDb } from "../../core/artifact";
 import { normalizeBindings } from "../../core/artifact";
 import { uuid } from "../../core/ids";
+import type { NotePage } from "../../core/types";
 import { api, ApiError } from "../account/api";
+
+export interface PagesWatch {
+  getPages: () => Record<string, NotePage>;
+  subscribe: (listener: () => void) => () => void;
+}
+
+const CHANGE_COALESCE_MS = 120;
+
+function snapshotDb(pages: Record<string, NotePage>, dbId: string): Map<string, NotePage> {
+  const map = new Map<string, NotePage>();
+  const db = pages[dbId];
+  if (db) map.set(dbId, db);
+  for (const page of Object.values(pages)) {
+    if (page.parent_id === dbId) map.set(page.id, page);
+  }
+  return map;
+}
+
+function sameSnapshot(left: Map<string, NotePage>, right: Map<string, NotePage>): boolean {
+  if (left.size !== right.size) return false;
+  for (const [id, page] of left) {
+    if (right.get(id) !== page) return false;
+  }
+  return true;
+}
 
 /** The host's half of the bridge. One instance per run. The iframe's
  *  `window.notes` sends `call` messages; this checks them against the app
@@ -49,6 +75,11 @@ export class AppBridge {
   private instance = "";
   frame: HTMLIFrameElement | null = null;
   private readonly listener = (event: MessageEvent) => void this.onMessage(event);
+  private boundIds = new Set<string>();
+  private snapshots = new Map<string, Map<string, NotePage>>();
+  private unsubStore: (() => void) | null = null;
+  private pendingChanges = new Set<string>();
+  private flushTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private readonly appPageId: string,
@@ -59,6 +90,9 @@ export class AppBridge {
     private readonly preview = false,
     /** Optional diagnostic listener for runtime JS/CSP errors emitted by the sandboxed iframe. */
     private readonly onDiagnostic?: (summary: string) => void,
+    /** Live workspace page store: emits coalesced `change` events to the iframe
+     *  whenever a bound database or its rows update over WebSocket sync. */
+    private readonly watchPages?: PagesWatch,
   ) {}
 
   /** Begin listening; call once the iframe that will run this instance is
@@ -70,8 +104,77 @@ export class AppBridge {
   }
 
   detach(): void {
+    this.stopWatching();
     window.removeEventListener("message", this.listener);
     this.frame = null;
+    this.instance = "";
+  }
+
+  private stopWatching(): void {
+    this.unsubStore?.();
+    this.unsubStore = null;
+    if (this.flushTimer !== null) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+    }
+    this.pendingChanges.clear();
+    this.snapshots.clear();
+    this.boundIds.clear();
+  }
+
+  private startWatching(bindings: AppBinding[]): void {
+    this.stopWatching();
+    this.boundIds = new Set(bindings.filter((b) => b.read || b.write).map((b) => b.id));
+    if (!this.watchPages || this.boundIds.size === 0) return;
+    const pages = this.watchPages.getPages();
+    for (const dbId of this.boundIds) {
+      this.snapshots.set(dbId, snapshotDb(pages, dbId));
+    }
+    this.unsubStore = this.watchPages.subscribe(() => this.onStoreChange());
+  }
+
+  private onStoreChange(): void {
+    if (!this.instance || !this.frame?.contentWindow || !this.watchPages) return;
+    const pages = this.watchPages.getPages();
+    const appPage = pages[this.appPageId];
+    if (appPage) {
+      if (appPage.kind !== "app" || appPage.archived) {
+        this.stopWatching();
+        return;
+      }
+      const liveIds = new Set(normalizeBindings(appPage.app?.databases).map((b) => b.id));
+      for (const dbId of [...this.boundIds]) {
+        if (!liveIds.has(dbId)) {
+          this.boundIds.delete(dbId);
+          this.snapshots.delete(dbId);
+          this.pendingChanges.delete(dbId);
+        }
+      }
+    }
+    for (const dbId of this.boundIds) {
+      const next = snapshotDb(pages, dbId);
+      const prev = this.snapshots.get(dbId);
+      this.snapshots.set(dbId, next);
+      if (prev && !sameSnapshot(prev, next)) {
+        this.scheduleChange(dbId);
+      }
+    }
+  }
+
+  private scheduleChange(dbId: string): void {
+    this.pendingChanges.add(dbId);
+    if (this.flushTimer !== null) return;
+    this.flushTimer = setTimeout(() => {
+      this.flushTimer = null;
+      if (!this.instance || !this.frame?.contentWindow) return;
+      const at = Date.now();
+      const ids = [...this.pendingChanges];
+      this.pendingChanges.clear();
+      for (const databaseId of ids) {
+        if (!this.boundIds.has(databaseId)) continue;
+        this.frame.contentWindow.postMessage({ t: "change", instance: this.instance, databaseId, at } satisfies AppMsg, "*");
+      }
+    }, CHANGE_COALESCE_MS);
   }
 
   /** Send the run's token and its bindings to the freshly loaded frame.
@@ -79,13 +182,17 @@ export class AppBridge {
    *  calls meant for an older run. */
   async start(): Promise<void> {
     if (!this.frame?.contentWindow) throw ERR("not_ready", "运行容器尚未就绪。");
-    this.instance = uuid();
+    const runInstance = uuid();
+    this.instance = runInstance;
     const { bindings } = await loadApp(this.appPageId);
+    if (this.instance !== runInstance || !this.frame?.contentWindow) return;
     const databases: BoundDb[] = await Promise.all(bindings.map(async (binding) => ({
       ...binding,
       title: this.titleOf(binding.id) ?? (await dbPage(binding.id).catch(() => undefined))?.title ?? binding.id,
     })));
+    if (this.instance !== runInstance || !this.frame?.contentWindow) return;
     this.frame.contentWindow.postMessage({ t: "init", instance: this.instance, databases, ...(this.preview ? { preview: true } : {}) } satisfies AppMsg, "*");
+    this.startWatching(bindings);
   }
 
   private reply(id: string, body: { ok: true; data: unknown } | { ok: false; code: string; message: string }): void {

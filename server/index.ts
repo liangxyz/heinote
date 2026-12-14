@@ -208,7 +208,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   // event streams so frames flush immediately without gzip buffering.
   app.use(compression({
     filter: (req, res) => {
-      if (req.path === "/api/v1/events" || req.headers.accept?.includes("text/event-stream")) {
+      if (req.path === "/api/v1/events" || req.path.endsWith("/events") || req.headers.accept?.includes("text/event-stream")) {
         return false;
       }
       return compression.filter(req, res);
@@ -1654,7 +1654,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   attachAgentFiles(app, store, actor);
   attachAgentImports(app, store, actor);
   app.get("/api/v1/export", handleExport);
-  attachPublicApp(app, store);
+  const publicApp = attachPublicApp(app, store);
   const mcpOAuth = attachMcpOAuth(app, {
     store,
     sessionUser,
@@ -1976,7 +1976,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   const defaultShare = resolveShareOrigin({ publicUrl, listenPort, lanAddresses: resolvedLanAddresses });
   webhooks.setDefaultSiteUrl(defaultShare.shareOrigin ?? url);
   webhooks.start();
-  return { url, port: listenPort, shareOrigin: defaultShare.shareOrigin, lanOrigins: defaultShare.lanOrigins, webhooks, async close() { webhooks.stop(); setImportUpdateListener(undefined); store.maintenance.stop(); store.purge.stop(); backups.stop(); collaborationSocket?.close(); await vite?.close(); await shutdownImports(); server.closeAllConnections(); await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); store.db.close(); } };
+  return { url, port: listenPort, shareOrigin: defaultShare.shareOrigin, lanOrigins: defaultShare.lanOrigins, webhooks, async close() { webhooks.stop(); publicApp.stop(); setImportUpdateListener(undefined); store.maintenance.stop(); store.purge.stop(); backups.stop(); collaborationSocket?.close(); await vite?.close(); await shutdownImports(); server.closeAllConnections(); await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); store.db.close(); } };
 }
 
 const isDirectRun = (() => {

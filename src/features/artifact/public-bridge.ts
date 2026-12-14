@@ -13,6 +13,7 @@ const ERR = (code: string, message: string) => Object.assign(new Error(message),
 export class PublicBridge {
   private instance = "";
   frame: HTMLIFrameElement | null = null;
+  private eventSource: EventSource | null = null;
   private readonly listener = (event: MessageEvent) => void this.onMessage(event);
 
   constructor(
@@ -29,8 +30,17 @@ export class PublicBridge {
   }
 
   detach(): void {
+    this.closeStream();
     window.removeEventListener("message", this.listener);
     this.frame = null;
+    this.instance = "";
+  }
+
+  private closeStream(): void {
+    if (this.eventSource) {
+      this.eventSource.close();
+      this.eventSource = null;
+    }
   }
 
   /** Send the run's token and its bindings to the freshly loaded frame.
@@ -39,10 +49,32 @@ export class PublicBridge {
    *  init is sent. */
   async start(): Promise<void> {
     if (!this.frame?.contentWindow) throw ERR("not_ready", "运行容器尚未就绪。");
-    this.instance = uuid();
+    this.closeStream();
+    const runInstance = uuid();
+    this.instance = runInstance;
     const base = `/api/public/${encodeURIComponent(this.shareToken)}/apps/${encodeURIComponent(this.appPageId)}`;
     const { databases } = await api<{ databases: BoundDb[] }>(base);
+    if (this.instance !== runInstance || !this.frame?.contentWindow) return;
     this.frame.contentWindow.postMessage({ t: "init", instance: this.instance, databases, public: true } satisfies AppMsg, "*");
+    if (databases.length > 0 && typeof EventSource !== "undefined") {
+      const es = new EventSource(`${base}/events`);
+      es.addEventListener("change", (event) => {
+        if (this.instance !== runInstance || !this.frame?.contentWindow) return;
+        try {
+          const payload = JSON.parse((event as MessageEvent).data) as { databaseId?: unknown; at?: unknown };
+          if (typeof payload.databaseId !== "string" || !payload.databaseId) return;
+          this.frame.contentWindow.postMessage({
+            t: "change",
+            instance: this.instance,
+            databaseId: payload.databaseId,
+            at: typeof payload.at === "number" ? payload.at : Date.now(),
+          } satisfies AppMsg, "*");
+        } catch {
+          /* ignore malformed SSE payload */
+        }
+      });
+      this.eventSource = es;
+    }
   }
 
   private reply(id: string, body: { ok: true; data: unknown } | { ok: false; code: string; message: string }): void {

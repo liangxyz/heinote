@@ -6,7 +6,7 @@ import { FullscreenExitPill } from "../../components/FullscreenExitPill";
 import { useLayer } from "../../components/layer-stack";
 import { AppBridge } from "./bridge";
 import { PublicBridge } from "./public-bridge";
-import { usePages } from "../../app/workspace-store";
+import { usePages, useWorkspaceStore } from "../../app/workspace-store";
 import { useWorkspaceOptional } from "../../app/workspace-context";
 import "./artifact.css";
 
@@ -68,6 +68,7 @@ function useResolvedTheme(): "light" | "dark" {
 
 export function AppSurface({ page, embedded = false, onOpen, previewSource, grow = false, fill = false, shareToken }: Props) {
   const pages = usePages();
+  const workspaceStore = useWorkspaceStore();
   const enabled = page.app?.enabled ?? "";
   const source = previewSource ?? enabled;
   /* Running is the default for enabled source, scripted or not. */
@@ -81,6 +82,7 @@ export function AppSurface({ page, embedded = false, onOpen, previewSource, grow
   const [runKey, setRunKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
+  const frameRef = useRef<HTMLIFrameElement | null>(null);
   const bridgeRef = useRef<AppBridge | PublicBridge | null>(null);
 
   const exitFullscreen = () => {
@@ -106,7 +108,9 @@ export function AppSurface({ page, embedded = false, onOpen, previewSource, grow
     setError(null);
   }, [source]);
 
-  const titleOf = (id: string) => pages[id]?.title || undefined;
+  const theme = useResolvedTheme();
+  const doc = useMemo(() => (source ? appDocument(source, theme) : ""), [source, theme]);
+
   const start = () => { setError(null); setRunKey((key) => key + 1); setRunning(true); };
   const stop = () => {
     bridgeRef.current?.detach();
@@ -115,34 +119,39 @@ export function AppSurface({ page, embedded = false, onOpen, previewSource, grow
     setRunning(false);
   };
 
-  const bindFrame = (frame: HTMLIFrameElement | null) => {
-    if (!frame) return;
-    /* StrictMode mounts the frame twice: the old bridge must go before its
-     *  late init can overwrite the shim's instance token. */
-    if (bridgeRef.current) {
-      bridgeRef.current.detach();
-      bridgeRef.current = null;
-    }
-    /* A public run bridges the share's bindings; a member run bridges the
-     *  workspace's — different endpoint, same message shape. */
+  /* Bind the bridge once per iframe run (`page.id`, `doc`, `runKey`, `shareToken`,
+   *  `preview`). Keeping this out of an inline `ref` callback avoids tearing down
+   *  the bridge and losing live `onChange` subscriptions whenever unrelated or
+   *  bound workspace pages update in `WorkspaceStateStore`. */
+  useEffect(() => {
+    const frame = frameRef.current;
+    if (!running || !source || !frame) return;
+    const titleOf = (id: string) => workspaceStore.getState().pages[id]?.title || undefined;
     const bridge = shareToken
       ? new PublicBridge(shareToken, page.id)
-      : new AppBridge(page.id, titleOf, preview, (summary) => {
-          if (bridgeRef.current !== bridge) return;
-          setError(summary);
-        });
+      : new AppBridge(
+          page.id,
+          titleOf,
+          preview,
+          (summary) => {
+            if (bridgeRef.current !== bridge) return;
+            setError(summary);
+          },
+          { getPages: () => workspaceStore.getState().pages, subscribe: workspaceStore.subscribe },
+        );
     bridge.attach(frame);
     bridgeRef.current = bridge;
-    /* The public bridge's start posts init; doing it on the frame's load
-     *  keeps the handshake off the ref-set race an empty contentWindow
-     *  loses. The member bridge's fetch is slow enough to land later. */
     if (!shareToken) {
       bridge.start().catch((reason: unknown) => {
         if (bridgeRef.current !== bridge) return;
         setError(reason instanceof Error ? reason.message : "启动失败。");
       });
     }
-  };
+    return () => {
+      bridge.detach();
+      if (bridgeRef.current === bridge) bridgeRef.current = null;
+    };
+  }, [page.id, shareToken, preview, running, runKey, doc, source, workspaceStore]);
 
   const onFrameLoad = () => {
     if (!shareToken) return;
@@ -151,15 +160,12 @@ export function AppSurface({ page, embedded = false, onOpen, previewSource, grow
     });
   };
 
-  const theme = useResolvedTheme();
-  const doc = useMemo(() => (source ? appDocument(source, theme) : ""), [source, theme]);
-
   return (
     <div className={`app-surface${embedded ? " app-surface--embedded" : ""}${grow ? " app-surface--grow" : ""}${fill ? " app-surface--fill" : ""}${embedded && fullscreen ? " app-surface--fullscreen" : ""}`}>
       {running && source ? (
         <iframe
           key={runKey}
-          ref={bindFrame}
+          ref={frameRef}
           className="app-surface__frame"
           sandbox="allow-scripts"
           srcDoc={doc}

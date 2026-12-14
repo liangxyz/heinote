@@ -378,9 +378,10 @@ HTTP 提交时缺它会返回 400「数值范围与结构操作必须携带页�
   `prefers-color-scheme`，`window.matchMedia` 在里面不可靠。宿主会在
   `<html>` 上注入 `data-theme="light|dark"` 并随主题切换重建文档——CSS 用
   `html[data-theme="dark"]` 选择器，脚本先读 `document.documentElement.dataset.theme`。
-- **数据读写走 `window.notes` 桥**：必须先 `await window.notes.ready()` 再读
-  `window.notes.databases`；每项提供 `schema()`、`rows.list(args?)`、`rows.query(args?)`、
-  `rows.create({ requestId, title?, properties? })`、`rows.update({ requestId, rowId, baseRevision, ... })`。
+- **数据读写与实时订阅走 `window.notes` 桥**：必须先 `await window.notes.ready()` 再读
+  `window.notes.databases`；每项提供 `schema()`、`onChange(fn)`、`rows.list(args?)`、`rows.query(args?)`、
+  `rows.create({ requestId, title?, properties? })`、`rows.update({ requestId, rowId, baseRevision, ... })`，
+  顶层同时提供 `window.notes.onChange(fn)` 监听全部绑定库变更（返回取消订阅函数，成员端走 WebSocket、公开分享走 SSE，无需手写定时轮询）。
   完整返回结构与错误码见 `docs/agent-api.md`「`window.notes` 沙箱运行时与数据桥」。
 - **推送前必须用 CLI 1:1 沙箱自检（免登录网页端、免开分享）**：
   1. 跑 `heinote app-check app.html [--app <app_id> | --db <db_id>:r | --mock mock.json] [--mobile]`：

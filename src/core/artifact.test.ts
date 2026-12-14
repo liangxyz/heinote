@@ -37,4 +37,12 @@ describe("appDocument", () => {
     expect(doc).toContain("securitypolicyviolation");
     expect(doc).toContain("unhandledrejection");
   });
+
+  it("wires window.notes.onChange and per-database db.onChange in APP_SHIM", () => {
+    const doc = appDocument("<html><body>x</body></html>", "light");
+    expect(doc).toContain('msg.t === "change"');
+    expect(doc).toContain("onChange: (fn) => subscribeChange(fn, db.id)");
+    expect(doc).toContain("onChange: (fn) => subscribeChange(fn)");
+    expect(doc).toContain('new CustomEvent("notes:change"');
+  });
 });

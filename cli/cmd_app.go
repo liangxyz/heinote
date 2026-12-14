@@ -33,6 +33,7 @@ const appProductionShim = `(() => {
   let instance = null;
   let init = null;
   const pending = new Map();
+  const changeListeners = new Set();
   let seq = 0;
   const isObject = (value) => value && typeof value === "object" && !Array.isArray(value);
   function call(op, args) {
@@ -47,9 +48,17 @@ const appProductionShim = `(() => {
     if (typeof (args || {})[key] !== "string" || !args[key])
       throw Object.assign(new Error(op + " 需要 " + key + "。"), { code: "bad_request" });
   };
+  const subscribeChange = (fn, dbId) => {
+    if (typeof fn !== "function")
+      throw Object.assign(new Error("onChange 需要回调函数。"), { code: "bad_request" });
+    const entry = { fn, dbId: dbId || null };
+    changeListeners.add(entry);
+    return () => { changeListeners.delete(entry); };
+  };
   const bind = (db) => ({
     id: db.id, title: db.title, read: db.read, write: db.write,
     schema: () => call("schema", { db: db.id }),
+    onChange: (fn) => subscribeChange(fn, db.id),
     rows: {
       list: (args) => call("rows.list", { ...(isObject(args) ? args : {}), db: db.id }),
       query: (args) => call("rows.query", { ...(isObject(args) ? args : {}), db: db.id }),
@@ -69,6 +78,15 @@ const appProductionShim = `(() => {
       window.dispatchEvent(new Event("notes:ready"));
       return;
     }
+    if (msg.t === "change" && instance && msg.instance === instance && typeof msg.databaseId === "string" && msg.databaseId) {
+      const detail = { databaseId: msg.databaseId, at: typeof msg.at === "number" ? msg.at : Date.now() };
+      for (const entry of [...changeListeners]) {
+        if (entry.dbId && entry.dbId !== detail.databaseId) continue;
+        try { entry.fn(detail); } catch {}
+      }
+      window.dispatchEvent(new CustomEvent("notes:change", { detail }));
+      return;
+    }
     if (msg.t === "result" && instance && msg.instance === instance && pending.has(msg.id)) {
       const { resolve, reject } = pending.get(msg.id);
       pending.delete(msg.id);
@@ -80,6 +98,7 @@ const appProductionShim = `(() => {
     preview: false,
     public: false,
     ready: () => new Promise((resolve) => init ? resolve(init) : window.addEventListener("notes:ready", () => resolve(init), { once: true })),
+    onChange: (fn) => subscribeChange(fn),
   };
   window.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) {
@@ -1553,6 +1572,10 @@ func (s *appSandboxServer) handleHostPage(w http.ResponseWriter, r *http.Request
         const reply = await res.json();
         appendLog("[notes] " + msg.op + " -> " + (reply.ok ? "ok" : ("err:" + reply.code + " " + reply.message)));
         frame.contentWindow.postMessage({ t: "result", instance, id: msg.id, ...reply }, "*");
+        if (reply.ok && (msg.op === "rows.create" || msg.op === "rows.update")) {
+          const targetDb = (msg.args && msg.args.db) || (INIT_DATA.databases && INIT_DATA.databases[0] && INIT_DATA.databases[0].id);
+          if (targetDb) frame.contentWindow.postMessage({ t: "change", instance, databaseId: targetDb, at: Date.now() }, "*");
+        }
         setTimeout(() => {
           try { frame.contentWindow.postMessage({ t: "request_snapshot" }, "*"); } catch {}
         }, 60);

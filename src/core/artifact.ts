@@ -16,13 +16,15 @@ export const APP_SOURCE_BUDGET_BYTES = 2 * 1024 * 1024;
  *  the app's one API, as calls over `postMessage`. The host answers each
  *  `call` whose `instance` matches this run's; everything else is ignored.
  *  `window.notes.databases` fills in when `init` arrives: each entry is the
- *  declared binding ({id, title, read, write}) plus `schema()` and `rows`
- *  calls aimed at it. Writes take a `requestId`; `update` takes the row's
- *  `baseRevision` as `rows.list`/`rows.query` returned it. */
+ *  declared binding ({id, title, read, write}) plus `schema()`, `rows`,
+ *  and `onChange(fn)` calls aimed at it. Writes take a `requestId`;
+ *  `update` takes the row's `baseRevision` as `rows.list`/`rows.query`
+ *  returned it. */
 export const APP_SHIM = `(() => {
   let instance = null;
   let init = null;
   const pending = new Map();
+  const changeListeners = new Set();
   let seq = 0;
   const isObject = (value) => value && typeof value === "object" && !Array.isArray(value);
   function call(op, args) {
@@ -37,9 +39,17 @@ export const APP_SHIM = `(() => {
     if (typeof (args || {})[key] !== "string" || !args[key])
       throw Object.assign(new Error(op + " 需要 " + key + "。"), { code: "bad_request" });
   };
+  const subscribeChange = (fn, dbId) => {
+    if (typeof fn !== "function")
+      throw Object.assign(new Error("onChange 需要回调函数。"), { code: "bad_request" });
+    const entry = { fn, dbId: dbId || null };
+    changeListeners.add(entry);
+    return () => { changeListeners.delete(entry); };
+  };
   const bind = (db) => ({
     id: db.id, title: db.title, read: db.read, write: db.write,
     schema: () => call("schema", { db: db.id }),
+    onChange: (fn) => subscribeChange(fn, db.id),
     rows: {
       list: (args) => call("rows.list", { ...(isObject(args) ? args : {}), db: db.id }),
       query: (args) => call("rows.query", { ...(isObject(args) ? args : {}), db: db.id }),
@@ -61,6 +71,15 @@ export const APP_SHIM = `(() => {
       window.dispatchEvent(new Event("notes:ready"));
       return;
     }
+    if (msg.t === "change" && instance && msg.instance === instance && typeof msg.databaseId === "string" && msg.databaseId) {
+      const detail = { databaseId: msg.databaseId, at: typeof msg.at === "number" ? msg.at : Date.now() };
+      for (const entry of [...changeListeners]) {
+        if (entry.dbId && entry.dbId !== detail.databaseId) continue;
+        try { entry.fn(detail); } catch (err) { emitDiag("error", err instanceof Error ? err.message : String(err || "onChange 回调错误")); }
+      }
+      window.dispatchEvent(new CustomEvent("notes:change", { detail }));
+      return;
+    }
     if (msg.t === "result" && instance && msg.instance === instance && pending.has(msg.id)) {
       const { resolve, reject } = pending.get(msg.id);
       pending.delete(msg.id);
@@ -74,6 +93,7 @@ export const APP_SHIM = `(() => {
      *  made against the empty list stay errors — the app must degrade. */
     public: false,
     ready: () => new Promise((resolve) => init ? resolve(init) : window.addEventListener("notes:ready", () => resolve(init), { once: true })),
+    onChange: (fn) => subscribeChange(fn),
   };
   window.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) {
@@ -119,6 +139,7 @@ export interface BoundDb extends AppBinding {
  *  makes a write idempotent; reads never need it. */
 export type AppMsg =
   | { t: "init"; instance: string; databases: BoundDb[]; preview?: boolean; public?: boolean }
+  | { t: "change"; instance: string; databaseId: string; at: number }
   | { t: "call"; instance: string; id: string; requestId?: string; op: string; args: Record<string, unknown> }
   | { t: "result"; instance: string; id: string; ok: true; data: unknown }
   | { t: "result"; instance: string; id: string; ok: false; code: string; message: string }

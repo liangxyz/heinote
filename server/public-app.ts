@@ -44,9 +44,20 @@ function boundDb(store: Store, who: Actor, bindings: AppBinding[], args: Record<
   return { db: database(store, who, dbId), binding };
 }
 
-export function attachPublicApp(app: Express, store: Store): void {
+export interface PublicAppHandle {
+  stop(): void;
+}
+
+const MAX_PUBLIC_APP_STREAMS_PER_IP = 10;
+const MAX_PUBLIC_APP_STREAMS_GLOBAL = 200;
+const PUBLIC_APP_CHANGE_COALESCE_MS = 120;
+const PUBLIC_APP_HEARTBEAT_MS = 25_000;
+
+export function attachPublicApp(app: Express, store: Store): PublicAppHandle {
   const readLimiter = new BoundedRateLimiter({ windowMs: 60_000, max: 120 });
   const writeLimiter = new BoundedRateLimiter({ windowMs: 60_000, max: 20 });
+  const activeCleanups = new Set<() => void>();
+  const streamsByIp = new Map<string, number>();
 
   /* The bridge's open handshake: the app's bound databases, titles and
    *  flags only — the binding list itself stays off the share payload. */
@@ -58,6 +69,153 @@ export function attachPublicApp(app: Express, store: Store): void {
       ...binding,
       title: store.page(owner, binding.id)?.page?.title ?? binding.id,
     })) });
+  });
+
+  /* Live change stream for a public app's bound databases. Only emits
+   *  { databaseId, at } signals — never row contents — and re-validates
+   *  the share and bindings on every commit. */
+  app.get("/api/public/:token/apps/:appId/events", (req: Request, res: Response) => {
+    const ip = clientIpFromRequest(req);
+    readLimiter.consume(ip);
+    const token = String(req.params.token);
+    const appPageId = String(req.params.appId);
+    const initial = sharedApp(store, token, appPageId);
+    if (!initial.app.app?.enabled) fail(404, "小应用尚未启用。", "not_found");
+    const perIp = streamsByIp.get(ip) ?? 0;
+    if (perIp >= MAX_PUBLIC_APP_STREAMS_PER_IP || activeCleanups.size >= MAX_PUBLIC_APP_STREAMS_GLOBAL) {
+      fail(429, "实时连接数已达上限，请稍后再试。", "too_many_streams");
+    }
+
+    res.status(200);
+    res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache, no-transform");
+    res.setHeader("Connection", "keep-alive");
+    res.setHeader("X-Accel-Buffering", "no");
+    res.flushHeaders?.();
+    res.write(`event: ready\ndata: ${JSON.stringify({ ok: true })}\n\n`);
+
+    const knownRowToDb = new Map<string, string>();
+    const seedKnown = (owner: Actor, bindings: AppBinding[]) => {
+      const boundSet = new Set(bindings.filter((b) => b.read || b.write).map((b) => b.id));
+      if (!boundSet.size) return;
+      const pages = store.pagesState(owner);
+      for (const page of Object.values(pages)) {
+        if (page.parent_id && boundSet.has(page.parent_id)) {
+          knownRowToDb.set(page.id, page.parent_id);
+        }
+      }
+    };
+    seedKnown(initial.owner, initial.bindings);
+
+    let closed = false;
+    const dirty = new Set<string>();
+    let flushTimer: ReturnType<typeof setTimeout> | undefined;
+    let heartbeat: ReturnType<typeof setInterval> | undefined;
+    let unsubCommit = () => {};
+
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      activeCleanups.delete(cleanup);
+      const count = (streamsByIp.get(ip) ?? 1) - 1;
+      if (count <= 0) streamsByIp.delete(ip);
+      else streamsByIp.set(ip, count);
+      if (flushTimer) { clearTimeout(flushTimer); flushTimer = undefined; }
+      if (heartbeat) { clearInterval(heartbeat); heartbeat = undefined; }
+      dirty.clear();
+      unsubCommit();
+      if (!res.writableEnded) {
+        try { res.end(); } catch { /* ignore */ }
+      }
+    };
+
+    activeCleanups.add(cleanup);
+    streamsByIp.set(ip, perIp + 1);
+
+    const scheduleEmit = (dbIds: Set<string>) => {
+      if (closed || !dbIds.size) return;
+      for (const dbId of dbIds) dirty.add(dbId);
+      if (flushTimer) return;
+      flushTimer = setTimeout(() => {
+        flushTimer = undefined;
+        if (closed || res.writableEnded) return;
+        const at = Date.now();
+        const batch = [...dirty];
+        dirty.clear();
+        for (const databaseId of batch) {
+          try {
+            res.write(`event: change\ndata: ${JSON.stringify({ databaseId, at })}\n\n`);
+          } catch {
+            cleanup();
+            return;
+          }
+        }
+      }, PUBLIC_APP_CHANGE_COALESCE_MS);
+    };
+
+    unsubCommit = store.collaboration.onCommit((notification) => {
+      if (closed) return;
+      let current: { owner: Actor; app: NotePage; bindings: AppBinding[] };
+      try {
+        current = sharedApp(store, token, appPageId);
+      } catch {
+        cleanup();
+        return;
+      }
+      if (!current.app.app?.enabled) {
+        cleanup();
+        return;
+      }
+      const activeIds = new Set(current.bindings.filter((b) => b.read || b.write).map((b) => b.id));
+      if (!activeIds.size) return;
+
+      const touched = new Set<string>();
+      if (notification.events.length === 0) {
+        const scopeSet = new Set(notification.scopes);
+        for (const dbId of activeIds) {
+          try {
+            const dbFound = store.page(current.owner, dbId);
+            if (dbFound && scopeSet.has(dbFound.scope)) touched.add(dbId);
+          } catch { /* database missing or archived */ }
+        }
+      } else {
+        for (const ev of notification.events) {
+          if (activeIds.has(ev.pageId)) {
+            touched.add(ev.pageId);
+            continue;
+          }
+          const prevDb = knownRowToDb.get(ev.pageId);
+          if (prevDb && activeIds.has(prevDb)) {
+            touched.add(prevDb);
+          }
+          if (ev.type === "removed") {
+            knownRowToDb.delete(ev.pageId);
+            continue;
+          }
+          try {
+            const rowFound = store.page(current.owner, ev.pageId);
+            const parentId = rowFound?.page?.parent_id;
+            if (parentId && activeIds.has(parentId)) {
+              touched.add(parentId);
+              knownRowToDb.set(ev.pageId, parentId);
+            } else if (prevDb) {
+              knownRowToDb.delete(ev.pageId);
+            }
+          } catch {
+            if (prevDb) knownRowToDb.delete(ev.pageId);
+          }
+        }
+      }
+      scheduleEmit(touched);
+    });
+
+    heartbeat = setInterval(() => {
+      if (closed || res.writableEnded) { cleanup(); return; }
+      try { res.write(": ping\n\n"); } catch { cleanup(); }
+    }, PUBLIC_APP_HEARTBEAT_MS);
+
+    req.on("close", cleanup);
+    res.on("close", cleanup);
   });
 
   app.post("/api/public/:token/apps/:appId/data", (req: Request, res: Response) => {
@@ -144,4 +302,10 @@ export function attachPublicApp(app: Express, store: Store): void {
       }
     }
   });
+
+  return {
+    stop() {
+      for (const cleanup of [...activeCleanups]) cleanup();
+    },
+  };
 }
