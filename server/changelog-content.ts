@@ -15,6 +15,20 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.117",
+    "date": "2026-12-14",
+    "items": [
+      {
+        "category": "feature",
+        "text": "手机和电脑分享图支持将多页内容导出为一张 PNG 长图。"
+      },
+      {
+        "category": "fix",
+        "text": "统一分享弹窗中跨实例挂载协作、公开只读链接和离线 HTML 的标题、说明文字和按钮样式。"
+      }
+    ]
+  },
+  {
     "version": "0.1.116",
     "date": "2026-12-14",
     "items": [
