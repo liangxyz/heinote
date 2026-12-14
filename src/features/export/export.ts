@@ -13,7 +13,7 @@ import { attachmentZipPath, exportPages, relative, type ExportFormat, type Expor
 export type { ExportFormat, ExportPage, ExportSource } from "./export-model";
 export { exportPages } from "./export-model";
 
-/* One page — or one database — as a downloadable file: Markdown or HTML as
+/* One page — or one database — as a downloadable file: Markdown, PDF or HTML as
    the window's own read view shows it, CSV as the database's visible view.
    The window's in-memory document is the source of truth (UC-48 loads make
    bodies present), so what downloads is what the member is looking at —
@@ -186,6 +186,7 @@ export function createWorkspaceExportSource(
 
 /** Build the export's download:
  *  - CSV: single `.csv` of the selected database view.
+ *  - PDF: one paginated A4 file including child pages.
  *  - HTML: single self-contained offline `.html` with all subpages, directory
  *    tree, search index, and inline base64 attachments.
  *  - Markdown: single `.md` when standalone, or `.zip` once child pages or
@@ -200,15 +201,22 @@ export async function buildExport(source: ExportSource, exportPage: ExportPage, 
     return { name: `${safeName(pageName(root))}.csv`, type: "text/csv", body: new Blob([csv], { type: "text/csv" }), missing };
   }
 
-  if (format === "html") {
+  if (format === "html" || format === "pdf") {
     const fileDataUrls = new Map<string, string>();
     for (const [path, file] of files) {
+      const mime = mimeTypeOf(file, path);
+      if (format === "pdf" && !mime.startsWith("image/")) continue;
       const bytes = await fileBytes(source.files, file, path);
       if (bytes) {
-        fileDataUrls.set(path, `data:${mimeTypeOf(file, path)};base64,${bytesToBase64(bytes)}`);
+        fileDataUrls.set(path, `data:${mime};base64,${bytesToBase64(bytes)}`);
       } else {
         missing.push(attachmentZipPath(path) ?? path);
       }
+    }
+    if (format === "pdf") {
+      const { buildPdf } = await import("./export-pdf");
+      const body = await buildPdf(exportPage, { fileDataUrls, viewId: options.viewId });
+      return { name: `${safeName(pageName(root))}.pdf`, type: body.type, body, missing };
     }
     const html = await buildOfflineHtml(exportPage, { fileDataUrls, viewId: options.viewId });
     return {

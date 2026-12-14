@@ -2,7 +2,7 @@
 
 .export-dialog { width: min(400px, calc(100vw - 40px)); padding: 18px 18px 16px; margin-top: min(10vh, 40px); }
 .export-dialog__title { margin: 0 0 14px; font-size: 17px; font-weight: 650; color: var(--ink); overflow-wrap: anywhere; }
-.export-dialog__formats { display: grid; gap: 8px; }
+.export-dialog__formats { display: grid; grid-auto-rows: 1fr; gap: 8px; }
 .export-dialog__format {
   display: flex; align-items: center; gap: 12px; padding: 10px 12px;
   border: 1px solid var(--hairline-strong); border-radius: var(--r-md);

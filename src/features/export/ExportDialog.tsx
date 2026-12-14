@@ -1,4 +1,4 @@
-import { FileDown, FileText, FileCode, Image as ImageIcon, Table } from "lucide-react";
+import { FileDown, FileType, FileText, FileCode, Image as ImageIcon, Table } from "lucide-react";
 import { useId, useState } from "react";
 import { Modal } from "../../components/Modal";
 import { Select } from "../../components/Select";
@@ -22,22 +22,28 @@ interface DialogFormatOption {
   icon: typeof FileText;
 }
 
+const PDF_OPTION: DialogFormatOption = {
+  id: "pdf", label: "PDF", hint: "A4 分页，含子页面", icon: FileType,
+};
+
 const FORMATS: DialogFormatOption[] = [
-  { id: "markdown", label: "Markdown", hint: "纯文本笔记，子页面与附件随 zip 打包", icon: FileText },
-  { id: "html", label: "HTML", hint: "单文件离线网页，含目录树、子页面与内嵌附件，可直接打开或托管", icon: FileCode },
+  { id: "markdown", label: "Markdown", hint: "子页面和附件打包为 ZIP", icon: FileText },
+  { id: "html", label: "HTML", hint: "离线网页，含子页面和附件", icon: FileCode },
+  PDF_OPTION,
 ];
 
 const SHARE_IMAGE_OPTION: DialogFormatOption = {
   id: "png",
   label: "分享图片（PNG）",
-  hint: "适合手机、电脑与小红书的长图或 3:4 分页组图",
+  hint: "长图或 3:4 分页组图",
   icon: ImageIcon,
 };
 
 const DATABASE_FORMATS: DialogFormatOption[] = [
-  { id: "csv", label: "CSV", hint: "按当前视图导出行，Excel 直接打开", icon: Table },
-  { id: "markdown", label: "Markdown", hint: "表格说明加行页面正文，打包 zip", icon: FileText },
-  { id: "html", label: "HTML", hint: "单文件离线网页，含多视图、行页面与内嵌附件，可直接打开或托管", icon: FileCode },
+  { id: "csv", label: "CSV", hint: "当前视图，可用 Excel 打开", icon: Table },
+  { id: "markdown", label: "Markdown", hint: "表格说明和行页面打包为 ZIP", icon: FileText },
+  { id: "html", label: "HTML", hint: "离线网页，含多视图和附件", icon: FileCode },
+  { ...PDF_OPTION, hint: "A4 分页，含全部行页面" },
 ];
 
 export function ExportDialog({
@@ -93,6 +99,7 @@ export function ExportDialog({
               type="button"
               role="radio"
               aria-checked={format === item.id}
+              disabled={busy}
               className={`export-dialog__format${format === item.id ? " is-on" : ""}`}
               onClick={() => setFormat(item.id)}
             >

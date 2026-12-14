@@ -32,7 +32,7 @@ import exportReaderCss from "./export-reader.css?raw";
    fullscreen, and image lightbox. Works directly via file:// or any static
    HTTP server, and degrades cleanly even with JavaScript disabled. */
 
-const EXPORT_CSS = [contentTokensCss, contentRichCss, exportReaderCss].join("\n");
+export const EXPORT_CSS = [contentTokensCss, contentRichCss, exportReaderCss].join("\n");
 const SEARCH_TEXT_BUDGET = 20_000;
 
 export interface OfflineHtmlOptions {
@@ -275,18 +275,20 @@ function OfflineRowProperties({ page, database, context }: { page: NotePage; dat
 function ReaderArticle({
   page,
   rootId,
+  pdf,
   pagesObj,
   viewId,
   context,
 }: {
   page: NotePage;
   rootId: string;
+  pdf?: boolean;
   pagesObj: Record<string, NotePage>;
   viewId?: string;
   context: ReaderContext;
 }) {
   const compare = comparePages("manual");
-  const childPages = page.kind === "database" || page.kind === "canvas" || page.kind === "app"
+  const childPages = pdf || page.kind === "database" || page.kind === "canvas" || page.kind === "app"
     ? []
     : [...context.pages.values()]
         .filter((item) => item.parent_id === page.id && !inTrash(context.pages, item.id))
@@ -321,7 +323,7 @@ function ReaderArticle({
         <h1>{page.title_content?.length ? <ReaderInline content={page.title_content} context={context} /> : titleOf(page)}</h1>
         {parentDatabase ? <OfflineRowProperties page={page} database={parentDatabase} context={context} /> : null}
         {page.kind === "app" ? (
-          page.app?.enabled ? (
+          pdf ? <p className="account-muted">请在小黑笔记中打开此应用。</p> : page.app?.enabled ? (
             <iframe
               className="offline-app-frame"
               sandbox="allow-scripts allow-forms"
@@ -334,7 +336,7 @@ function ReaderArticle({
         ) : page.kind === "database" && page.database ? (
           <PublicDatabase
             interactive={false}
-            renderAllViews
+            renderAllViews={!pdf}
             initialViewId={page.id === rootId ? viewId : undefined}
             database={page}
             pages={[...context.pages.values()]}
@@ -483,6 +485,22 @@ function offlineReaderContext(
     mermaidSvg: (blockId) => mermaidSvgs.get(`${pageId}:${blockId}`),
     staticExport: true,
   };
+}
+
+/** Render one article at a time so a large subtree needs only one live layout. */
+export async function createPdfArticleRenderer(exportPage: ExportPage, options: OfflineHtmlOptions) {
+  const pagesObj = Object.fromEntries(exportPage.pages);
+  const mermaidSvgs = await prepareStaticAssets(exportPage.entries.map(({ page }) => page));
+  return (page: NotePage) => renderToStaticMarkup(
+    <ReaderArticle
+      pdf
+      page={page}
+      rootId={exportPage.root.id}
+      pagesObj={pagesObj}
+      viewId={options.viewId}
+      context={{ ...offlineReaderContext(exportPage, page.id, mermaidSvgs, options.fileDataUrls), eagerMedia: true }}
+    />,
+  );
 }
 
 const OFFLINE_RUNTIME_JS = `(() => {

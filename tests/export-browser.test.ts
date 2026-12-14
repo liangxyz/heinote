@@ -1,3 +1,5 @@
+import { PDFDict, PDFDocument, PDFName, PDFRawStream, PageSizes } from "pdf-lib";
+import sharp from "sharp";
 import { test, expect, type Page } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -130,6 +132,71 @@ test("UC-54: a document exports as Markdown, a subtree as a zip of pages", async
   expect(names).toContain("导出父页/导出子页.md");
 });
 
+async function downloadPdf(page: Page, title: string, mobile = false) {
+  await page.locator(".tree-row__main").filter({ hasText: title }).first().click();
+  if (mobile) await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "More page actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "导出…", exact: true }).click();
+  const dialog = page.locator(".export-dialog");
+  await dialog.getByRole("radio", { name: "PDF" }).click();
+  const heights = await dialog.getByRole("radio").evaluateAll((items) => items.map((item) => item.clientHeight));
+  expect(heights).toHaveLength(4);
+  expect(new Set(heights).size).toBe(1);
+  const hints = dialog.locator(".export-dialog__format-hint");
+  const lines = await hints.evaluateAll((items) => items.map((item) => {
+    const range = document.createRange();
+    range.selectNodeContents(item);
+    return new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size;
+  }));
+  expect(lines).toEqual([1, 1, 1, 1]);
+  const downloaded = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "导出", exact: true }).click();
+  const download = await downloaded;
+  expect(download.suggestedFilename()).toBe(title + ".pdf");
+  const pdf = await PDFDocument.load(await readFile(await download.path()!));
+  expect(pdf.getTitle()).toBe(title);
+  const sheets = pdf.getPages();
+  const pixels = [];
+  for (const sheet of sheets) {
+    const resources = sheet.node.Resources()!;
+    const fonts = resources.lookup(PDFName.of("Font"), PDFDict).values();
+    expect(pdf.context.lookup(fonts[0], PDFDict).has(PDFName.of("ToUnicode"))).toBe(true);
+    expect(sheet.getSize()).toEqual({ width: PageSizes.A4[0], height: PageSizes.A4[1] });
+    const images = resources.lookup(PDFName.of("XObject"), PDFDict).values();
+    const image = pdf.context.lookup(images[0], PDFRawStream);
+    const stats = await sharp(image.contents).stats();
+    expect(stats.channels[0].min).toBeLessThan(100);
+    pixels.push(stats.channels);
+  }
+  return pixels;
+}
+
+test("PDF exports long notes and children on separate A4 sheets", async ({ page }) => {
+  await register(page, "export_pdf");
+  const token = await createToken(page);
+  const title = "旅行笔记与出发前的准备清单";
+  const png = await sharp({ create: { width: 160, height: 80, channels: 3, background: "#0080ff" } }).png().toBuffer();
+  const upload = await fetch(`${server.url}/api/v1/files/personal?path=files/chart.png&name=chart.png`, {
+    method: "PUT", headers: { authorization: `Bearer ${token}`, "content-type": "image/png" }, body: new Uint8Array(png),
+  });
+  expect(upload.status).toBe(201);
+  const parent = await agent(token, "POST", "/api/v1/pages", {
+    title,
+    markdown: ["## 行程安排", "| 城市 | 日期 |\n| --- | --- |\n| 杭州 | 周三 |",
+      ...Array.from({ length: 53 }, (_, i) => `第 ${i + 1} 段，**出发**前确认天气与交通。`)].join("\n\n"),
+  });
+  expect(parent.status).toBe(201);
+  expect((await agent(token, "POST", "/api/v1/pages", {
+    title: "行李清单", parentId: parent.body.id, markdown: "相机、电池和充电器。\n\n![图表](files/chart.png)\n\n" + "这是一个需要反复换行的长段落。".repeat(16),
+  })).status).toBe(201);
+  await page.reload();
+  const pages = await downloadPdf(page, title, true);
+  expect(pages.length).toBeGreaterThanOrEqual(4);
+  // Only the child page contains a blue image.
+  const last = pages.at(-1)!;
+  expect(last[2].mean - last[0].mean).toBeGreaterThan(1);
+});
+
 test("UC-54: a database exports its view as CSV and rows as Markdown in a zip", async ({ page }) => {
   await register(page, "export_db");
   const token = await createToken(page);
@@ -156,6 +223,7 @@ test("UC-54: a database exports its view as CSV and rows as Markdown in a zip", 
   expect(row.status).toBe(201);
   await page.reload();
 
+  expect(await downloadPdf(page, "导出清单")).toHaveLength(2);
   const csv = await exportFormat(page, "导出清单", "CSV");
   expect(csv).toContain("名称,状态,备注");
   expect(csv).toContain('第一行,In progress,"a,b"');
@@ -213,6 +281,7 @@ test("HTML export renders Mermaid, math, code highlight, and colors cleanly with
   expect(created.status).toBe(201);
   await page.reload();
 
+  expect(await downloadPdf(page, "富内容导出页")).toHaveLength(1);
   const html = await exportFormat(page, "富内容导出页", "HTML");
   expect(html).toContain('<svg xmlns="http://www.w3.org/2000/svg"');
 

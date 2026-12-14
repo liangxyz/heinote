@@ -8,7 +8,7 @@ import type { PlatformClient } from "../../platform/client";
    share: which pages are in, where each file lands, and how an attachment
    or a page maps to a path inside the archive. */
 
-export type ExportFormat = "markdown" | "html" | "csv";
+export type ExportFormat = "markdown" | "html" | "pdf" | "csv";
 
 /** A page inside the archive: where it sits, and the name its file claims. */
 export interface Entry {
