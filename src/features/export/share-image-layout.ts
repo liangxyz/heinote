@@ -48,6 +48,11 @@ export function getShareModeSpec(mode: ShareImageMode): ShareImageModeSpec {
   return SHARE_IMAGE_MODES.find((item) => item.id === mode) ?? SHARE_IMAGE_MODES[0];
 }
 
+/** Limit canvas memory and edge length without changing the text layout. */
+export function shareImageScale(spec: ShareImageModeSpec, height: number): number {
+  return Math.min(spec.scale, 32760 / height, Math.sqrt(16_000_000 / (spec.width * height)));
+}
+
 export function getShareThemeSpec(theme: ShareImageTheme): ShareImageThemeSpec {
   return SHARE_IMAGE_THEMES.find((item) => item.id === theme) ?? SHARE_IMAGE_THEMES[0];
 }

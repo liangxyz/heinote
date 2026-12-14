@@ -20,6 +20,7 @@ import {
   SHARE_IMAGE_THEMES,
   shareCardContentWidth,
   shareImageFilename,
+  shareImageScale,
   type ShareImageMode,
   type ShareImageTheme,
   type ShareTableLayout,
@@ -42,6 +43,7 @@ export function ShareImageDialog({ page, onClose }: { page: NotePage; onClose():
   const [mode, setMode] = useState<ShareImageMode>("mobile-long");
   const [theme, setTheme] = useState<ShareImageTheme>("white");
   const [tableLayout, setTableLayout] = useState<ShareTableLayout>("auto");
+  const [singleImage, setSingleImage] = useState(false);
   const [framed, setFramed] = useState(true);
   const [showFooter, setShowFooter] = useState(true);
 
@@ -51,7 +53,7 @@ export function ShareImageDialog({ page, onClose }: { page: NotePage; onClose():
   const [assetsReady, setAssetsReady] = useState(false);
   const [mediaTick, setMediaTick] = useState(0);
 
-  const [pageSlices, setPageSlices] = useState<number[][]>([[]]);
+  const [autoSlices, setAutoSlices] = useState<number[][]>([[]]);
   const [renderedHeights, setRenderedHeights] = useState<number[]>([]);
   const [stageWidth, setStageWidth] = useState(600);
 
@@ -136,12 +138,18 @@ export function ShareImageDialog({ page, onClose }: { page: NotePage; onClose():
     [contentWidth, livePage.block_tree, mode, tableLayout],
   );
 
+  const singleLong = singleImage && modeSpec.fixedHeight === null;
+  const pageItems = useMemo(
+    () => singleLong ? [flowItems] : autoSlices.map((indices) => indices.map((idx) => flowItems[idx]).filter(Boolean)),
+    [autoSlices, flowItems, singleLong],
+  );
+
   const handleMediaReady = useCallback(() => {
     setMediaTick((n) => n + 1);
   }, []);
 
   useLayoutEffect(() => {
-    if (!bodyLoaded) return;
+    if (!bodyLoaded || singleLong) return;
     let cancelled = false;
     const raf = window.requestAnimationFrame(() => {
       if (cancelled) return;
@@ -184,28 +192,28 @@ export function ShareImageDialog({ page, onClose }: { page: NotePage; onClose():
         );
       }
 
-      setPageSlices((prev) => (JSON.stringify(prev) === JSON.stringify(slices) ? prev : slices));
+      setAutoSlices((prev) => (JSON.stringify(prev) === JSON.stringify(slices) ? prev : slices));
     });
     return () => {
       cancelled = true;
       window.cancelAnimationFrame(raf);
     };
-  }, [assetsReady, bodyLoaded, flowItems, framed, mediaTick, modeSpec.maxHeight, showFooter, tableLayout, theme]);
+  }, [assetsReady, bodyLoaded, flowItems, framed, mediaTick, modeSpec.maxHeight, showFooter, singleLong, tableLayout, theme]);
 
   useLayoutEffect(() => {
     if (modeSpec.fixedHeight !== null) {
-      setRenderedHeights(pageSlices.map(() => modeSpec.fixedHeight!));
+      setRenderedHeights(pageItems.map(() => modeSpec.fixedHeight!));
       return;
     }
     const raf = window.requestAnimationFrame(() => {
-      const next = pageSlices.map((_, index) => {
+      const next = pageItems.map((_, index) => {
         const el = cardEls.current.get(index);
         return el ? Math.max(200, Math.ceil(el.offsetHeight)) : 400;
       });
       setRenderedHeights((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
     });
     return () => window.cancelAnimationFrame(raf);
-  }, [assetsReady, framed, mediaTick, modeSpec.fixedHeight, pageSlices, showFooter, tableLayout, theme]);
+  }, [assetsReady, framed, mediaTick, modeSpec.fixedHeight, pageItems, showFooter, tableLayout, theme]);
 
   const setCardRef = useCallback((index: number, el: HTMLDivElement | null) => {
     if (el) cardEls.current.set(index, el);
@@ -223,10 +231,10 @@ export function ShareImageDialog({ page, onClose }: { page: NotePage; onClose():
     return captureElementToPng(el, {
       width: modeSpec.width,
       height,
-      scale: modeSpec.scale,
+      scale: shareImageScale(modeSpec, height),
       backgroundColor: framed ? themeSpec.canvasBg : themeSpec.cardBg,
     });
-  }, [framed, modeSpec.fixedHeight, modeSpec.scale, modeSpec.width, themeSpec.canvasBg, themeSpec.cardBg]);
+  }, [framed, modeSpec, themeSpec.canvasBg, themeSpec.cardBg]);
 
   const announceCopy = useCallback((target: "main" | number, ok: boolean, label: string) => {
     if (copyTimerRef.current !== undefined) window.clearTimeout(copyTimerRef.current);
@@ -243,20 +251,20 @@ export function ShareImageDialog({ page, onClose }: { page: NotePage; onClose():
   const handleCopy = useCallback(async (pageIndex: number, target: "main" | number) => {
     try {
       await copyImageBlob(() => renderPageBlob(pageIndex));
-      announceCopy(target, true, pageSlices.length > 1 ? `已复制第 ${pageIndex + 1} 页图片` : "已复制图片到剪贴板");
+      announceCopy(target, true, pageItems.length > 1 ? `已复制第 ${pageIndex + 1} 页图片` : "已复制图片到剪贴板");
     } catch (reason) {
       const msg = reason instanceof Error ? reason.message : "复制失败，请下载图片";
       announceCopy(target, false, msg);
     }
-  }, [announceCopy, pageSlices.length, renderPageBlob]);
+  }, [announceCopy, pageItems.length, renderPageBlob]);
 
   const handleDownloadSingle = useCallback(async (pageIndex: number) => {
     if (busyMode !== null) return;
     const title = pageName(livePage) || "无标题";
-    setBusyMode(pageSlices.length === 1 ? "download" : pageIndex);
+    setBusyMode(pageItems.length === 1 ? "download" : pageIndex);
     try {
       const blob = await renderPageBlob(pageIndex);
-      const name = shareImageFilename(title, mode, { pageIndex, totalPages: pageSlices.length });
+      const name = shareImageFilename(title, mode, { pageIndex, totalPages: pageItems.length });
       downloadBlob(blob, name);
       toast(`已导出 ${name}`, "success");
     } catch (reason) {
@@ -264,7 +272,7 @@ export function ShareImageDialog({ page, onClose }: { page: NotePage; onClose():
     } finally {
       setBusyMode(null);
     }
-  }, [busyMode, livePage, mode, pageSlices.length, renderPageBlob, toast]);
+  }, [busyMode, livePage, mode, pageItems.length, renderPageBlob, toast]);
 
   const handleDownloadZip = useCallback(async () => {
     if (busyMode !== null) return;
@@ -272,34 +280,35 @@ export function ShareImageDialog({ page, onClose }: { page: NotePage; onClose():
     setBusyMode("zip");
     try {
       const items: Array<{ name: string; blob: Blob }> = [];
-      for (let i = 0; i < pageSlices.length; i += 1) {
+      for (let i = 0; i < pageItems.length; i += 1) {
         const blob = await renderPageBlob(i);
         items.push({
-          name: shareImageFilename(title, mode, { pageIndex: i, totalPages: pageSlices.length }),
+          name: shareImageFilename(title, mode, { pageIndex: i, totalPages: pageItems.length }),
           blob,
         });
       }
       const archive = await buildPngZip(items);
       const name = shareImageFilename(title, mode, { archive: true });
       downloadBlob(archive, name);
-      toast(`已打包导出 ${pageSlices.length} 张图片`, "success");
+      toast(`已打包导出 ${pageItems.length} 张图片`, "success");
     } catch (reason) {
       toast(reason instanceof Error ? reason.message : "打包导出失败，请重试", "error");
     } finally {
       setBusyMode(null);
     }
-  }, [busyMode, livePage, mode, pageSlices.length, renderPageBlob, toast]);
+  }, [busyMode, livePage, mode, pageItems.length, renderPageBlob, toast]);
 
   const availablePreviewWidth = Math.max(200, stageWidth - 32);
   const previewScale = Math.min(1, availablePreviewWidth / modeSpec.width);
-  const totalPages = pageSlices.length;
+  const totalPages = pageItems.length;
   const pageTitle = pageName(livePage) || "无标题";
-  const firstHeightPx = (modeSpec.fixedHeight ?? renderedHeights[0] ?? 400) * modeSpec.scale;
+  const firstHeight = modeSpec.fixedHeight ?? renderedHeights[0] ?? 400;
+  const scale = shareImageScale(modeSpec, firstHeight);
   const summaryText = mode === "xhs-cards"
     ? `共 ${totalPages} 张 3:4 卡片 · ${modeSpec.width * modeSpec.scale} × ${(modeSpec.fixedHeight ?? 720) * modeSpec.scale} px`
     : totalPages > 1
       ? `内容较长，已自动拆分为 ${totalPages} 张长图 · 宽 ${modeSpec.width * modeSpec.scale} px`
-      : `1 张长图 · ${modeSpec.width * modeSpec.scale} × ${firstHeightPx} px`;
+      : `1 张长图 · ${Math.round(modeSpec.width * scale)} × ${Math.round(firstHeight * scale)} px`;
 
   const mainCopied = copyFeedback?.target === "main" && copyFeedback.ok;
 
@@ -322,8 +331,7 @@ export function ShareImageDialog({ page, onClose }: { page: NotePage; onClose():
           {!bodyLoaded ? (
             <div className="share-preview__loading" role="status">正在加载页面内容…</div>
           ) : (
-            pageSlices.map((indices, pageIndex) => {
-              const items = indices.map((idx) => flowItems[idx]).filter(Boolean);
+            pageItems.map((items, pageIndex) => {
               const cardCssHeight = modeSpec.fixedHeight ?? renderedHeights[pageIndex] ?? 400;
               const isCardCopied = copyFeedback?.target === pageIndex && copyFeedback.ok;
               return (
@@ -381,6 +389,7 @@ export function ShareImageDialog({ page, onClose }: { page: NotePage; onClose():
                         showFooter={showFooter}
                         pageIndex={pageIndex}
                         totalPages={totalPages}
+                        onMediaReady={singleLong ? handleMediaReady : undefined}
                         cardRef={(el) => setCardRef(pageIndex, el)}
                       />
                     </div>
@@ -472,6 +481,12 @@ export function ShareImageDialog({ page, onClose }: { page: NotePage; onClose():
           <div className="share-studio__group">
             <span className="share-studio__label">版式细节</span>
             <div className="share-studio__toggles">
+              {modeSpec.fixedHeight === null ? (
+                <label className="share-studio__toggle">
+                  <span>单张长图</span>
+                  <input type="checkbox" checked={singleImage} onChange={(event) => setSingleImage(event.target.checked)} />
+                </label>
+              ) : null}
               <label className="share-studio__toggle">
                 <span>外框留白</span>
                 <input type="checkbox" checked={framed} onChange={(event) => setFramed(event.target.checked)} />
@@ -485,6 +500,9 @@ export function ShareImageDialog({ page, onClose }: { page: NotePage; onClose():
 
           <div className="share-studio__foot">
             <p className="share-studio__summary">{summaryText}</p>
+            {scale < modeSpec.scale && totalPages === 1 ? (
+              <p className="share-studio__notice">内容较长，已降低分辨率以保留完整内容。</p>
+            ) : null}
             {missingAssets > 0 ? (
               <p className="share-studio__notice">{missingAssets} 张附件图片未能读取，已自动跳过。</p>
             ) : null}
@@ -527,7 +545,7 @@ export function ShareImageDialog({ page, onClose }: { page: NotePage; onClose():
         </aside>
       </div>
 
-      {bodyLoaded ? (
+      {bodyLoaded && !singleLong ? (
         <div className="share-measure" aria-hidden="true">
           <ShareImageCard
             page={livePage}

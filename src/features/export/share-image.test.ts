@@ -7,6 +7,8 @@ import {
   packItemsIntoPages,
   shareCardContentWidth,
   shareImageFilename,
+  getShareModeSpec,
+  shareImageScale,
 } from "./share-image-layout";
 
 let seq = 0;
@@ -27,6 +29,17 @@ function makeTree(...blocks: Block[]): BlockTree {
 }
 
 describe("share-image-layout", () => {
+  it("keeps normal images at 2x and scales very tall images to fit the canvas", () => {
+    const mobile = getShareModeSpec("mobile-long");
+    expect(shareImageScale(mobile, 5601)).toBe(2);
+    const desktop = getShareModeSpec("desktop-long");
+    const scale = shareImageScale(desktop, 7913);
+    expect(scale).toBeGreaterThan(1);
+    expect(scale).toBeLessThan(2);
+    expect(desktop.width * 7913 * scale ** 2).toBeCloseTo(16_000_000);
+    expect(shareImageScale(mobile, 40001) * 40001).toBeCloseTo(32760);
+  });
+
   it("flattens blocks in order, tracks continuous numbered lists, and guards cycles", () => {
     const h1 = makeBlock({ kind: "heading1", content: [{ text: "第一章" }] });
     const n1 = makeBlock({ kind: "numbered", content: [{ text: "第一点" }] });

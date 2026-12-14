@@ -419,3 +419,55 @@ test("ITEM-75: 宽表格自动切换行卡片与紧凑横表、并导出三端�
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
   expect(overflow).toBe(false);
 });
+
+test("手机和电脑长图可将多页内容完整导出为单张 PNG", async ({ page }) => {
+  await register(page, "share_single");
+  const token = await createToken(page);
+  const paragraphs = Array.from({ length: 180 }, (_, i) => `第 ${i + 1} 段分享内容`);
+  const created = await agent(token, "POST", "/api/v1/pages", {
+    title: "整篇长图",
+    markdown: paragraphs.join("\n\n"),
+  });
+  expect(created.status).toBe(201);
+  await page.reload();
+  await page.locator(".tree-row__main").filter({ hasText: "整篇长图" }).first().click();
+  await page.getByRole("button", { name: "More page actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "生成分享图…", exact: true }).click();
+
+  const dialog = page.locator(".share-image-dialog");
+  const single = dialog.getByRole("checkbox", { name: "单张长图" });
+  const cards = dialog.locator(".share-preview .share-canvas");
+  await expect(single).not.toBeChecked();
+  await expect.poll(() => cards.count()).toBeGreaterThan(1);
+  await single.check();
+  await dialog.getByRole("checkbox", { name: "底部署名" }).uncheck();
+
+  for (const mode of ["手机长图", "电脑长图"]) {
+    await dialog.getByRole("radio", { name: new RegExp(mode) }).click();
+    await expect(single).toBeChecked();
+    await expect(cards).toHaveCount(1);
+    await expect(cards.locator(".share-card__item")).toHaveText(paragraphs);
+    await expect(cards.locator(".share-card__page-num")).toHaveCount(0);
+    await expect(dialog.getByRole("button", { name: "复制图片" })).toBeVisible();
+    const download = page.waitForEvent("download");
+    await dialog.getByRole("button", { name: "下载 PNG" }).click();
+    const file = await download;
+    expect(file.suggestedFilename()).toBe("整篇长图.png");
+    const { default: sharp } = await import("sharp");
+    const png = sharp(await readFile((await file.path())!));
+    const { width, height } = await png.metadata();
+    await expect(dialog.locator(".share-studio__summary")).toHaveText(`1 张长图 · ${width} × ${height} px`);
+    expect(height).toBeGreaterThan(11200);
+    // With the footer off, the bottom of the image must still contain text.
+    const tail = await png.extract({ left: 0, top: height - 250, width, height: 250 }).greyscale().raw().toBuffer();
+    expect(tail.some((pixel) => pixel < 100)).toBe(true);
+  }
+
+  await dialog.getByRole("radio", { name: /小红书 3:4/ }).click();
+  await expect(single).toHaveCount(0);
+  await expect.poll(() => cards.count()).toBeGreaterThan(1);
+  await dialog.getByRole("radio", { name: /手机长图/ }).click();
+  await expect(cards).toHaveCount(1);
+  await single.uncheck();
+  await expect(dialog.getByRole("button", { name: /打包下载/ })).toBeVisible();
+});
