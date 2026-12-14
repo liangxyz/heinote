@@ -207,13 +207,13 @@ export function PublicLinks({ pageId }: { pageId: string }) {
     catch { toast("复制失败，请选中地址手动复制", "error"); }
   };
 
-  return <section className="public-links" aria-label="公开只读链接" aria-busy={loading || Boolean(pending)}>
-    <div className="public-links__head">
+  return <section className="share-section public-links" aria-label="公开只读链接" aria-busy={loading || Boolean(pending)}>
+    <div className="share-section__head">
       <div>
         <h2><Link size={15} aria-hidden="true" />公开只读链接</h2>
-        <p className="public-links__description">获得链接的人无需账号即可阅读此页及子页；可切换为网站模式并配置自定义短链。</p>
+        <p>获得链接的人无需账号即可阅读此页及子页；可切换为网站模式并配置自定义短链。</p>
       </div>
-      <button type="button" className="btn public-links__create" disabled={loading || Boolean(pending)} onClick={() => void create()}>
+      <button type="button" className="btn share-section__action" disabled={loading || Boolean(pending)} onClick={() => void create()}>
         <Plus size={14} aria-hidden="true" />{pending === "create" ? "创建中…" : "创建链接"}
       </button>
     </div>

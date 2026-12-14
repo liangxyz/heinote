@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Check, Copy, Globe, RefreshCw, ShieldX, Trash2 } from "lucide-react";
+import { Check, Copy, Globe, Plus, RefreshCw, ShieldX, Trash2 } from "lucide-react";
 import { ProfileAvatar } from "../../components/ProfileAvatar";
 import { copyText } from "../../core/clipboard";
 import { api, errorMessage } from "../account/api";
@@ -173,31 +173,29 @@ export function RemoteMountShareSection({
   const link = data?.link;
 
   return (
-    <section className="share-dialog__section" aria-label="跨实例挂载协作">
-      <div className="share-dialog__section-head" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontWeight: 600, fontSize: 13 }}>
-          <Globe size={14} aria-hidden="true" />
-          跨实例挂载协作
-        </span>
+    <section className="share-section" aria-label="跨实例挂载协作">
+      <div className="share-section__head">
+        <div>
+          <h2><Globe size={15} aria-hidden="true" />跨实例挂载协作</h2>
+          {loading ? (
+            <p>读取挂载设置中…</p>
+          ) : !link ? (
+            <p>开启后，其他小黑笔记实例的用户可通过此链接将该{spaceId ? "空间" : "页面或数据库"}直接挂载到自己的侧边栏参与实时协作，数据始终保存在你的实例中。</p>
+          ) : null}
+        </div>
         {!link && !loading ? (
           <button
             type="button"
-            className="btn btn--small"
+            className="btn share-section__action"
             disabled={busy || disabled}
             onClick={() => void upsert({ defaultRole: "editor", requireApproval: false, enabled: true })}
           >
-            生成挂载链接
+            <Plus size={14} aria-hidden="true" />生成挂载链接
           </button>
         ) : null}
       </div>
 
-      {loading ? (
-        <p className="share-dialog__hint">读取挂载设置中…</p>
-      ) : !link ? (
-        <p className="share-dialog__hint">
-          开启后，其他小黑笔记实例的用户可通过此链接将该{spaceId ? "空间" : "页面或数据库"}直接挂载到自己的侧边栏参与实时协作，数据始终保存在你的实例中。
-        </p>
-      ) : (
+      {!loading && link ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 8 }}>
           <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
             <input
@@ -255,7 +253,7 @@ export function RemoteMountShareSection({
             </label>
           </div>
         </div>
-      )}
+      ) : null}
 
       {data && data.pendingRequests.length > 0 ? (
         <div style={{ marginTop: 10 }}>

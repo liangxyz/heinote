@@ -435,11 +435,11 @@ export function ShareDialog({ page, onClose }: { page: NotePage; onClose(): void
         ) : null}
         {myRole === "owner" && !library && !space?.remote ? <PublicLinks key={page.id} pageId={page.id} /> : null}
         {!library ? (
-          <section className="offline-share" aria-label="离线 HTML 分享">
-            <div className="offline-share__head">
+          <section className="share-section" aria-label="离线 HTML 分享">
+            <div className="share-section__head">
               <div>
                 <h2><FileCode size={15} aria-hidden="true" />离线 HTML</h2>
-                <p className="offline-share__description">
+                <p>
                   {subpageCount > 0
                     ? `导出此页及 ${subpageCount} 个子页面为单个离线 HTML 文件，含目录树与内嵌附件，可直接发送或托管到其他服务器。`
                     : "导出此页为单个离线 HTML 文件，含内嵌附件，无需连接当前服务器即可阅读或托管。"}
@@ -447,7 +447,7 @@ export function ShareDialog({ page, onClose }: { page: NotePage; onClose(): void
               </div>
               <button
                 type="button"
-                className="btn offline-share__export"
+                className="btn share-section__action"
                 disabled={busy || exportingHtml}
                 onClick={() => void exportOfflineHtml()}
               >

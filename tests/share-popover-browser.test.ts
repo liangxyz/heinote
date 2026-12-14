@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startServer } from "../server/index.ts";
 
-test("share suggestions float without pushing the roster", async ({ page }) => {
+test("share sections match and suggestions float without pushing the roster", async ({ page }) => {
   const directory = await mkdtemp(join(tmpdir(), "share-pop-"));
   const server = await startServer({ dataDir: directory, port: 0, host: "127.0.0.1" });
   try {
@@ -30,6 +30,25 @@ test("share suggestions float without pushing the roster", async ({ page }) => {
 
     const rosterHeading = page.getByRole("heading", { name: "成员共享", exact: true });
     await expect(rosterHeading).toBeVisible();
+    await expect(page.getByRole("button", { name: "生成挂载链接" })).toBeVisible();
+    const sectionStyles = async (name: string) => {
+      const section = page.getByRole("region", { name, exact: true });
+      return section.evaluate((root) => {
+        const heading = root.querySelector("h2")!;
+        const description = getComputedStyle(heading.nextElementSibling!);
+        const action = root.querySelector("button")!;
+        const button = getComputedStyle(action);
+        return {
+          title: getComputedStyle(heading).font,
+          text: [description.fontSize, description.lineHeight, description.color],
+          button: [button.height, button.backgroundColor, button.color, button.paddingInline],
+          icon: action.querySelector("svg")?.getAttribute("width"),
+        };
+      });
+    };
+    const reference = await sectionStyles("公开只读链接");
+    expect(await sectionStyles("跨实例挂载协作")).toEqual(reference);
+    expect(await sectionStyles("离线 HTML 分享")).toEqual(reference);
     const before = (await rosterHeading.boundingBox())!;
 
     const input = page.getByLabel("Add people by handle");
