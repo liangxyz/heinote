@@ -15,6 +15,20 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.120",
+    "date": "2026-12-14",
+    "items": [
+      {
+        "category": "feature",
+        "text": "页面和数据库支持直接导出为 A4 分页 PDF。正文可搜索、可复制，保留插图、表格、公式和代码。子页面和数据库行页面分别另起一页。"
+      },
+      {
+        "category": "improvement",
+        "text": "精简 HTML 等格式的导出说明，统一桌面和手机端各选项的高度。"
+      }
+    ]
+  },
+  {
     "version": "0.1.119",
     "date": "2026-12-14",
     "items": [
