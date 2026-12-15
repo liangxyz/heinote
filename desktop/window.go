@@ -172,11 +172,13 @@ func (a *DesktopApp) showAndFocusWindow() {
 	if win == nil {
 		return
 	}
-	if win.IsMinimised() {
-		win.UnMinimise()
-	}
-	win.Show()
-	win.Focus()
+	a.onUIThread(func() {
+		if win.IsMinimised() {
+			win.UnMinimise()
+		}
+		win.Show()
+		win.Focus()
+	})
 }
 
 func (a *DesktopApp) navigateMainWindow(targetURL, origin string) {
@@ -188,10 +190,12 @@ func (a *DesktopApp) navigateMainWindow(targetURL, origin string) {
 	if win == nil {
 		return
 	}
-	win.SetURL(targetURL)
-	if win.IsMinimised() {
-		win.UnMinimise()
-	}
-	win.Show()
-	win.Focus()
+	a.onUIThread(func() {
+		win.SetURL(targetURL)
+		if win.IsMinimised() {
+			win.UnMinimise()
+		}
+		win.Show()
+		win.Focus()
+	})
 }
