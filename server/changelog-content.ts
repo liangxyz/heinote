@@ -15,6 +15,16 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.124",
+    "date": "2026-12-15",
+    "items": [
+      {
+        "category": "improvement",
+        "text": "补全斜杠 `/` 菜单全套块级与快捷入口：新增代码块（支持 `/code`、`/snippet`、`/代码片段`）、Mermaid / PlantUML 图表快捷块、1–5 级标题、有序/无序列表、引用块、分割线、正文文本与今日日期（`/date`），并支持键盘上下导航自动滚动跟随。"
+      }
+    ]
+  },
+  {
     "version": "0.1.123",
     "date": "2026-12-15",
     "items": [
