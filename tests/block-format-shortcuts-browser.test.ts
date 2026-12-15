@@ -245,3 +245,55 @@ test("FormatToolbar offers text-only actions while BlockMenu Turn into menu disp
   await expect(blockTurnMenu.locator('[role="menuitem"]', { hasText: "无序列表" })).toContainText("⌘⌥5");
   await expect(blockTurnMenu.locator('[role="menuitem"]', { hasText: "代码块" })).toContainText("⌘⌥8");
 });
+
+test("slash menu creates code, diagram, heading, divider, and date blocks", async ({ page }) => {
+  await openPage(page, "blkfmt-slash", "Block Format Slash");
+  const blocks = page.locator(".block");
+  const editable = () => page.locator('.block__editable[contenteditable="true"]').last();
+
+  // 1. /code creates a code block; Meta+Enter leaves it for a new line below.
+  await editable().click();
+  await page.keyboard.type("/code");
+  const slashMenu = page.getByRole("listbox", { name: "Blocks", exact: true });
+  await expect(slashMenu).toBeVisible();
+  await expect(slashMenu.getByRole("option").first()).toContainText("Code");
+  await page.keyboard.press("Enter");
+  await expect(blocks.nth(0)).toHaveClass(/\bblock--code\b/);
+  await page.keyboard.type("const x = 1;");
+  await expect(blocks.nth(0)).toContainText("const x = 1;");
+  await page.keyboard.press("Meta+Enter");
+
+  // 2. /mermaid creates a code block pre-selected to Mermaid.
+  await page.keyboard.type("/mermaid");
+  await expect(slashMenu.getByRole("option").first()).toContainText("Mermaid");
+  await page.keyboard.press("Enter");
+  await expect(blocks.nth(1)).toHaveClass(/\bblock--code\b/);
+  await expect(blocks.nth(1).locator(".block__code-lang")).toContainText("Mermaid");
+  await page.keyboard.press("Meta+Enter");
+
+  // 3. /divider on an empty line converts it and focuses a new editable line below.
+  await page.keyboard.type("/divider");
+  await expect(slashMenu.getByRole("option").first()).toContainText("Divider");
+  await page.keyboard.press("Enter");
+  await expect(blocks.nth(2)).toHaveClass(/\bblock--divider\b/);
+  await expect(blocks.nth(3)).toHaveClass(/\bblock--text\b/);
+
+  // 4. Inline /divider after existing words keeps the words, inserts a divider, and moves caret below.
+  await page.keyboard.type("keep me /hr");
+  await expect(slashMenu.getByRole("option").first()).toContainText("Divider");
+  await page.keyboard.press("Enter");
+  await expect(blocks.nth(3)).toHaveClass(/\bblock--text\b/);
+  await expect(blocks.nth(3)).toContainText("keep me");
+  await expect(blocks.nth(4)).toHaveClass(/\bblock--divider\b/);
+  await expect(blocks.nth(5)).toHaveClass(/\bblock--text\b/);
+
+  // 5. /h2 and /date work seamlessly on the trailing block.
+  await page.keyboard.type("/h2");
+  await expect(slashMenu.getByRole("option").first()).toContainText("Heading 2");
+  await page.keyboard.press("Enter");
+  await expect(blocks.nth(5)).toHaveClass(/\bblock--heading2\b/);
+  await page.keyboard.type("Today: /date");
+  await expect(slashMenu.getByRole("option").first()).toContainText("Date");
+  await page.keyboard.press("Enter");
+  await expect(blocks.nth(5).locator('.mention[data-mention="date"]')).toHaveAttribute("data-label", "Today");
+});

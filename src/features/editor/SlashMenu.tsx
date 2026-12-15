@@ -1,5 +1,5 @@
-import { CalendarDays, Columns3, Database, Image as ImageIcon, LayoutGrid, LayoutList, Paperclip, Sigma } from "lucide-react";
-import type { ComponentType } from "react";
+import { CalendarDays, Columns3, Database, GitBranch, Image as ImageIcon, LayoutGrid, LayoutList, Paperclip, Sigma, Workflow } from "lucide-react";
+import { useEffect, useRef, type ComponentType } from "react";
 import type { BlockKind, DatabaseViewKind } from "../../core/types";
 import { BLOCK_DEFINITIONS, DatabaseIcon, PageIcon } from "./block-registry";
 
@@ -19,9 +19,12 @@ export interface Command {
   /** `page` leaves a child page; `database-inline` draws a new database right
    *  here, opening on `view`; `database-page` makes a full-page database and
    *  leaves a link to it, which is what `/database` used to do; `image` and
-   *  `file` open the native picker for images or attachments. */
-  action?: "page" | "database-inline" | "database-page" | "database-linked" | "image" | "file" | "inline-equation";
+   *  `file` open the native picker for images or attachments; `date` inserts
+   *  today's date mention. */
+  action?: "page" | "database-inline" | "database-page" | "database-linked" | "image" | "file" | "inline-equation" | "date";
   view?: DatabaseViewKind;
+  /** Pre-selected code language for diagram presets such as Mermaid and PlantUML. */
+  language?: string;
 }
 
 const COMMANDS: Command[] = [
@@ -40,6 +43,29 @@ const COMMANDS: Command[] = [
     icon: Sigma, group: "Basic",
     aliases: ["math", "latex", "katex", "formula", "inline math", "行内公式", "公式"],
     action: "inline-equation",
+  },
+  {
+    id: "date", label: "Date",
+    hint: "@today",
+    icon: CalendarDays, group: "Basic",
+    aliases: ["today", "now", "日期", "今天", "今日"],
+    action: "date",
+  },
+  {
+    id: "mermaid", label: "Mermaid",
+    hint: "```mermaid",
+    icon: Workflow, group: "Basic",
+    aliases: ["diagram", "flowchart", "chart", "sequence", "graph", "流程图", "时序图", "架构图", "图表", "画图"],
+    kind: "code",
+    language: "mermaid",
+  },
+  {
+    id: "plantuml", label: "PlantUML",
+    hint: "```plantuml",
+    icon: GitBranch, group: "Basic",
+    aliases: ["uml", "puml", "diagram", "sequence", "流程图", "时序图", "类图", "uml图"],
+    kind: "code",
+    language: "plantuml",
   },
   {
     id: "image", label: "Image",
@@ -95,8 +121,7 @@ const COMMANDS: Command[] = [
 /* A database entry that matches as well as a basic block ranks after it:
    "/to" is a to-do before anything else, and "/table" the simple table
    before the database's Table view; "/cal" still leads with the view,
-   because no basic block answers to it. (What Markdown writes — headings,
-   lists, quotes, code, rules — is not in the menu at all.) */
+   because no basic block answers to it. */
 const DATABASE_PENALTY = 2.5;
 
 /** Ranks a query against a command: a prefix of the label beats a prefix of an
@@ -133,6 +158,12 @@ export function SlashMenu({
   activeIndex: number;
   onSelect(command: Command): void;
 }) {
+  const listRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    listRef.current?.querySelector(`[data-slash-index="${activeIndex}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex, commands]);
+
   if (!commands.length) {
     return <div className="menu slash"><div className="slash__empty">No results</div></div>;
   }
@@ -141,7 +172,7 @@ export function SlashMenu({
     .filter((entry) => entry.items.length);
 
   return (
-    <div className="menu slash" role="listbox" aria-label="Blocks">
+    <div ref={listRef} className="menu slash" role="listbox" aria-label="Blocks">
       {grouped.map(({ group, items }) => (
         <div className="menu__section" key={group}>
           <div className="menu__section-title">{group}</div>

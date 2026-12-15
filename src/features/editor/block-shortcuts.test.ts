@@ -270,4 +270,43 @@ describe("Chinese IME block shortcuts, slash aliases, and date mentions", () => 
     expect(mentionItems("明天", "@", {}, "p1", now).some((item) => item.kind === "date" && item.label === "Tomorrow")).toBe(true);
     expect(mentionItems("昨天", "@", {}, "p1", now).some((item) => item.kind === "date" && item.label === "Yesterday")).toBe(true);
   });
+
+  it("includes code, diagrams, headings, lists, quote, divider, text, and date in slashCommands", () => {
+    expect(slashCommands("/code")[0]?.id).toBe("code");
+    expect(slashCommands("/snippet")[0]?.id).toBe("code");
+    expect(slashCommands("/代码片段")[0]?.id).toBe("code");
+    expect(slashCommands("/mermaid")[0]).toMatchObject({ id: "mermaid", kind: "code", language: "mermaid" });
+    expect(slashCommands("/plantuml")[0]).toMatchObject({ id: "plantuml", kind: "code", language: "plantuml" });
+    expect(slashCommands("/流程图").map((c) => c.id)).toEqual(["mermaid", "plantuml"]);
+
+    expect(slashCommands("/h1")[0]?.id).toBe("heading1");
+    expect(slashCommands("/h2")[0]?.id).toBe("heading2");
+    expect(slashCommands("/h3")[0]?.id).toBe("heading3");
+    expect(slashCommands("/h4")[0]?.id).toBe("heading4");
+    expect(slashCommands("/h5")[0]?.id).toBe("heading5");
+    expect(slashCommands("/heading").slice(0, 5).map((c) => c.id)).toEqual([
+      "heading1", "heading2", "heading3", "heading4", "heading5",
+    ]);
+    expect(slashCommands("/标题").slice(0, 5).map((c) => c.id)).toEqual([
+      "heading1", "heading2", "heading3", "heading4", "heading5",
+    ]);
+
+    expect(slashCommands("/ul")[0]?.id).toBe("bullet");
+    expect(slashCommands("/无序列表")[0]?.id).toBe("bullet");
+    expect(slashCommands("/ol")[0]?.id).toBe("numbered");
+    expect(slashCommands("/有序列表")[0]?.id).toBe("numbered");
+    expect(slashCommands("/list")[0]?.id).toBe("bullet");
+
+    expect(slashCommands("/quote")[0]?.id).toBe("quote");
+    expect(slashCommands("/引用")[0]?.id).toBe("quote");
+    expect(slashCommands("/hr")[0]?.id).toBe("divider");
+    expect(slashCommands("/分割线")[0]?.id).toBe("divider");
+    expect(slashCommands("/text")[0]?.id).toBe("text");
+    expect(slashCommands("/正文")[0]?.id).toBe("text");
+
+    expect(slashCommands("/date")[0]).toMatchObject({ id: "date", action: "date" });
+    expect(slashCommands("/今天")[0]).toMatchObject({ id: "date", action: "date" });
+    expect(slashCommands("/to")[0]?.id).toBe("todo");
+    expect(slashCommands("/table")[0]?.id).toBe("table");
+  });
 });

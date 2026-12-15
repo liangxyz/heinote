@@ -6,6 +6,7 @@ import {
   inlineFromText,
   inlinePlainText,
   insertMention,
+  isoDate,
   isWebAddress,
   MENTION_CHAR,
   normalizeInlineContent,
@@ -458,6 +459,13 @@ export function blockTyping(editor: Editor & Pick<ReturnType<typeof useMedia>, "
       return;
     }
 
+    if (command.action === "date") {
+      const offset = Math.min(slash.from, inlinePlainText(stripped).length);
+      const inserted = insertMention(stripped, offset, offset, { kind: "date", date: isoDate(new Date()) });
+      execute(updateBlockContent(tree, block.id, inserted.content), { id: block.id, start: inserted.caret, force: true });
+      return;
+    }
+
     if (command.action === "image" || command.action === "file") {
       execute(updateBlockContent(tree, block.id, stripped), { id: block.id, start: slash.from, force: true });
       pickMedia(
@@ -551,7 +559,55 @@ export function blockTyping(editor: Editor & Pick<ReturnType<typeof useMedia>, "
       );
       return;
     }
-    // A to-do or a callout: the line becomes one, words and all.
+    if (target === "divider") {
+      if (!inlinePlainText(stripped)) {
+        const converted = updateBlockFields(tree, block.id, {
+          kind: "divider",
+          content: [],
+          checked: undefined,
+        });
+        if (!converted) return;
+        const placed = applyEditorTransaction(tree, converted);
+        const trailing = insertBlockAfter(placed, block.id, createId("block"));
+        execute({
+          mutations: [...converted.mutations, ...(trailing?.mutations ?? [])],
+          focus: trailing?.focus,
+          ...(converted.semantic && (!trailing || trailing.semantic)
+            ? { semantic: [...converted.semantic, ...(trailing?.semantic ?? [])] }
+            : {}),
+        });
+        return;
+      }
+      const dividerId = createId("block");
+      const updated = updateBlockContent(tree, block.id, stripped);
+      if (!updated) return;
+      const afterUpdated = applyEditorTransaction(tree, updated);
+      const inserted = insertBlockAfter(afterUpdated, block.id, dividerId, "divider");
+      if (!inserted) return;
+      const afterDivider = applyEditorTransaction(afterUpdated, inserted);
+      const trailing = insertBlockAfter(afterDivider, dividerId, createId("block"));
+      const allSemantic = updated.semantic && inserted.semantic && (!trailing || trailing.semantic)
+        ? [...updated.semantic, ...inserted.semantic, ...(trailing?.semantic ?? [])]
+        : undefined;
+      execute({
+        mutations: [...updated.mutations, ...inserted.mutations, ...(trailing?.mutations ?? [])],
+        ...(trailing?.focus ? { focus: trailing.focus } : {}),
+        ...(allSemantic ? { semantic: allSemantic } : {}),
+      });
+      return;
+    }
+    if (target === "code") {
+      const language = command.language ?? lastCodeLanguage();
+      if (command.language) rememberCodeLanguage(command.language);
+      execute(updateBlockFields(tree, block.id, {
+        kind: "code",
+        content: stripped,
+        checked: undefined,
+        language,
+      }), { id: block.id, start: slash.from, force: true });
+      return;
+    }
+    // Text, headings, lists, quote, to-do, or callout: the line becomes one, words and all.
     execute(updateBlockFields(tree, block.id, {
       kind: target,
       content: stripped,

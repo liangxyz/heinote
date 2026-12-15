@@ -43,10 +43,7 @@ export interface BlockDefinition {
   keyDigit?: string;
   canHaveChildren: boolean;
   /** Offered by the slash menu, matched on its label and these keywords as
-   *  well, so "check" finds the to-do the way Notion's aliases do. What
-   *  Markdown already writes — a heading's `#`, a list's `-`, a quote's `>`,
-   *  a fence's ```, a rule's `---` — is typed, not picked; the menu keeps
-   *  what typing cannot reach. */
+   *  well, so "check" finds the to-do and "snippet" finds code. */
   slash?: { aliases: string[] };
 }
 
@@ -55,31 +52,37 @@ export const BLOCK_DEFINITIONS: readonly BlockDefinition[] = [
     kind: "text", label: "Text",
     icon: TextIcon, tag: "div", editable: true, continueAs: "text", shortcuts: [], keyDigit: "0", canHaveChildren: true,
     placeholder: "Write something, or press ‘/’ for commands",
+    slash: { aliases: ["paragraph", "plain", "normal", "p", "文本", "正文", "段落", "普通文本"] },
   },
   {
     kind: "heading1", label: "Heading 1",
     icon: Heading1, tag: "h1", editable: true, continueAs: "text", shortcuts: ["#"], keyDigit: "1", canHaveChildren: true,
     placeholder: "Heading 1",
+    slash: { aliases: ["h1", "title", "heading", "大标题", "一级标题", "标题1", "标题"] },
   },
   {
     kind: "heading2", label: "Heading 2",
     icon: Heading2, tag: "h2", editable: true, continueAs: "text", shortcuts: ["##"], keyDigit: "2", canHaveChildren: true,
     placeholder: "Heading 2",
+    slash: { aliases: ["h2", "subtitle", "subheading", "中标题", "二级标题", "标题2", "标题"] },
   },
   {
     kind: "heading3", label: "Heading 3",
     icon: Heading3, tag: "h3", editable: true, continueAs: "text", shortcuts: ["###"], keyDigit: "3", canHaveChildren: true,
     placeholder: "Heading 3",
+    slash: { aliases: ["h3", "小标题", "三级标题", "标题3", "标题"] },
   },
   {
     kind: "heading4", label: "Heading 4",
     icon: Heading4, tag: "h4", editable: true, continueAs: "text", shortcuts: ["####"], canHaveChildren: true,
     placeholder: "Heading 4",
+    slash: { aliases: ["h4", "四级标题", "标题4", "标题"] },
   },
   {
     kind: "heading5", label: "Heading 5",
     icon: Heading5, tag: "h5", editable: true, continueAs: "text", shortcuts: ["#####"], canHaveChildren: true,
     placeholder: "Heading 5",
+    slash: { aliases: ["h5", "五级标题", "标题5", "标题"] },
   },
   {
     kind: "todo", label: "To-do list",
@@ -92,16 +95,19 @@ export const BLOCK_DEFINITIONS: readonly BlockDefinition[] = [
     kind: "bullet", label: "Bulleted list",
     icon: List, tag: "div", editable: true, continueAs: "bullet", shortcuts: ["-", "*", "+"], keyDigit: "5",
     canHaveChildren: true, placeholder: "List",
+    slash: { aliases: ["ul", "unordered", "list", "bullet", "points", "dots", "无序列表", "列表", "项目符号"] },
   },
   {
     kind: "numbered", label: "Numbered list",
     icon: ListOrdered, tag: "div", editable: true, continueAs: "numbered", shortcuts: ["1.", "1)"], keyDigit: "6",
     canHaveChildren: true, placeholder: "List",
+    slash: { aliases: ["ol", "ordered", "list", "number", "numbered", "有序列表", "编号列表", "数字列表"] },
   },
   {
     kind: "quote", label: "Quote",
     icon: Quote, tag: "blockquote", editable: true, continueAs: "text", shortcuts: [">", '"', "|"], keyDigit: "7",
     canHaveChildren: true, placeholder: "Empty quote",
+    slash: { aliases: ["blockquote", "citation", "quote", "引用", "引用块"] },
   },
   {
     kind: "callout", label: "Callout",
@@ -113,6 +119,7 @@ export const BLOCK_DEFINITIONS: readonly BlockDefinition[] = [
     kind: "code", label: "Code",
     icon: Code2, tag: "pre", editable: true, continueAs: "text", shortcuts: ["```"], keyDigit: "8", canHaveChildren: false,
     placeholder: "Code",
+    slash: { aliases: ["codeblock", "snippet", "pre", "fence", "programming", "代码", "代码块", "代码片段"] },
   },
   {
     kind: "equation", label: "Block equation",
@@ -154,6 +161,7 @@ export const BLOCK_DEFINITIONS: readonly BlockDefinition[] = [
     kind: "divider", label: "Divider",
     icon: Minus, editable: false, shortcuts: ["---", "___", "***"],
     canHaveChildren: false,
+    slash: { aliases: ["hr", "rule", "line", "separator", "horizontal", "分割线", "分隔线", "横线"] },
   },
   {
     kind: "canvas_card", label: "Canvas card",

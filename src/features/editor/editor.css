@@ -1924,11 +1924,10 @@ pre.block__editable {
 
 /* ── Slash menu ───────────────────────────────────────────────────────── */
 
-/* One line an entry, as Notion's menu is now: its glyph and its name — what
-   it does is its tooltip — and, where Markdown writes it too, that Markdown.
-   Only what typing cannot reach is here, so it is short. */
+/* One line an entry, as Notion's menu is: its glyph and its name, and —
+   where Markdown writes it too — that Markdown shortcut hint. */
 .slash {
-  width: 228px;
+  width: 248px;
 }
 
 .slash .menu__label {
