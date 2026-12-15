@@ -1,124 +1,39 @@
 package main
 
 import (
-	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"strings"
 )
 
+const (
+	externalLinkMsgPrefix = "heinote:open-external:"
+	maxExternalURLLen     = 4096
+)
+
 type BrowserCommand struct {
-	Path      string
-	Args      []string
-	IsAppMode bool
+	Path string
+	Args []string
 }
 
-func windowsBrowserCandidates() []string {
-	var dirs []string
-	for _, env := range []string{"PROGRAMFILES(X86)", "PROGRAMFILES", "LOCALAPPDATA"} {
-		if val := strings.TrimSpace(os.Getenv(env)); val != "" {
-			dirs = append(dirs, val)
-		}
-	}
-	rels := []string{
-		filepath.Join("Microsoft", "Edge", "Application", "msedge.exe"),
-		filepath.Join("Google", "Chrome", "Application", "chrome.exe"),
-		filepath.Join("BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
-		filepath.Join("Chromium", "Application", "chrome.exe"),
-	}
-	var out []string
-	for _, rel := range rels {
-		for _, dir := range dirs {
-			out = append(out, filepath.Join(dir, rel))
-		}
-	}
-	return out
-}
-
-func macOSBrowserCandidates() []string {
-	home, _ := os.UserHomeDir()
-	roots := []string{"/Applications"}
-	if home != "" {
-		roots = append(roots, filepath.Join(home, "Applications"))
-	}
-	apps := []string{
-		"Google Chrome.app",
-		"Microsoft Edge.app",
-		"Brave Browser.app",
-		"Chromium.app",
-	}
-	var out []string
-	for _, app := range apps {
-		for _, root := range roots {
-			out = append(out, filepath.Join(root, app))
-		}
-	}
-	return out
-}
-
-func linuxBrowserCandidates() []string {
-	names := []string{"google-chrome", "microsoft-edge", "chromium", "chromium-browser", "brave-browser"}
-	var out []string
-	for _, name := range names {
-		if path, err := exec.LookPath(name); err == nil {
-			out = append(out, path)
-		}
-	}
-	return out
-}
-
-func appModeFlags(targetURL, profileDir string) []string {
-	args := []string{"--app=" + targetURL}
-	if strings.TrimSpace(profileDir) != "" {
-		args = append(args, "--user-data-dir="+profileDir)
-	}
-	args = append(args, "--no-first-run", "--no-default-browser-check")
-	return args
-}
-
-func ResolveBrowserCommand(goos, targetURL, profileDir string, candidates []string, exists func(string) bool) BrowserCommand {
-	for _, candidate := range candidates {
-		if candidate == "" || !exists(candidate) {
-			continue
-		}
-		flags := appModeFlags(targetURL, profileDir)
-		if goos == "darwin" {
-			// Launch via LaunchServices (`open -n -a`) with an isolated profile so
-			// Chrome/Edge does not collide with the user's primary profile or crash
-			// with SIGTRAP when invoked directly from its inner binary.
-			args := append([]string{"-n", "-a", candidate, "--args"}, flags...)
-			return BrowserCommand{
-				Path:      "open",
-				Args:      args,
-				IsAppMode: true,
-			}
-		}
-		return BrowserCommand{
-			Path:      candidate,
-			Args:      flags,
-			IsAppMode: true,
-		}
-	}
+func ResolveExternalURLCommand(goos, targetURL string) BrowserCommand {
 	switch goos {
 	case "windows":
 		return BrowserCommand{
-			Path:      "rundll32",
-			Args:      []string{"url.dll,FileProtocolHandler", targetURL},
-			IsAppMode: false,
+			Path: "rundll32",
+			Args: []string{"url.dll,FileProtocolHandler", targetURL},
 		}
 	case "darwin":
 		return BrowserCommand{
-			Path:      "open",
-			Args:      []string{targetURL},
-			IsAppMode: false,
+			Path: "open",
+			Args: []string{targetURL},
 		}
 	default:
 		return BrowserCommand{
-			Path:      "xdg-open",
-			Args:      []string{targetURL},
-			IsAppMode: false,
+			Path: "xdg-open",
+			Args: []string{targetURL},
 		}
 	}
 }
@@ -133,35 +48,47 @@ func dirExists(path string) bool {
 	return err == nil && info.IsDir()
 }
 
-func OpenAppWindow(targetURL, profileDir string) error {
-	if strings.TrimSpace(profileDir) != "" {
-		_ = os.MkdirAll(profileDir, 0o755)
+// ParseExternalLinkMessage validates a raw message sent from the embedded
+// WebView JS bridge requesting the OS default browser to open an external URL.
+// Only well-formed http, https, and mailto URLs are accepted.
+func ParseExternalLinkMessage(raw string) (string, bool) {
+	if !strings.HasPrefix(raw, externalLinkMsgPrefix) {
+		return "", false
 	}
-	var candidates []string
-	existsFn := fileExists
-	switch runtime.GOOS {
-	case "windows":
-		candidates = windowsBrowserCandidates()
-	case "darwin":
-		candidates = macOSBrowserCandidates()
-		existsFn = dirExists
+	target := strings.TrimSpace(strings.TrimPrefix(raw, externalLinkMsgPrefix))
+	if target == "" || len(target) > maxExternalURLLen {
+		return "", false
+	}
+	for i := 0; i < len(target); i++ {
+		if target[i] < 0x20 || target[i] == 0x7f {
+			return "", false
+		}
+	}
+	parsed, err := url.Parse(target)
+	if err != nil {
+		return "", false
+	}
+	switch strings.ToLower(parsed.Scheme) {
+	case "http", "https":
+		if strings.TrimSpace(parsed.Host) == "" {
+			return "", false
+		}
+		return parsed.String(), true
+	case "mailto":
+		if strings.TrimSpace(parsed.Opaque) == "" && strings.TrimSpace(parsed.Path) == "" {
+			return "", false
+		}
+		return parsed.String(), true
 	default:
-		candidates = linuxBrowserCandidates()
+		return "", false
 	}
-	bc := ResolveBrowserCommand(runtime.GOOS, targetURL, profileDir, candidates, existsFn)
-	cmd := exec.Command(bc.Path, bc.Args...)
-	hideConsoleWindow(cmd)
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("launch browser (%s): %w", bc.Path, err)
-	}
-	go func() { _ = cmd.Wait() }()
-	return nil
 }
 
-// OpenExternalURL opens a URL in the OS default browser (used for downloading a
-// new full installer when a release requires a newer launcher version).
+// OpenExternalURL opens a URL in the OS default browser (used for external
+// links clicked inside the WebView, WebView2 installation guidance, or
+// downloading a newer full installer).
 func OpenExternalURL(targetURL string) error {
-	bc := ResolveBrowserCommand(runtime.GOOS, targetURL, "", nil, func(string) bool { return false })
+	bc := ResolveExternalURLCommand(runtime.GOOS, targetURL)
 	cmd := exec.Command(bc.Path, bc.Args...)
 	hideConsoleWindow(cmd)
 	if err := cmd.Start(); err != nil {

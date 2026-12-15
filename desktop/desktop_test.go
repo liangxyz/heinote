@@ -109,44 +109,48 @@ func TestRankLANAddressesAndResolveActiveURLs(t *testing.T) {
 	}
 }
 
-func TestResolveBrowserCommandPrefersAppModeAndFallsBack(t *testing.T) {
-	url := "http://10.1.2.3:3000"
-	profile := "/tmp/heinote-profile"
+func TestResolveExternalURLCommandAndLinkMessageValidation(t *testing.T) {
+	target := "https://example.com/docs?q=1"
 
-	// Windows with Edge installed -> --app mode with isolated profile
-	winCmd := ResolveBrowserCommand(
-		"windows",
-		url,
-		profile,
-		[]string{`C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`, `C:\Program Files\Google\Chrome\Application\chrome.exe`},
-		func(p string) bool { return p == `C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe` },
-	)
-	if !winCmd.IsAppMode || winCmd.Path != `C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe` || len(winCmd.Args) < 2 || winCmd.Args[0] != "--app="+url || winCmd.Args[1] != "--user-data-dir="+profile {
-		t.Fatalf("unexpected win app cmd: %+v", winCmd)
+	winCmd := ResolveExternalURLCommand("windows", target)
+	if winCmd.Path != "rundll32" || len(winCmd.Args) != 2 || winCmd.Args[1] != target {
+		t.Fatalf("unexpected windows external url cmd: %+v", winCmd)
+	}
+	macCmd := ResolveExternalURLCommand("darwin", target)
+	if macCmd.Path != "open" || len(macCmd.Args) != 1 || macCmd.Args[0] != target {
+		t.Fatalf("unexpected darwin external url cmd: %+v", macCmd)
+	}
+	linuxCmd := ResolveExternalURLCommand("linux", target)
+	if linuxCmd.Path != "xdg-open" || len(linuxCmd.Args) != 1 || linuxCmd.Args[0] != target {
+		t.Fatalf("unexpected linux external url cmd: %+v", linuxCmd)
 	}
 
-	// Windows with no Chromium browsers -> rundll32 fallback
-	winFallback := ResolveBrowserCommand("windows", url, profile, []string{"nope.exe"}, func(string) bool { return false })
-	if winFallback.IsAppMode || winFallback.Path != "rundll32" {
-		t.Fatalf("unexpected win fallback: %+v", winFallback)
+	if got, ok := ParseExternalLinkMessage("heinote:open-external:https://github.com/liu-zhengdong/heinote"); !ok || got != "https://github.com/liu-zhengdong/heinote" {
+		t.Fatalf("expected valid https external link, got %q ok=%v", got, ok)
+	}
+	if got, ok := ParseExternalLinkMessage("heinote:open-external:mailto:hello@example.com"); !ok || got != "mailto:hello@example.com" {
+		t.Fatalf("expected valid mailto external link, got %q ok=%v", got, ok)
+	}
+	invalid := []string{
+		"",
+		"other:https://example.com",
+		"heinote:open-external:",
+		"heinote:open-external:javascript:alert(1)",
+		"heinote:open-external:file:///etc/passwd",
+		"heinote:open-external:http:///missing-host",
+		"heinote:open-external:https://example.com/\nnewline",
+	}
+	for _, raw := range invalid {
+		if got, ok := ParseExternalLinkMessage(raw); ok {
+			t.Fatalf("expected %q to be rejected, got %q", raw, got)
+		}
 	}
 
-	// macOS with Chrome installed -> LaunchServices `open -n -a` with --app and isolated profile
-	macCmd := ResolveBrowserCommand(
-		"darwin",
-		url,
-		profile,
-		[]string{"/Applications/Google Chrome.app"},
-		func(p string) bool { return true },
-	)
-	if !macCmd.IsAppMode || macCmd.Path != "open" || len(macCmd.Args) < 6 || macCmd.Args[0] != "-n" || macCmd.Args[2] != "/Applications/Google Chrome.app" || macCmd.Args[4] != "--app="+url || macCmd.Args[5] != "--user-data-dir="+profile {
-		t.Fatalf("unexpected mac app cmd: %+v", macCmd)
+	if !originMatchesAny("http://10.1.2.3:3000/page", "http://127.0.0.1:3000", "http://10.1.2.3:3000") {
+		t.Fatalf("expected matching LAN origin")
 	}
-
-	// macOS with only Safari -> open fallback
-	macFallback := ResolveBrowserCommand("darwin", url, profile, nil, func(string) bool { return false })
-	if macFallback.IsAppMode || macFallback.Path != "open" || macFallback.Args[0] != url {
-		t.Fatalf("unexpected mac fallback: %+v", macFallback)
+	if originMatchesAny("https://evil.example", "http://127.0.0.1:3000", "http://10.1.2.3:3000") {
+		t.Fatalf("expected foreign origin to be rejected")
 	}
 }
 

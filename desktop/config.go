@@ -97,8 +97,8 @@ func runtimeStatePath(baseDir string) string {
 	return filepath.Join(baseDir, "runtime.json")
 }
 
-func browserProfileDirPath(baseDir string) string {
-	return filepath.Join(baseDir, "browser-profile")
+func webviewDataDirPath(baseDir string) string {
+	return filepath.Join(baseDir, "webview2")
 }
 
 func NormalizeConfig(cfg Config) Config {

@@ -9,9 +9,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
-	"fyne.io/systray"
+	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
 const (
@@ -39,7 +41,14 @@ type DesktopApp struct {
 	server         *ServerManager
 	controlServer  *DesktopControlServer
 	instance       *SingleInstance
-	iconGuardian   *AppWindowIconGuardian
+	wailsApp       *application.App
+	mainWindow     *application.WebviewWindow
+	tray           *application.SystemTray
+	trayMenu       *application.Menu
+	nicSubmenu     *application.Menu
+	windowLoaded   bool
+	loadedOrigin   string
+	quitting       atomic.Bool
 	stopCh         chan struct{}
 	stopOnce       sync.Once
 	pendingUpdate  *UpdateCheckResult
@@ -65,26 +74,30 @@ type DesktopApp struct {
 	lastMigratedFrom     string
 
 	// Menu items
-	mOpen      *systray.MenuItem
-	mStatus    *systray.MenuItem
-	mCopyAgent *systray.MenuItem
-	mCopyShare *systray.MenuItem
-	mNICAuto   *systray.MenuItem
-	mNICSlots  []*systray.MenuItem
+	mOpen      *application.MenuItem
+	mStatus    *application.MenuItem
+	mCopyAgent *application.MenuItem
+	mCopyShare *application.MenuItem
+	mNICAuto   *application.MenuItem
+	mNICSlots  []*application.MenuItem
 	mNICValues []string
-	mAutoStart *systray.MenuItem
-	mUpdate    *systray.MenuItem
-	mRestart   *systray.MenuItem
+	mAutoStart *application.MenuItem
+	mUpdate    *application.MenuItem
+	mRestart   *application.MenuItem
 }
 
 func main() {
 	autostartLaunch := flag.Bool("autostart", false, "launched silently at login")
-	noOpen := flag.Bool("no-open", false, "do not open browser window on startup")
+	noOpen := flag.Bool("no-open", false, "do not open app window on startup")
 	printVersion := flag.Bool("version", false, "print desktop launcher version and exit")
 	flag.Parse()
 
 	if *printVersion {
 		fmt.Println(Version)
+		return
+	}
+
+	if !ensureWebView2Available() {
 		return
 	}
 
@@ -166,53 +179,203 @@ func main() {
 		app.appendUpdateLog("desktop control server disabled: %v", ctrlErr)
 	}
 
-	installNativeOpenHandlers(
-		func(rawURL string) {
-			app.openWithURLs([]string{rawURL})
+	wailsApp := application.New(application.Options{
+		Name:        "小黑笔记",
+		Description: "小黑笔记 (HeiNote)",
+		Icon:        platformAppIcon(),
+		FileAssociations: []string{
+			".md",
+			".markdown",
 		},
-		func(filePath string) {
-			app.openWithFiles([]string{filePath})
+		Mac: application.MacOptions{
+			ApplicationShouldTerminateAfterLastWindowClosed: false,
 		},
-	)
+		Windows: application.WindowsOptions{
+			DisableQuitOnLastWindowClosed: true,
+			WebviewUserDataPath:           webviewDataDirPath(baseDir),
+		},
+		RawMessageHandler: app.handleWebviewRawMessage,
+		ShouldQuit: func() bool {
+			app.quitting.Store(true)
+			return true
+		},
+		OnShutdown: app.onExit,
+	})
+	app.wailsApp = wailsApp
 
-	systray.Run(app.onReady, app.onExit)
+	app.setupWindowAndMenus()
+	app.onReady()
+
+	if err := wailsApp.Run(); err != nil {
+		fmt.Fprintf(os.Stderr, "HeiNote desktop runtime error: %v\n", err)
+		app.onExit()
+		os.Exit(1)
+	}
+}
+
+func (a *DesktopApp) setupWindowAndMenus() {
+	win := a.wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
+		Name:               "main",
+		Title:              "小黑笔记",
+		Width:              1320,
+		Height:             860,
+		MinWidth:           900,
+		MinHeight:          600,
+		Hidden:             true,
+		HTML:               startupSplashHTML,
+		JS:                 externalLinkBridgeJS,
+		ZoomControlEnabled: true,
+		Mac: application.MacWindow{
+			TitleBar: application.MacTitleBarDefault,
+		},
+		Windows: application.WindowsWindow{
+			Theme: application.SystemDefault,
+		},
+	})
+	win.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
+		if a.quitting.Load() {
+			return
+		}
+		e.Cancel()
+		win.Hide()
+	})
+	a.mainWindow = win
+
+	// Native macOS Dock reopen / custom URL / Markdown file open events.
+	a.wailsApp.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(_ *application.ApplicationEvent) {
+		go a.openWindow()
+	})
+	a.wailsApp.Event.OnApplicationEvent(events.Common.ApplicationLaunchedWithUrl, func(evt *application.ApplicationEvent) {
+		if rawURL := evt.Context().URL(); rawURL != "" {
+			go a.openWithURLs([]string{rawURL})
+		}
+	})
+	a.wailsApp.Event.OnApplicationEvent(events.Common.ApplicationOpenedWithFile, func(evt *application.ApplicationEvent) {
+		files := evt.Context().OpenedFiles()
+		if len(files) == 0 {
+			if single := evt.Context().Filename(); single != "" {
+				files = []string{single}
+			}
+		}
+		if len(files) > 0 {
+			go a.openWithFiles(files)
+		}
+	})
+
+	// macOS standard application menu so Cmd+C/V/X/Z/A/W/R/Zoom work natively.
+	if runtime.GOOS == "darwin" {
+		appMenu := a.wailsApp.NewMenu()
+		appMenu.AddRole(application.AppMenu)
+		appMenu.AddRole(application.EditMenu)
+		appMenu.AddRole(application.ViewMenu)
+		appMenu.AddRole(application.WindowMenu)
+		a.wailsApp.Menu.Set(appMenu)
+	}
+
+	tray := a.wailsApp.SystemTray.New()
+	tray.SetIcon(platformTrayIcon())
+	tray.SetTooltip("小黑笔记 (HeiNote)")
+	if runtime.GOOS == "windows" {
+		tray.OnClick(func() {
+			go a.openWindow()
+		})
+	}
+	a.tray = tray
+
+	menu := a.wailsApp.NewMenu()
+	a.mOpen = menu.Add("打开小黑笔记").OnClick(func(_ *application.Context) {
+		go a.openWindow()
+	})
+	a.mStatus = menu.Add("状态：正在启动…")
+	a.mStatus.SetEnabled(false)
+	a.mCopyAgent = menu.Add("复制 Agent 接入地址").OnClick(func(_ *application.Context) {
+		go a.copyAgentURL()
+	})
+	a.mCopyAgent.SetEnabled(false)
+	a.mCopyShare = menu.Add("复制内网分享地址").OnClick(func(_ *application.Context) {
+		go a.copyShareURL()
+	})
+	a.mCopyShare.SetEnabled(false)
+
+	nicMenu := menu.AddSubmenu("对外分享地址")
+	a.mNICAuto = nicMenu.AddCheckbox("自动推荐最佳内网 IP", a.cfg.PreferredIP == "").OnClick(func(_ *application.Context) {
+		go a.selectPreferredIP("")
+	})
+	a.mNICSlots = make([]*application.MenuItem, maxNICMenuSlots)
+	a.mNICValues = make([]string, maxNICMenuSlots)
+	for i := 0; i < maxNICMenuSlots; i++ {
+		idx := i
+		slot := nicMenu.AddCheckbox("...", false).OnClick(func(_ *application.Context) {
+			a.mu.Lock()
+			ip := a.mNICValues[idx]
+			a.mu.Unlock()
+			if ip != "" {
+				go a.selectPreferredIP(ip)
+			}
+		})
+		slot.SetHidden(true)
+		a.mNICSlots[i] = slot
+	}
+	a.nicSubmenu = nicMenu
+
+	menu.AddSeparator()
+	menu.Add("打开数据目录").OnClick(func(_ *application.Context) {
+		go func() { _ = a.openCurrentDataDir() }()
+	})
+	menu.Add("查看运行日志").OnClick(func(_ *application.Context) {
+		go func() {
+			_ = os.MkdirAll(logDirPath(a.baseDir), 0o755)
+			if fileExists(logFilePath(a.baseDir)) {
+				_ = openPathInOS(logFilePath(a.baseDir))
+			} else {
+				_ = openPathInOS(logDirPath(a.baseDir))
+			}
+		}()
+	})
+	a.mAutoStart = menu.AddCheckbox("开机自启", isAutoStartEnabled()).OnClick(func(_ *application.Context) {
+		go func() {
+			next := !isAutoStartEnabled()
+			if err := setAutoStartEnabled(next); err == nil {
+				a.mAutoStart.SetChecked(next)
+				a.syncTrayMenus()
+			}
+		}()
+	})
+	a.mUpdate = menu.Add(fmt.Sprintf("检查更新 (v%s)", a.currentAppVersion())).OnClick(func(_ *application.Context) {
+		go a.handleUpdateClick()
+	})
+
+	menu.AddSeparator()
+	a.mRestart = menu.Add("重启服务").OnClick(func(_ *application.Context) {
+		go a.restartServer()
+	})
+	menu.Add("退出小黑笔记").OnClick(func(_ *application.Context) {
+		a.requestQuit()
+	})
+
+	a.trayMenu = menu
+	tray.SetMenu(menu)
+}
+
+func (a *DesktopApp) syncTrayMenus() {
+	if a.nicSubmenu != nil {
+		a.nicSubmenu.Update()
+	}
+	if a.trayMenu != nil {
+		a.trayMenu.Update()
+	}
+}
+
+func (a *DesktopApp) requestQuit() {
+	a.quitting.Store(true)
+	if a.wailsApp != nil {
+		a.wailsApp.Quit()
+	}
 }
 
 func (a *DesktopApp) onReady() {
-	systray.SetIcon(platformTrayIcon())
-	systray.SetTooltip("小黑笔记 (HeiNote)")
-
-	a.mOpen = systray.AddMenuItem("打开小黑笔记", "以独立应用窗口打开小黑笔记")
-	a.mStatus = systray.AddMenuItem("状态：正在启动…", "服务运行状态")
-	a.mStatus.Disable()
-	a.mCopyAgent = systray.AddMenuItem("复制 Agent 接入地址", "复制供本机 AI Agent（Claude / Codex 等）接入的稳定本地地址")
-	a.mCopyAgent.Disable()
-	a.mCopyShare = systray.AddMenuItem("复制内网分享地址", "复制可供大内网同事访问的地址")
-	a.mCopyShare.Disable()
-
-	mNICRoot := systray.AddMenuItem("对外分享地址", "选择大内网分享使用的本机网卡 IP")
-	a.mNICAuto = mNICRoot.AddSubMenuItemCheckbox("自动推荐最佳内网 IP", "自动过滤虚拟网卡并选出默认局域网 IP", a.cfg.PreferredIP == "")
-	a.mNICSlots = make([]*systray.MenuItem, maxNICMenuSlots)
-	a.mNICValues = make([]string, maxNICMenuSlots)
-	for i := 0; i < maxNICMenuSlots; i++ {
-		slot := mNICRoot.AddSubMenuItemCheckbox("...", "", false)
-		slot.Hide()
-		a.mNICSlots[i] = slot
-	}
-
-	systray.AddSeparator()
-	mOpenData := systray.AddMenuItem("打开数据目录", "打开本地数据库与附件所在目录")
-	mOpenLogs := systray.AddMenuItem("查看运行日志", "打开服务日志文件排查问题")
-	a.mAutoStart = systray.AddMenuItemCheckbox("开机自启", "登录后自动在后台启动小黑笔记服务", isAutoStartEnabled())
-	a.mUpdate = systray.AddMenuItem(fmt.Sprintf("检查更新 (v%s)", a.currentAppVersion()), "检查并热更新小黑笔记业务包（自动使用系统代理）")
-
-	systray.AddSeparator()
-	a.mRestart = systray.AddMenuItem("重启服务", "重新启动内置小黑笔记服务")
-	mQuit := systray.AddMenuItem("退出小黑笔记", "优雅关闭服务并退出托盘程序")
-
 	// Start server in background so tray icon appears immediately.
 	ensureProtocolRegistered()
-	a.iconGuardian = StartAppWindowIconGuardian(browserProfileDirPath(a.baseDir))
 	go func() {
 		a.startAndSync(!a.autoStart && !a.noOpenFlag && a.cfg.OpenOnStartup)
 	}()
@@ -250,94 +413,22 @@ func (a *DesktopApp) onReady() {
 			}
 		}
 	}()
-
-	// NIC sub-menu click handlers
-	go func() {
-		for {
-			select {
-			case <-a.stopCh:
-				return
-			case <-a.mNICAuto.ClickedCh:
-				a.selectPreferredIP("")
-			}
-		}
-	}()
-	for i := 0; i < maxNICMenuSlots; i++ {
-		idx := i
-		go func() {
-			for {
-				select {
-				case <-a.stopCh:
-					return
-				case <-a.mNICSlots[idx].ClickedCh:
-					a.mu.Lock()
-					ip := a.mNICValues[idx]
-					a.mu.Unlock()
-					if ip != "" {
-						a.selectPreferredIP(ip)
-					}
-				}
-			}
-		}()
-	}
-
-	// Main menu click loop
-	go func() {
-		for {
-			select {
-			case <-a.stopCh:
-				return
-			case <-a.mOpen.ClickedCh:
-				a.openWindow()
-			case <-a.mCopyAgent.ClickedCh:
-				a.copyAgentURL()
-			case <-a.mCopyShare.ClickedCh:
-				a.copyShareURL()
-			case <-mOpenData.ClickedCh:
-				_ = a.openCurrentDataDir()
-			case <-mOpenLogs.ClickedCh:
-				_ = os.MkdirAll(logDirPath(a.baseDir), 0o755)
-				if fileExists(logFilePath(a.baseDir)) {
-					_ = openPathInOS(logFilePath(a.baseDir))
-				} else {
-					_ = openPathInOS(logDirPath(a.baseDir))
-				}
-			case <-a.mAutoStart.ClickedCh:
-				next := !a.mAutoStart.Checked()
-				if err := setAutoStartEnabled(next); err == nil {
-					if next {
-						a.mAutoStart.Check()
-					} else {
-						a.mAutoStart.Uncheck()
-					}
-				}
-			case <-a.mUpdate.ClickedCh:
-				go a.handleUpdateClick()
-			case <-a.mRestart.ClickedCh:
-				go a.restartServer()
-			case <-mQuit.ClickedCh:
-				systray.Quit()
-				return
-			}
-		}
-	}()
 }
 
 func (a *DesktopApp) onExit() {
-	a.stopOnce.Do(func() { close(a.stopCh) })
-	if a.controlServer != nil {
-		a.controlServer.Close()
-	}
-	if a.iconGuardian != nil {
-		a.iconGuardian.Stop()
-	}
-	if a.server != nil {
-		a.server.Stop()
-	}
-	RemoveRuntimeState(a.baseDir)
-	if a.instance != nil {
-		a.instance.Close()
-	}
+	a.stopOnce.Do(func() {
+		close(a.stopCh)
+		if a.controlServer != nil {
+			a.controlServer.Close()
+		}
+		if a.server != nil {
+			a.server.Stop()
+		}
+		RemoveRuntimeState(a.baseDir)
+		if a.instance != nil {
+			a.instance.Close()
+		}
+	})
 }
 
 func (a *DesktopApp) currentAppVersion() string {
@@ -379,12 +470,9 @@ func (a *DesktopApp) setUpdateMenu(title string, disabled bool) {
 	if a.mUpdate == nil {
 		return
 	}
-	a.mUpdate.SetTitle(title)
-	if disabled {
-		a.mUpdate.Disable()
-	} else {
-		a.mUpdate.Enable()
-	}
+	a.mUpdate.SetLabel(title)
+	a.mUpdate.SetEnabled(!disabled)
+	a.syncTrayMenus()
 }
 
 func (a *DesktopApp) stagedUpdateDir() string {
@@ -624,7 +712,8 @@ func (a *DesktopApp) setMigrationPhase(phase string) {
 func (a *DesktopApp) executeStorageMigration(prevCfg Config, oldDir, targetDir string) {
 	setTrayStatus := func(title string) {
 		if a.mStatus != nil {
-			a.mStatus.SetTitle(title)
+			a.mStatus.SetLabel(title)
+			a.syncTrayMenus()
 		}
 	}
 	finishErr := func(errMsg string) {
@@ -1075,7 +1164,7 @@ func (a *DesktopApp) runLauncherInstallerUpdate(cfg Config, check UpdateCheckRes
 	}
 
 	a.appendUpdateLog("launched silent installer %s for v%s; exiting for upgrade", installerPath, check.LatestVersion)
-	systray.Quit()
+	a.requestQuit()
 }
 
 func (a *DesktopApp) refreshUpdateMenuItem() {
@@ -1093,24 +1182,22 @@ func (a *DesktopApp) refreshUpdateMenuItem() {
 	if updating {
 		return
 	}
-	a.mUpdate.Enable()
-	if note != "" {
-		a.mUpdate.SetTitle(note)
-		return
-	}
-	if staged != nil && IsNewerVersion(staged.Version, curVer) {
-		a.mUpdate.SetTitle(fmt.Sprintf("更新到 v%s（已就绪，点击重启生效）", staged.Version))
-		return
-	}
-	if pending != nil && pending.HasUpdate {
+	a.mUpdate.SetEnabled(true)
+	switch {
+	case note != "":
+		a.mUpdate.SetLabel(note)
+	case staged != nil && IsNewerVersion(staged.Version, curVer):
+		a.mUpdate.SetLabel(fmt.Sprintf("更新到 v%s（已就绪，点击重启生效）", staged.Version))
+	case pending != nil && pending.HasUpdate:
 		if pending.NeedsInstallerOnly {
-			a.mUpdate.SetTitle(fmt.Sprintf("更新到 v%s（点击安装新版）", pending.LatestVersion))
+			a.mUpdate.SetLabel(fmt.Sprintf("更新到 v%s（点击安装新版）", pending.LatestVersion))
 		} else {
-			a.mUpdate.SetTitle(fmt.Sprintf("更新到 v%s（点击立即热更）", pending.LatestVersion))
+			a.mUpdate.SetLabel(fmt.Sprintf("更新到 v%s（点击立即热更）", pending.LatestVersion))
 		}
-		return
+	default:
+		a.mUpdate.SetLabel(fmt.Sprintf("检查更新 (v%s)", curVer))
 	}
-	a.mUpdate.SetTitle(fmt.Sprintf("检查更新 (v%s)", curVer))
+	a.syncTrayMenus()
 }
 
 func (a *DesktopApp) startAndSync(openAfterStart bool) {
@@ -1192,13 +1279,37 @@ func (a *DesktopApp) startAndSync(openAfterStart bool) {
 }
 
 func (a *DesktopApp) restartServer() {
-	a.mStatus.SetTitle("状态：正在重启…")
-	a.mCopyShare.Disable()
+	if a.mStatus != nil {
+		a.mStatus.SetLabel("状态：正在重启…")
+	}
+	if a.mCopyShare != nil {
+		a.mCopyShare.SetEnabled(false)
+	}
+	a.syncTrayMenus()
 	a.mu.Lock()
 	cfg := a.cfg
+	prevOrigin := a.loadedOrigin
+	win := a.mainWindow
+	wasLoaded := a.windowLoaded
 	a.mu.Unlock()
-	_, _ = a.server.Restart(cfg)
+	_, err := a.server.Restart(cfg)
 	a.refreshMenu()
+	if err != nil || !wasLoaded {
+		return
+	}
+	a.mu.Lock()
+	nextOrigin := a.urls.OpenURL
+	a.mu.Unlock()
+	if nextOrigin != "" && nextOrigin != prevOrigin {
+		if win != nil && win.IsVisible() {
+			a.openWindowPath("")
+		} else {
+			a.mu.Lock()
+			a.windowLoaded = false
+			a.loadedOrigin = ""
+			a.mu.Unlock()
+		}
+	}
 }
 
 func (a *DesktopApp) selectPreferredIP(ip string) {
@@ -1249,49 +1360,53 @@ func (a *DesktopApp) refreshMenu() {
 		if a.mStatus == nil {
 			return
 		}
-		a.mStatus.SetTitle(fmt.Sprintf("状态：运行中 (v%s · 端口 %d)", curVer, port))
-		a.mOpen.Enable()
+		a.mStatus.SetLabel(fmt.Sprintf("状态：运行中 (v%s · 端口 %d)", curVer, port))
+		a.mOpen.SetEnabled(true)
 		if urls.LocalURL != "" {
-			a.mCopyAgent.SetTitle(fmt.Sprintf("复制 Agent 地址 (%s)", urls.LocalURL))
-			a.mCopyAgent.Enable()
+			a.mCopyAgent.SetLabel(fmt.Sprintf("复制 Agent 地址 (%s)", urls.LocalURL))
+			a.mCopyAgent.SetEnabled(true)
 		} else {
-			a.mCopyAgent.Disable()
+			a.mCopyAgent.SetEnabled(false)
 		}
 		if urls.ShareURL != "" {
-			a.mCopyShare.SetTitle(fmt.Sprintf("复制内网地址 (%s)", urls.ShareURL))
-			a.mCopyShare.Enable()
-			systray.SetTooltip(fmt.Sprintf("小黑笔记 v%s · %s", curVer, urls.ShareURL))
+			a.mCopyShare.SetLabel(fmt.Sprintf("复制内网地址 (%s)", urls.ShareURL))
+			a.mCopyShare.SetEnabled(true)
+			if a.tray != nil {
+				a.tray.SetTooltip(fmt.Sprintf("小黑笔记 v%s · %s", curVer, urls.ShareURL))
+			}
 		} else {
-			a.mCopyShare.SetTitle("未检测到局域网 IP（仅本机可达）")
-			a.mCopyShare.Disable()
-			systray.SetTooltip(fmt.Sprintf("小黑笔记 v%s · %s", curVer, urls.LocalURL))
+			a.mCopyShare.SetLabel("未检测到局域网 IP（仅本机可达）")
+			a.mCopyShare.SetEnabled(false)
+			if a.tray != nil {
+				a.tray.SetTooltip(fmt.Sprintf("小黑笔记 v%s · %s", curVer, urls.LocalURL))
+			}
 		}
 	} else if lastErr != "" {
 		if a.mStatus == nil {
 			return
 		}
-		a.mStatus.SetTitle("状态：启动失败（请查看运行日志）")
-		a.mCopyAgent.Disable()
-		a.mCopyShare.Disable()
-		systray.SetTooltip("小黑笔记 · 服务未运行")
+		a.mStatus.SetLabel("状态：启动失败（请查看运行日志）")
+		a.mCopyAgent.SetEnabled(false)
+		a.mCopyShare.SetEnabled(false)
+		if a.tray != nil {
+			a.tray.SetTooltip("小黑笔记 · 服务未运行")
+		}
 	} else {
 		if a.mStatus == nil {
 			return
 		}
-		a.mStatus.SetTitle("状态：未运行")
-		a.mCopyAgent.Disable()
-		a.mCopyShare.Disable()
-		systray.SetTooltip("小黑笔记")
+		a.mStatus.SetLabel("状态：未运行")
+		a.mCopyAgent.SetEnabled(false)
+		a.mCopyShare.SetEnabled(false)
+		if a.tray != nil {
+			a.tray.SetTooltip("小黑笔记")
+		}
 	}
 
 	a.refreshUpdateMenuItem()
 
 	// Update NIC selection sub-menu
-	if cfg.PreferredIP == "" && cfg.PublicURL == "" {
-		a.mNICAuto.Check()
-	} else {
-		a.mNICAuto.Uncheck()
-	}
+	a.mNICAuto.SetChecked(cfg.PreferredIP == "" && cfg.PublicURL == "")
 	for i := 0; i < maxNICMenuSlots; i++ {
 		if i < len(addrs) {
 			entry := addrs[i]
@@ -1304,21 +1419,18 @@ func (a *DesktopApp) refreshMenu() {
 			a.mu.Lock()
 			a.mNICValues[i] = entry.Address
 			a.mu.Unlock()
-			a.mNICSlots[i].SetTitle(label)
-			if cfg.PreferredIP == entry.Address {
-				a.mNICSlots[i].Check()
-			} else {
-				a.mNICSlots[i].Uncheck()
-			}
-			a.mNICSlots[i].Show()
+			a.mNICSlots[i].SetLabel(label)
+			a.mNICSlots[i].SetChecked(cfg.PreferredIP == entry.Address)
+			a.mNICSlots[i].SetHidden(false)
 		} else {
 			a.mu.Lock()
 			a.mNICValues[i] = ""
 			a.mu.Unlock()
-			a.mNICSlots[i].Uncheck()
-			a.mNICSlots[i].Hide()
+			a.mNICSlots[i].SetChecked(false)
+			a.mNICSlots[i].SetHidden(true)
 		}
 	}
+	a.syncTrayMenus()
 }
 
 func (a *DesktopApp) openWithFiles(files []string) {
@@ -1383,36 +1495,34 @@ func (a *DesktopApp) openWindowPath(nextPath string) {
 		a.startAndSync(true)
 		return
 	}
-	profileDir := browserProfileDirPath(a.baseDir)
-	if nextPath == "" {
-		if focusExistingAppWindow(profileDir) {
-			if a.iconGuardian != nil {
-				a.iconGuardian.Nudge()
-			}
+
+	a.mu.Lock()
+	origin := a.urls.OpenURL
+	if origin == "" {
+		origin = FormatHTTPOrigin("127.0.0.1", port)
+	}
+	loaded := a.windowLoaded
+	loadedOrigin := a.loadedOrigin
+	a.mu.Unlock()
+
+	if loaded && loadedOrigin == origin {
+		if nextPath == "" {
+			a.showAndFocusWindow()
 			return
 		}
-	} else if hasExistingAppWindow(profileDir) {
 		if delivered, err := a.server.NavigateExistingWindow(nextPath); err == nil && delivered > 0 {
-			focusExistingAppWindow(profileDir)
-			if a.iconGuardian != nil {
-				a.iconGuardian.Nudge()
-			}
+			a.showAndFocusWindow()
 			return
 		}
 	}
 
-	a.mu.Lock()
-	target := a.urls.OpenURL
-	if target == "" {
-		target = FormatHTTPOrigin("127.0.0.1", port)
-	}
-	a.mu.Unlock()
+	target := origin
 	if ticket, err := a.server.MintLaunchTicketFor(nextPath); err == nil && ticket != "" {
-		target = BuildDesktopEnterURL(target, ticket)
+		target = BuildDesktopEnterURL(origin, ticket)
+	} else if nextPath != "" {
+		target = origin + nextPath
 	}
-	if err := OpenAppWindow(target, profileDir); err == nil && a.iconGuardian != nil {
-		a.iconGuardian.Nudge()
-	}
+	a.navigateMainWindow(target, origin)
 }
 
 func (a *DesktopApp) copyAgentURL() {
@@ -1423,7 +1533,8 @@ func (a *DesktopApp) copyAgentURL() {
 		return
 	}
 	if err := copyToClipboard(localURL); err == nil {
-		a.mCopyAgent.SetTitle(fmt.Sprintf("已复制 Agent 地址：%s", localURL))
+		a.mCopyAgent.SetLabel(fmt.Sprintf("已复制 Agent 地址：%s", localURL))
+		a.syncTrayMenus()
 		go func() {
 			time.Sleep(2 * time.Second)
 			a.refreshMenu()
@@ -1439,7 +1550,8 @@ func (a *DesktopApp) copyShareURL() {
 		return
 	}
 	if err := copyToClipboard(shareURL); err == nil {
-		a.mCopyShare.SetTitle(fmt.Sprintf("已复制：%s", shareURL))
+		a.mCopyShare.SetLabel(fmt.Sprintf("已复制：%s", shareURL))
+		a.syncTrayMenus()
 		go func() {
 			time.Sleep(2 * time.Second)
 			a.refreshMenu()

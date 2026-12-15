@@ -42,6 +42,10 @@ func platformTrayIcon() []byte {
 	return trayIconBytes
 }
 
+func platformAppIcon() []byte {
+	return trayIconBytes
+}
+
 func hideConsoleWindow(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		CreationFlags: windows.CREATE_NO_WINDOW,

@@ -36,7 +36,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.24"
+          go-version: "1.26"
           cache-dependency-path: cli/go.mod
 
       - name: Resolve tag
@@ -52,7 +52,7 @@ jobs:
       - run: node scripts/gen-changelog.mjs --check
       - run: npm run typecheck
       - run: cd cli && go test ./...
-      - run: cd desktop && go test ./...
+      - run: cd desktop && CGO_ENABLED=0 go test -tags purego ./...
       - run: npm test
       - run: npm run build
 
@@ -148,10 +148,13 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.24"
+          go-version: "1.26"
           cache-dependency-path: desktop/go.mod
 
       - run: npm ci
+
+      - name: Test desktop launcher (${{ matrix.target }})
+        run: cd desktop && go test ./...
 
       - name: Build desktop installer (${{ matrix.target }})
         run: node scripts/build-desktop.mjs --target "${{ matrix.target }}" --tag "${{ needs.release.outputs.tag }}" ${{ matrix.use_local_node }}

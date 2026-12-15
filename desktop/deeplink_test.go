@@ -95,58 +95,6 @@ func TestCollectDeepLinkArgs(t *testing.T) {
 	}
 }
 
-func TestMatchesUnquotedProfileCommand(t *testing.T) {
-	profile := "/Users/alice/Library/Application Support/HeiNote/browser-profile"
-
-	cases := []struct {
-		name    string
-		cmdLine string
-		want    bool
-	}{
-		{
-			name:    "unquoted macOS ps command with following flag",
-			cmdLine: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --app=http://10.1.2.3:3000 --user-data-dir=/Users/alice/Library/Application Support/HeiNote/browser-profile --no-first-run --no-default-browser-check",
-			want:    true,
-		},
-		{
-			name:    "unquoted macOS ps command at end of line",
-			cmdLine: "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge --app=http://127.0.0.1:3000 --user-data-dir=/Users/alice/Library/Application Support/HeiNote/browser-profile",
-			want:    true,
-		},
-		{
-			name:    "quoted profile path",
-			cmdLine: `"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" "--user-data-dir=/Users/alice/Library/Application Support/HeiNote/browser-profile" --no-first-run`,
-			want:    true,
-		},
-		{
-			name:    "space separated user-data-dir value",
-			cmdLine: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --user-data-dir /Users/alice/Library/Application Support/HeiNote/browser-profile --no-first-run",
-			want:    true,
-		},
-		{
-			name:    "reject prefix collision on browser-profile2",
-			cmdLine: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --app=http://10.1.2.3:3000 --user-data-dir=/Users/alice/Library/Application Support/HeiNote/browser-profile2 --no-first-run",
-			want:    false,
-		},
-		{
-			name:    "reject chromium renderer child process",
-			cmdLine: "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer) --type=renderer --user-data-dir=/Users/alice/Library/Application Support/HeiNote/browser-profile",
-			want:    false,
-		},
-		{
-			name:    "reject embedded flag value",
-			cmdLine: "/usr/bin/foo --other=--user-data-dir=/Users/alice/Library/Application Support/HeiNote/browser-profile",
-			want:    false,
-		},
-	}
-
-	for _, tc := range cases {
-		if got := matchesUnquotedProfileCommand(tc.cmdLine, profile); got != tc.want {
-			t.Errorf("%s: got %v, want %v (cmd=%q)", tc.name, got, tc.want, tc.cmdLine)
-		}
-	}
-}
-
 func TestAcquireSingleInstanceWithLaunchForwardsFilesAndURLs(t *testing.T) {
 	dir := t.TempDir()
 	type launchMsg struct {

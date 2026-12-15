@@ -179,7 +179,7 @@ function buildGoLauncher({ target, version, outBinary }) {
     env.CGO_CFLAGS = `${env.CGO_CFLAGS ? `${env.CGO_CFLAGS} ` : ""}-arch ${clangArch}`;
     env.CGO_LDFLAGS = `${env.CGO_LDFLAGS ? `${env.CGO_LDFLAGS} ` : ""}-arch ${clangArch}`;
   }
-  run("go", ["build", "-trimpath", "-ldflags", ldflags, "-o", outBinary, "."], {
+  run("go", ["build", "-tags", "production", "-trimpath", "-ldflags", ldflags, "-o", outBinary, "."], {
     cwd: DESKTOP_DIR,
     env,
   });
@@ -218,7 +218,9 @@ function generateMacIcns(outIcnsPath) {
   const iconset = mkdtempSync(join(tmpdir(), "heinote-iconset-"));
   const dir = join(iconset, "AppIcon.iconset");
   mkdirSync(dir, { recursive: true });
-  const sourceIcon = join(ROOT, "public", "brand", "heinote-icon.png");
+  // Use the Apple HIG padded icon (80.5% body + transparent safe margin) so
+  // Finder, Applications, and the macOS Dock match native app icon sizing.
+  const sourceIcon = join(DESKTOP_DIR, "assets", "appicon_macos.png");
   try {
     const entries = [
       [16, "icon_16x16.png"],

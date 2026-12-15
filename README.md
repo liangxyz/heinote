@@ -99,7 +99,7 @@
 - **macOS**：`HeiNote-<版本>-macos-arm64.dmg`（Apple Silicon）或 `x64.dmg`（Intel），拖入「应用程序」即可
 
 启动后程序常驻系统托盘 / macOS 菜单栏，自动在 `0.0.0.0:3000` 启动本机服务（默认关闭开放注册，首次注册的账号自动成为管理员）：
-- **独立应用窗口与 `heinote://` 协议复用**：优先通过本机 Edge / Chrome 以无地址栏独立应用窗口打开，未安装时自动回退系统默认浏览器；已注册系统级 `heinote://` 协议（如 `heinote://open?page=<id>`、`heinote://memos`、`heinote://todos`），触发时优先复用已打开的独立窗口原地切换页面并置顶。
+- **原生独立窗口与 `heinote://` 协议复用**：基于 Wails v3 嵌入系统原生 WebView（macOS `WKWebView` / Windows `WebView2`），具备原生应用图标、Dock / 任务栏归属与系统托盘；关闭窗口默认缩进托盘保持局域网服务在线，外链自动交由系统默认浏览器打开（老旧 Windows 10 未安装 WebView2 时会弹窗引导安装）；已注册系统级 `heinote://` 协议（如 `heinote://open?page=<id>`、`heinote://memos`、`heinote://todos`）与 `.md` 文件打开关联，触发时在当前窗口原地切页并置顶。
 - **大内网分享友好**：默认优先打开与复制本机局域网地址（自动过滤虚拟网卡），绝不复制出 `127.0.0.1`；多网卡环境下可在托盘「对外分享地址」子菜单一键切换。
 - **数据独立存放与可迁移**：数据默认保存在用户目录（Windows `%LOCALAPPDATA%\HeiNote\data`，macOS `~/Library/Application Support/HeiNote/data`），卸载或升级不丢数据；可在后台管理「概览 / 关于」中直接更改数据存储位置（自动校验空间、安全停服迁移并清理原目录，失败自动回滚）。
 - **一键业务包热更新**：托盘 / 菜单栏内置「检查更新」，自动读取 Windows 系统代理（手动代理与 PAC 脚本）与 macOS 系统代理访问 GitHub Release；日常功能升级仅需下载 ~8 MB 通用业务包、SHA-256 校验并自动备份数据库后无感重启（失败自动回滚，无需管理员权限），仅在底层启动器升级时提示下载新版安装器。

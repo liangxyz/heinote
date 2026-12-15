@@ -17,7 +17,13 @@ func platformTrayIcon() []byte {
 	return trayIconBytes
 }
 
+func platformAppIcon() []byte {
+	return trayIconBytes
+}
+
 func hideConsoleWindow(_ *exec.Cmd) {}
+
+func ensureProtocolRegistered() {}
 
 func requestGracefulStop(cmd *exec.Cmd) {
 	if cmd != nil && cmd.Process != nil {

@@ -15,13 +15,22 @@ import (
 //go:embed assets/tray.png
 var trayIconBytes []byte
 
+//go:embed assets/appicon_macos.png
+var appIconBytes []byte
+
 const macLaunchAgentLabel = "cn.babelgo.heinote.desktop"
 
 func platformTrayIcon() []byte {
 	return trayIconBytes
 }
 
+func platformAppIcon() []byte {
+	return appIconBytes
+}
+
 func hideConsoleWindow(_ *exec.Cmd) {}
+
+func ensureProtocolRegistered() {}
 
 func requestGracefulStop(cmd *exec.Cmd) {
 	if cmd != nil && cmd.Process != nil {
