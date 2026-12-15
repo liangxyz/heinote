@@ -15,6 +15,16 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.123",
+    "date": "2026-12-15",
+    "items": [
+      {
+        "category": "feature",
+        "text": "代码块新增离线 PlantUML 图表渲染（支持 `plantuml` / `puml` / `uml` 栅栏与语言选择），基于 `@plantuml/core`（TeaVM JS + Viz.js）纯前端按需懒加载，无需 Java 或外挂服务端；支持类图、时序图、状态图、活动图、组件图等完整 PlantUML 语法、浅/深色主题联动、语法错误提示与编辑器源码实时同步，并打通公开分享页、离线 HTML、PDF 与长图分享导出。"
+      }
+    ]
+  },
+  {
     "version": "0.1.122",
     "date": "2026-12-15",
     "items": [
