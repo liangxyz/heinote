@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.1.121",
+    "date": "2026-12-15",
+    "items": [
+      { "category": "feature", "text": "桌面客户端（Windows / macOS）升级为 Wails v3 原生独立窗口（内置系统 WebView2 / WKWebView），具备独立应用图标与 Dock / 任务栏归属；关闭窗口默认缩进托盘保持大内网服务在线，外链自动交由系统默认浏览器打开，老旧 Windows 10 缺失 WebView2 时弹窗引导安装。" },
+      { "category": "improvement", "text": "按 macOS HIG 规范调整应用图标透明边距并正式进驻 Dock 与 ⌘+Tab 切换，移除外挂浏览器窗口与图标兼容补丁；提高最低启动器版本要求以支持存量桌面客户端一键升级换壳。" },
+      { "category": "fix", "text": "修复 Agent 在团队空间新建数据库未指定父页面时默认归属到知识库主页的问题。" }
+    ]
+  },
+  {
     "version": "0.1.120",
     "date": "2026-12-14",
     "items": [
