@@ -98,6 +98,37 @@ export class BoundedRateLimiter {
     if (!this.hit(key, now)) fail(429, message, "rate_limited");
   }
 
+  /** Removes a single key's bucket. */
+  delete(key: string): boolean {
+    return this.buckets.delete(key);
+  }
+
+  /** Removes all buckets matching `predicate`, returning each key's active count. */
+  deleteWhere(predicate: (key: string) => boolean, now = Date.now()): Array<{ key: string; count: number }> {
+    const removed: Array<{ key: string; count: number }> = [];
+    for (const key of Array.from(this.buckets.keys())) {
+      if (!predicate(key)) continue;
+      const active = this.pruneKey(key, now).length;
+      this.buckets.delete(key);
+      if (active > 0) removed.push({ key, count: active });
+    }
+    return removed;
+  }
+
+  /** Releases up to `count` active hits from `key`'s bucket. */
+  release(key: string, count: number, now = Date.now()): number {
+    if (count <= 0) return 0;
+    const kept = this.pruneKey(key, now);
+    if (kept.length === 0) return 0;
+    const released = Math.min(count, kept.length);
+    if (released >= kept.length) {
+      this.buckets.delete(key);
+    } else {
+      this.buckets.set(key, kept.slice(0, kept.length - released));
+    }
+    return released;
+  }
+
   get size(): number {
     return this.buckets.size;
   }

@@ -107,6 +107,8 @@ const passwordMatches = async (password: string, encoded: string) => {
   return timingSafeEqual(actual, Buffer.from(expected, "hex"));
 };
 const handle = z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9_.-]{1,39}$/);
+const loginHandle = z.string().transform((value) => value.trim().replace(/^@+/, "").toLowerCase()).pipe(handle);
+const normalizeLoginHandle = (raw: unknown) => text(raw).trim().replace(/^@+/, "").toLowerCase();
 const roleSchema = z.enum(["admin", "editor", "viewer"]);
 
 // Site about data (UC-29): name/version/repository come from the deployed
@@ -479,9 +481,23 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   };
   const throttleLogin = (req: Request) => {
     const ip = clientIpFromRequest(req);
-    const handleKey = `${ip}:${text(req.body?.handle).toLowerCase()}`;
-    loginIpLimiter.consume(ip, "尝试次数过多，请稍后重试。");
-    loginHandleLimiter.consume(handleKey, "尝试次数过多，请稍后重试。");
+    const handleKey = `${ip}:${normalizeLoginHandle(req.body?.handle)}`;
+    if (!loginIpLimiter.allowed(ip) || !loginHandleLimiter.allowed(handleKey)) {
+      fail(429, "尝试次数过多，请稍后重试。", "rate_limited");
+    }
+    loginIpLimiter.record(ip);
+    loginHandleLimiter.record(handleKey);
+    return { ip, handleKey };
+  };
+  const clearLoginThrottle = (userHandle: string) => {
+    const normalized = normalizeLoginHandle(userHandle);
+    if (!normalized) return;
+    const suffix = `:${normalized}`;
+    const removed = loginHandleLimiter.deleteWhere((key) => key.endsWith(suffix));
+    for (const { key, count } of removed) {
+      const ip = key.slice(0, key.length - suffix.length);
+      if (ip && count > 0) loginIpLimiter.release(ip, count);
+    }
   };
   const throttleRegister = (req: Request) => {
     const ip = clientIpFromRequest(req);
@@ -608,6 +624,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     for (const revoked of revokedHashes) {
       store.collaboration.notifyPermissionChange({ sessionHash: revoked });
     }
+    clearLoginThrottle(who.user.handle);
     res.json({ ok: true, hasPassword: true });
   });
   app.post("/api/auth/register", async (req, res) => {
@@ -631,11 +648,13 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     establish(req, res, userId, "register"); res.status(201).json({ user: store.userById(userId) });
   });
   app.post("/api/auth/login", async (req, res) => {
-    throttleLogin(req);
-    const input = parse(z.object({ handle, password: z.string().min(1).max(256) }), req.body);
+    const { ip, handleKey } = throttleLogin(req);
+    const input = parse(z.object({ handle: loginHandle, password: z.string().min(1).max(256) }), req.body);
     const row = store.one("SELECT * FROM users WHERE handle=?", input.handle);
     if (!row || !await passwordMatches(input.password, String(row.password))) fail(401, "用户名或密码错误。");
     if (Number(row.disabled ?? 0) !== 0) fail(403, "此账号已被管理员停用，请联系站点管理员。", "account_disabled");
+    loginHandleLimiter.delete(handleKey);
+    loginIpLimiter.release(ip, 1);
     establish(req, res, String(row.id), "password"); res.json({ user: store.user(row) });
   });
   app.post("/api/auth/logout", (req, res) => {
@@ -660,6 +679,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     adminRead,
     tracker,
     passwordHash,
+    onPasswordReset: (userHandle) => clearLoginThrottle(userHandle),
     isRegistrationOpen,
     setRegistrationOpen,
     isWebhookPrivateNetAllowed,

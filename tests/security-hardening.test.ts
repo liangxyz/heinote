@@ -64,6 +64,36 @@ test("BoundedRateLimiter evicts old entries and enforces maxEntries ceiling", ()
   assert.equal(limiter.hit("ip-199", t0 + 202), false);
 });
 
+test("BoundedRateLimiter delete, deleteWhere, and release handle active counts and IPv6 keys", () => {
+  const limiter = new BoundedRateLimiter({ windowMs: 60_000, max: 3 });
+  const t0 = 2_000_000;
+  limiter.record("::1:alice", t0);
+  limiter.record("::1:alice", t0 + 10);
+  limiter.record("127.0.0.1:alice", t0 + 20);
+  limiter.record("127.0.0.1:bob", t0 + 30);
+  limiter.record("::1:alice_old", t0 - 120_000);
+
+  const removed = limiter.deleteWhere((key) => key.endsWith(":alice"), t0 + 50);
+  assert.deepEqual(removed, [
+    { key: "::1:alice", count: 2 },
+    { key: "127.0.0.1:alice", count: 1 },
+  ]);
+  assert.equal(limiter.count("::1:alice", t0 + 50), 0);
+  assert.equal(limiter.count("127.0.0.1:bob", t0 + 50), 1);
+
+  const ipLimiter = new BoundedRateLimiter({ windowMs: 60_000, max: 3 });
+  ipLimiter.record("::1", t0);
+  ipLimiter.record("::1", t0 + 10);
+  ipLimiter.record("::1", t0 + 20);
+  assert.equal(ipLimiter.allowed("::1", t0 + 30), false);
+  assert.equal(ipLimiter.release("::1", 2, t0 + 30), 2);
+  assert.equal(ipLimiter.count("::1", t0 + 30), 1);
+  assert.equal(ipLimiter.allowed("::1", t0 + 30), true);
+  assert.equal(ipLimiter.release("::1", 5, t0 + 30), 1);
+  assert.equal(ipLimiter.count("::1", t0 + 30), 0);
+  assert.equal(ipLimiter.delete("missing"), false);
+});
+
 test("readTextWithLimit and readBufferWithLimit abort oversized streaming responses", async () => {
   let chunksProduced = 0;
   const makeStream = () => new ReadableStream<Uint8Array>({

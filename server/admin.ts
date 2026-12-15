@@ -214,6 +214,7 @@ export interface AdminRoutesOptions {
   adminRead?: (req: Request) => Actor;
   tracker: ActivityTracker;
   passwordHash: (password: string) => Promise<string>;
+  onPasswordReset?: (handle: string) => void;
   isRegistrationOpen: () => boolean;
   setRegistrationOpen: (open: boolean) => void;
   isWebhookPrivateNetAllowed?: () => boolean;
@@ -263,6 +264,7 @@ export function attachAdminRoutes(app: Express, options: AdminRoutesOptions): vo
     admin,
     tracker,
     passwordHash,
+    onPasswordReset,
     isRegistrationOpen,
     setRegistrationOpen,
     isWebhookPrivateNetAllowed = () => false,
@@ -814,6 +816,7 @@ export function attachAdminRoutes(app: Express, options: AdminRoutesOptions): vo
       if (targetId !== who.user.id) {
         store.collaboration.notifyPermissionChange({ userId: targetId });
       }
+      onPasswordReset?.(String(targetRow.handle));
       tracker.audit(
         who,
         "user.reset_password",

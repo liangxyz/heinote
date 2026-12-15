@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useId, useMemo, useR
 import type { Person } from "../../core/types";
 import { githubMessages, type GithubResult } from "../../core/github-auth";
 import { api, errorMessage } from "./api";
+import { validateHandleInput } from "./handle";
 import "./account.css";
 import { clearPrefetchedSpaces, prefetchSpaces } from "../../platform/http";
 import { clearRemoteMounts, saveRemoteMountGrant } from "../../platform/remote-mounts";
@@ -402,12 +403,18 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (busy) return;
+    const checked = validateHandleInput(handle, registering);
+    if (checked.error) {
+      setError(checked.error);
+      return;
+    }
+    if (checked.handle !== handle) setHandle(checked.handle);
     setBusy(true);
     setError("");
     try {
       const reply = await api<{ user?: SessionUser }>(`/api/auth/${registering ? "register" : "login"}`, {
         method: "POST",
-        body: JSON.stringify({ handle: handle.trim().replace(/^@/, ""), password, ...(registering ? { displayName: displayName.trim() } : {}) }),
+        body: JSON.stringify({ handle: checked.handle, password, ...(registering ? { displayName: displayName.trim() } : {}) }),
       });
       const next: SessionResponse = reply?.user
         ? { user: reply.user, hasPassword: true, desktopMode: session?.desktopMode, localOrigin: session?.localOrigin ?? null, registrationOpen: session?.registrationOpen ?? false, githubEnabled: session?.githubEnabled }
@@ -571,8 +578,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
               <label className="account-field">账号
                 <input name="handle" autoComplete="username" autoCapitalize="none" spellCheck={false} value={handle}
                   onFocus={warmWorkspace}
-                  onChange={(event) => setHandle(event.target.value.toLowerCase())} required minLength={2} maxLength={40}
-                  pattern={"[a-z0-9][a-z0-9_.\\-]{1,39}"} aria-describedby={registering ? `${fieldId}-handle` : undefined} disabled={busy} autoFocus />
+                  onChange={(event) => { setHandle(event.target.value); setError(""); }} required maxLength={64}
+                  aria-describedby={registering ? `${fieldId}-handle` : undefined} disabled={busy} autoFocus />
                 {registering ? <small id={`${fieldId}-handle`} className="account-hint">2–40 位小写字母、数字或 _ . -，首位须为字母或数字</small> : null}
               </label>
               {registering ? <label className="account-field">名字
@@ -582,7 +589,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
                 <label htmlFor={`${fieldId}-password-input`}>密码</label>
                 <div className="account-password">
                   <input id={`${fieldId}-password-input`} name="password" type={passwordVisible ? "text" : "password"} autoComplete={registering ? "new-password" : "current-password"}
-                    value={password} onFocus={warmWorkspace} onChange={(event) => setPassword(event.target.value)} required minLength={registering ? 10 : undefined} maxLength={256}
+                    value={password} onFocus={warmWorkspace} onChange={(event) => { setPassword(event.target.value); setError(""); }} required minLength={registering ? 10 : undefined} maxLength={256}
                     aria-describedby={registering ? `${fieldId}-password` : undefined} disabled={busy} />
                   <button type="button" className="account-password__toggle" aria-label={passwordVisible ? "隐藏密码" : "显示密码"} aria-pressed={passwordVisible} disabled={busy} onClick={() => setPasswordVisible(!passwordVisible)}>
                     {passwordVisible ? <EyeOff size={17} aria-hidden="true" /> : <Eye size={17} aria-hidden="true" />}

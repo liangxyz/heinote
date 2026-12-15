@@ -163,3 +163,42 @@ test("ITEM-84 browser flow: analytics pivot, user governance, team controls, sit
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(overflow).toBeLessThanOrEqual(2);
 });
+
+test("AuthGate browser flow: reset password login accepts pasted @handle and shows clear error for display name", async ({ page, browser }) => {
+  // Reuse the seeded admin & member1 from the same server fixture; log in as chief to reset member1.
+  await page.goto(server.url);
+  await page.locator('input[name="handle"]').fill("chief");
+  await page.locator('input[name="password"]').fill(password);
+  await page.getByRole("button", { name: "登录", exact: true }).click();
+  await expect(page.getByRole("button", { name: "切换空间", exact: true })).toBeVisible();
+
+  await openConsole(page);
+  await page.getByRole("tab", { name: "用户", exact: true }).click();
+  await page.locator(".ac-item", { hasText: "成员一号" }).click();
+  await page.getByRole("button", { name: "重置密码", exact: true }).click();
+  await page.locator(".ac-confirm").getByRole("button", { name: "确认重置", exact: true }).click();
+  const reveal = page.getByRole("dialog", { name: "已生成临时密码" });
+  await expect(reveal).toBeVisible();
+  const resetPassword = (await reveal.getByTestId("temp-password-value").innerText()).trim();
+  await reveal.getByRole("button", { name: "我已保存", exact: true }).click();
+
+  const memberContext = await browser.newContext();
+  try {
+    const memberPage = await memberContext.newPage();
+    await memberPage.goto(server.url);
+
+    // Typing a Chinese display name shows an inline error instead of native HTML5 pattern blocking.
+    await memberPage.locator('input[name="handle"]').fill("成员一号");
+    await memberPage.locator('input[name="password"]').fill(resetPassword);
+    await memberPage.getByRole("button", { name: "登录", exact: true }).click();
+    await expect(memberPage.locator(".account-error")).toContainText("不是显示名称");
+
+    // Pasting `@Member1` with surrounding whitespace logs in smoothly.
+    await memberPage.locator('input[name="handle"]').fill("  @Member1  ");
+    await memberPage.locator('input[name="password"]').fill(resetPassword);
+    await memberPage.getByRole("button", { name: "登录", exact: true }).click();
+    await expect(memberPage.getByRole("button", { name: "切换空间", exact: true })).toBeVisible();
+  } finally {
+    await memberContext.close();
+  }
+});

@@ -400,3 +400,68 @@ test("ITEM-84-1: adminRead token grants read-only /api/v1/admin/* access while b
   assert.ok(adminUser.id);
   status(await member.request("/api/v1/admin/overview", { token: promotedTok.token }), 403);
 });
+
+test("Password reset clears login rate limit and login accepts @handle formatting", async (t) => {
+  const fx = await fixture(t);
+  const admin = fx.browser();
+  await register(admin, "rootadmin");
+
+  const created = status(await admin.request("/api/admin/users", {
+    method: "POST",
+    body: { handle: "forgetful", displayName: "忘密码用户" },
+  }), 201);
+
+  const user = fx.browser();
+  // Exhaust the 15-attempt per-handle login rate limit with wrong passwords.
+  for (let i = 0; i < 15; i += 1) {
+    status(await user.request("/api/auth/login", {
+      method: "POST",
+      body: { handle: "forgetful", password: `wrong-password-${i}` },
+    }), 401);
+  }
+  const blocked = status(await user.request("/api/auth/login", {
+    method: "POST",
+    body: { handle: "forgetful", password: created.tempPassword },
+  }), 429);
+  assert.equal(blocked.code, "rate_limited");
+
+  // Extra blocked retries must not burn the shared IP bucket for other users.
+  for (let i = 0; i < 50; i += 1) {
+    status(await user.request("/api/auth/login", {
+      method: "POST",
+      body: { handle: "forgetful", password: "still-wrong-password" },
+    }), 429);
+  }
+
+  // Admin resets password -> user can immediately log in with the new temp password
+  // even if they paste the handle with `@`, spaces, or uppercase letters.
+  const reset = status(await admin.request(`/api/admin/users/${created.user.id}/reset-password`, {
+    method: "POST",
+    body: {},
+  }), 200);
+  assert.ok(typeof reset.tempPassword === "string" && reset.tempPassword.length >= 16);
+
+  const signedIn = status(await user.request("/api/auth/login", {
+    method: "POST",
+    body: { handle: "  @Forgetful  ", password: reset.tempPassword },
+  }), 200);
+  assert.equal(signedIn.user.handle, "forgetful");
+
+  // Successful login resets per-handle failed counter so subsequent logouts/logins work cleanly.
+  status(await user.request("/api/auth/logout", { method: "POST" }), 200);
+  for (let i = 0; i < 14; i += 1) {
+    status(await user.request("/api/auth/login", {
+      method: "POST",
+      body: { handle: "forgetful", password: `wrong-again-${i}` },
+    }), 401);
+  }
+  status(await user.request("/api/auth/login", {
+    method: "POST",
+    body: { handle: "@forgetful", password: reset.tempPassword },
+  }), 200);
+  status(await user.request("/api/auth/logout", { method: "POST" }), 200);
+  status(await user.request("/api/auth/login", {
+    method: "POST",
+    body: { handle: "forgetful", password: reset.tempPassword },
+  }), 200);
+});
