@@ -726,7 +726,7 @@ html:not(.has-js) .offline-page:target {
 .public-reader__content pre { max-width: 100%; overflow-x: auto; padding: 16px; border-radius: var(--r-sm); background: var(--fill); white-space: pre; font-family: var(--heinote-font-code); font-size: 13.5px; line-height: 1.6; line-break: auto; text-autospace: no-autospace; text-spacing-trim: space-all; hanging-punctuation: none; }
 .public-reader__content code { font-family: var(--heinote-font-code); margin-inline: 0.14em; padding: 0.12em 0.36em; border-radius: var(--r-xs); background: var(--code-bg); color: var(--code-ink); font-size: 0.875em; line-break: auto; text-autospace: no-autospace; text-spacing-trim: space-all; hanging-punctuation: none; }
 .public-reader__content pre code { margin-inline: 0; padding: 0; background: none; color: inherit; font-size: inherit; }
-.public-reader__block--code .mermaid { margin: 12px 0 4px; padding: 16px 12px; border-radius: var(--r-md); background: var(--fill); overflow-x: auto; }
+.public-reader__block--code :is(.mermaid, .plantuml) { margin: 12px 0 4px; padding: 16px 12px; border-radius: var(--r-md); background: var(--fill); overflow-x: auto; }
 .public-reader__image { display: inline-block; vertical-align: middle; border-radius: var(--r-xs); object-fit: contain; }
 html.has-js .public-reader__image { cursor: zoom-in; }
 .public-reader__callout { display: flex; align-items: start; gap: 10px; padding: 14px 16px; border-radius: var(--r-sm); background: var(--callout-bg); }

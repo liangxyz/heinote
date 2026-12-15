@@ -1,4 +1,5 @@
 import { memo, useEffect, useRef, useState } from "react";
+import { useDiagramVisibility } from "./diagram-visibility";
 
 /* A code block whose language is Mermaid gets its diagram drawn here.
 
@@ -80,40 +81,7 @@ export const MermaidDiagram = memo(function MermaidDiagram({
   const onRenderedRef = useRef(onRendered);
   onRenderedRef.current = onRendered;
   const [down, setDown] = useState(false);
-  const [visible, setVisible] = useState(() => eager || typeof IntersectionObserver === "undefined");
-
-  /* Off-screen Mermaid blocks wait until they approach the viewport before
-     loading Pele and laying out SVG, avoiding main-thread work for diagrams
-     screens below the fold. Once activated, the mount stays alive. */
-  useEffect(() => {
-    if (visible) return;
-    const target = region.current;
-    if (!target || typeof IntersectionObserver === "undefined") {
-      setVisible(true);
-      return;
-    }
-    const reveal = () => setVisible(true);
-    const scrollRoot = target.closest<HTMLElement>(".page-surface, .public-reader");
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          reveal();
-          observer.disconnect();
-        }
-      },
-      { root: scrollRoot, rootMargin: "400px 0px" },
-    );
-    observer.observe(target);
-    const chunk = target.closest<HTMLElement>(".blocks__chunk");
-    const onVisibilityState = (event: Event) => {
-      if (!(event as Event & { skipped?: boolean }).skipped) reveal();
-    };
-    chunk?.addEventListener("contentvisibilityautostatechange", onVisibilityState);
-    return () => {
-      observer.disconnect();
-      chunk?.removeEventListener("contentvisibilityautostatechange", onVisibilityState);
-    };
-  }, [visible]);
+  const visible = useDiagramVisibility(region, eager);
 
   /** An edit's way in: a type the mount hasn't met goes through load()
    *  first, else update() takes it straight. */

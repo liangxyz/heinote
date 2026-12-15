@@ -3792,7 +3792,8 @@ pre.block__editable {
     padding-left: 0;
   }
 
-  .mermaid {
+  .mermaid,
+  .plantuml {
     overflow-x: auto;
     max-inline-size: 100%;
   }

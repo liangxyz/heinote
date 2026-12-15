@@ -57,6 +57,7 @@ const FUNCTIONAL_SPECS = [
   "outline-browser.test.ts",
   "simple-table-browser.test.ts",
   "mermaid-browser.test.ts",
+  "plantuml-browser.test.ts",
   "selection-marks-browser.test.ts",
   "paste-styles-browser.test.ts",
   "block-format-shortcuts-browser.test.ts",

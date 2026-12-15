@@ -67,19 +67,26 @@ describe("share-image-layout", () => {
       language: "mermaid",
       content: [{ text: Array.from({ length: 25 }, (_, i) => `A${i} --> A${i + 1}`).join("\n") }],
     });
+    const plantuml = makeBlock({
+      kind: "code",
+      language: "plantuml",
+      content: [{ text: ["@startuml", ...Array.from({ length: 25 }, (_, i) => `A${i} -> A${i + 1}`), "@enduml"].join("\n") }],
+    });
 
-    const tree = makeTree(code, mermaid);
+    const tree = makeTree(code, mermaid, plantuml);
     const longItems = buildShareFlowItems(tree, { splitLongBlocks: false });
-    expect(longItems).toHaveLength(2);
+    expect(longItems).toHaveLength(3);
     expect(longItems[0].codeSlice).toBeUndefined();
 
     const cardItems = buildShareFlowItems(tree, { splitLongBlocks: true });
-    expect(cardItems).toHaveLength(4); // 18 + 18 + 4 + 1 mermaid
+    expect(cardItems).toHaveLength(5); // 18 + 18 + 4 + 1 mermaid + 1 plantuml
     expect(cardItems[0].codeSlice).toMatchObject({ startLine: 1, continued: false });
     expect(cardItems[1].codeSlice).toMatchObject({ startLine: 19, continued: true });
     expect(cardItems[2].codeSlice).toMatchObject({ startLine: 37, continued: true });
     expect(cardItems[3].block.id).toBe(mermaid.id);
     expect(cardItems[3].codeSlice).toBeUndefined();
+    expect(cardItems[4].block.id).toBe(plantuml.id);
+    expect(cardItems[4].codeSlice).toBeUndefined();
   });
 
   it("splits long plain-text paragraphs at sentence boundaries preserving marks, skipping mentions", () => {

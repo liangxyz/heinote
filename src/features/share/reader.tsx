@@ -10,6 +10,7 @@ import { FileCategoryIcon } from "../editor/FileIcon";
 import { pageIcon } from "../editor/page-decoration";
 import { codeHtml, codeLanguage, highlighterReady, whenHighlighterReady } from "../editor/code-highlight";
 import { MermaidDiagram } from "../editor/MermaidDiagram";
+import { PlantUmlDiagram } from "../editor/PlantUmlDiagram";
 import { MathView } from "../editor/math-render";
 
 /* The read-only page renderer PublicShare draws a shared page with — pulled
@@ -37,8 +38,8 @@ export interface ReaderContext {
   eagerMedia?: boolean;
   /** Called when an async diagram or image finishes rendering or fails. */
   onMediaReady?: () => void;
-  /** Pre-rendered standalone Mermaid SVG for static HTML exports (SSR never runs effects). */
-  mermaidSvg?(blockId: string, source: string): string | undefined;
+  /** Pre-rendered standalone diagram SVG (Mermaid / PlantUML) for static HTML exports (SSR never runs effects). */
+  diagramSvg?(blockId: string, source: string): string | undefined;
   /** True when rendering a zero-JS static HTML export (uses native <audio controls>, MathML, etc.). */
   staticExport?: boolean;
 }
@@ -194,20 +195,26 @@ function BlockBody({ block, context }: { block: Block; context: ReaderContext })
     case "todo": return <div className={`public-reader__todo${block.checked ? " is-checked" : ""}`}><span role="img" aria-label={block.checked ? "已完成" : "未完成"}>{block.checked ? "☑" : "☐"}</span><span>{text}</span></div>;
     case "code": {
       const source = block.content.map((run) => run.text).join("");
-      const isMermaid = codeLanguage(block.language).id === "mermaid";
-      const staticSvg = isMermaid ? context.mermaidSvg?.(block.id, source) : undefined;
-      /* A Mermaid block reads as its diagram here, the source under it —
+      const langId = codeLanguage(block.language).id;
+      const isDiagram = langId === "mermaid" || langId === "plantuml";
+      const diagramClass = langId === "plantuml" ? "plantuml" : "mermaid";
+      const diagramHostClass = `${diagramClass}__host`;
+      const diagramSourceClass = `${diagramClass}__source`;
+      const diagramLabel = langId === "plantuml" ? "PlantUML diagram" : "Mermaid diagram";
+      const diagramSourceLabel = langId === "plantuml" ? "PlantUML 源码" : "Mermaid 源码";
+      const staticSvg = isDiagram ? context.diagramSvg?.(block.id, source) : undefined;
+      /* A diagram block reads as its diagram here, the source under it —
          in static HTML exports, tuck the source inside a zero-JS <details>
          disclosure when the diagram rendered so the page stays clean while
-         keeping the Mermaid text copyable. */
-      if (isMermaid && context.staticExport) {
+         keeping the diagram text copyable. */
+      if (isDiagram && context.staticExport) {
         if (staticSvg) {
           return <>
-            <div className="mermaid" role="region" tabIndex={0} aria-label="Mermaid diagram">
-              <div className="mermaid__host" dangerouslySetInnerHTML={{ __html: staticSvg }} />
+            <div className={diagramClass} role="region" tabIndex={0} aria-label={diagramLabel}>
+              <div className={diagramHostClass} dangerouslySetInnerHTML={{ __html: staticSvg }} />
             </div>
-            <details className="mermaid__source">
-              <summary>Mermaid 源码</summary>
+            <details className={diagramSourceClass}>
+              <summary>{diagramSourceLabel}</summary>
               <ReaderCode source={source} language={block.language} />
             </details>
           </>;
@@ -215,10 +222,12 @@ function BlockBody({ block, context }: { block: Block; context: ReaderContext })
         return <ReaderCode source={source} language={block.language} />;
       }
       return <>
-        {isMermaid
+        {isDiagram
           ? (staticSvg
-            ? <div className="mermaid" role="region" tabIndex={0} aria-label="Mermaid diagram"><div className="mermaid__host" dangerouslySetInnerHTML={{ __html: staticSvg }} /></div>
-            : <MermaidDiagram text={source} eager={context.eagerMedia} onRendered={context.onMediaReady} />)
+            ? <div className={diagramClass} role="region" tabIndex={0} aria-label={diagramLabel}><div className={diagramHostClass} dangerouslySetInnerHTML={{ __html: staticSvg }} /></div>
+            : langId === "plantuml"
+              ? <PlantUmlDiagram text={source} eager={context.eagerMedia} onRendered={context.onMediaReady} />
+              : <MermaidDiagram text={source} eager={context.eagerMedia} onRendered={context.onMediaReady} />)
           : null}
         <ReaderCode source={source} language={block.language} />
       </>;

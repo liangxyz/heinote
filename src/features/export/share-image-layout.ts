@@ -3,7 +3,7 @@ import { safeName } from "../../core/export-names";
 import { inlinePlainText } from "../../core/inline-content";
 import { measureTableColumns, resolvedTableWidths, tableCells, tableGrid } from "../../core/simple-table";
 import type { Block, BlockTree, InlineContent, InlineRun, SimpleTable } from "../../core/types";
-import { codeLanguage } from "../editor/code-highlight";
+import { isDiagramLanguage } from "../editor/code-highlight";
 
 export type ShareImageMode = "mobile-long" | "desktop-long" | "xhs-cards";
 export type ShareImageTheme = "white" | "warm" | "dark";
@@ -249,7 +249,7 @@ export function buildShareFlowItems(
       const nextAncestors = new Set(ancestors);
       nextAncestors.add(block.id);
 
-      if (options.splitLongBlocks && block.kind === "code" && codeLanguage(block.language).id !== "mermaid") {
+      if (options.splitLongBlocks && block.kind === "code" && !isDiagramLanguage(block.language)) {
         const source = block.content.map((run) => run.text).join("");
         const lines = source.split("\n");
         if (lines.length > CODE_CHUNK_LINES) {

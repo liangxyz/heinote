@@ -36,6 +36,9 @@ export const CODE_LANGUAGES: readonly CodeLanguage[] = [
      grammar, same as plain text. */
   { id: "mermaid", label: "Mermaid" },
   { id: "php", label: "PHP", grammar: "php" },
+  /* PlantUML blocks draw their diagram via @plantuml/core; source has no
+     highlight grammar, same as Mermaid and plain text. */
+  { id: "plantuml", label: "PlantUML" },
   { id: "python", label: "Python", grammar: "python" },
   { id: "ruby", label: "Ruby", grammar: "ruby" },
   { id: "rust", label: "Rust", grammar: "rust" },
@@ -57,6 +60,7 @@ const ALIASES: Record<string, string> = {
   rs: "rust", golang: "go", rb: "ruby", kt: "kotlin", cs: "csharp", "c#": "csharp",
   "c++": "cpp", cc: "cpp", hpp: "cpp", h: "c",
   yml: "yaml", md: "markdown", htm: "html", svg: "xml", patch: "diff",
+  puml: "plantuml", uml: "plantuml",
   text: PLAIN_TEXT, txt: PLAIN_TEXT, plain: PLAIN_TEXT, plaintext: PLAIN_TEXT,
 };
 
@@ -65,6 +69,11 @@ const ALIASES: Record<string, string> = {
 export function codeLanguage(value: string | undefined): CodeLanguage {
   const key = (value ?? "").trim().toLowerCase();
   return BY_ID.get(key) ?? BY_ID.get(ALIASES[key] ?? "") ?? BY_ID.get(PLAIN_TEXT)!;
+}
+
+export function isDiagramLanguage(value: string | undefined): boolean {
+  const id = codeLanguage(value).id;
+  return id === "mermaid" || id === "plantuml";
 }
 
 /* A new code block starts in the language the last one was set to, as in

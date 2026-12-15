@@ -2,7 +2,7 @@ import { blobToDataUrl } from "../../core/clipboard";
 import type { NotePage, StoredFile } from "../../core/types";
 import { ZipStream } from "../../core/zip";
 import type { PlatformClient } from "../../platform/client";
-import { codeLanguage, highlighterReady, whenHighlighterReady } from "../editor/code-highlight";
+import { highlighterReady, isDiagramLanguage, whenHighlighterReady } from "../editor/code-highlight";
 import { mathReady, whenMathReady } from "../editor/math-render";
 
 export const SHARE_CARD_EXPORT_CSS = `
@@ -373,7 +373,7 @@ export const SHARE_CARD_EXPORT_CSS = `
   .share-card__item .public-reader__embed p { margin: 4px 0 0; color: var(--ink-2); }
   .share-card__item .account-muted { color: var(--ink-3); }
 
-  .share-card__item .mermaid {
+  .share-card__item :is(.mermaid, .plantuml) {
     --pele-bg: var(--fill);
     --pele-fg: var(--ink);
     --pele-muted: var(--ink-3);
@@ -387,8 +387,8 @@ export const SHARE_CARD_EXPORT_CSS = `
     --pele-font-mono: var(--font-mono);
     padding: 6px 0;
   }
-  .share-card__item .mermaid__host svg { display: block; max-width: 100%; height: auto; margin: 0 auto; }
-  .share-canvas[data-mode="xhs-cards"] .share-card__item .mermaid__host svg { max-height: 360px; }
+  .share-card__item :is(.mermaid__host, .plantuml__host) svg { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+  .share-canvas[data-mode="xhs-cards"] .share-card__item :is(.mermaid__host, .plantuml__host) svg { max-height: 360px; }
 
   .hljs-comment, .hljs-quote { color: var(--syntax-comment); }
   .hljs-punctuation, .hljs-tag, .hljs-meta { color: var(--syntax-punctuation); }
@@ -467,7 +467,7 @@ export async function prepareShareAssets(
   let needsMath = false;
 
   for (const block of Object.values(page.block_tree?.by_id ?? {})) {
-    if (block.kind === "code" && codeLanguage(block.language).id !== "mermaid") {
+    if (block.kind === "code" && !isDiagramLanguage(block.language)) {
       needsHighlighter = true;
     }
     if (block.kind === "equation") {

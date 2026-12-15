@@ -11,6 +11,7 @@ import { blockRecordId } from "../../platform/record-ids";
 import { blockDefinition } from "./block-registry";
 import { CODE_LANGUAGES, codeLanguage } from "./code-highlight";
 import { MermaidDiagram } from "./MermaidDiagram";
+import { PlantUmlDiagram } from "./PlantUmlDiagram";
 import { EquationBlock } from "./EquationBlock";
 import { InlineEditor } from "./InlineEditor";
 import { EmbedBlock, type EmbedActions } from "./EmbedBlock";
@@ -393,9 +394,12 @@ export const BlockRow = memo(function BlockRow(props: BlockRowProps) {
                 <Copy size={14} />
               </button>
             </div>
-            {codeLanguage(block.language).id === "mermaid" ? (
-              <MermaidDiagram text={inlinePlainText(block.content)} />
-            ) : null}
+            {(() => {
+              const langId = codeLanguage(block.language).id;
+              if (langId === "mermaid") return <MermaidDiagram text={inlinePlainText(block.content)} />;
+              if (langId === "plantuml") return <PlantUmlDiagram text={inlinePlainText(block.content)} />;
+              return null;
+            })()}
             {editable}
           </div>
         ) : definition.editable ? editable : null}

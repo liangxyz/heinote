@@ -17,6 +17,7 @@ import { codeLanguage, ensureHighlighterReady } from "../editor/code-highlight";
 import { ensureMathReady } from "../editor/math-render";
 import { readableDescriber } from "../editor/mentions";
 import { renderMermaidSvg } from "../editor/MermaidDiagram";
+import { renderPlantUmlSvg } from "../editor/PlantUmlDiagram";
 import { pageCover, pageIcon } from "../editor/page-decoration";
 import { PublicDatabase } from "../share/PublicDatabase";
 import { ReaderBlocks, ReaderInline, ReaderPageIcon, titleOf, type ReaderContext } from "../share/reader";
@@ -375,7 +376,7 @@ async function prepareStaticAssets(pages: readonly NotePage[]): Promise<Map<stri
   const svgs = new Map<string, string>();
   let needsHighlight = false;
   let needsMath = false;
-  const mermaidBlocks: Array<{ key: string; source: string; prefix: string }> = [];
+  const diagramBlocks: Array<{ key: string; kind: "mermaid" | "plantuml"; source: string; prefix: string }> = [];
 
   for (let pageIdx = 0; pageIdx < pages.length; pageIdx += 1) {
     const page = pages[pageIdx];
@@ -387,10 +388,11 @@ async function prepareStaticAssets(pages: readonly NotePage[]): Promise<Map<stri
     for (const block of blocks) {
       if (block.kind === "code") {
         const lang = codeLanguage(block.language);
-        if (lang.id === "mermaid") {
+        if (lang.id === "mermaid" || lang.id === "plantuml") {
           diagramIdx += 1;
-          mermaidBlocks.push({
+          diagramBlocks.push({
             key: `${page.id}:${block.id}`,
+            kind: lang.id,
             source: block.content.map((run) => run.text).join(""),
             prefix: `pele-exp-p${pageIdx + 1}-${diagramIdx}-`,
           });
@@ -422,8 +424,10 @@ async function prepareStaticAssets(pages: readonly NotePage[]): Promise<Map<stri
   if (needsMath) warmups.push(ensureMathReady());
   if (warmups.length) await Promise.all(warmups);
 
-  for (const item of mermaidBlocks) {
-    const svg = await renderMermaidSvg(item.source, item.prefix);
+  for (const item of diagramBlocks) {
+    const svg = item.kind === "plantuml"
+      ? await renderPlantUmlSvg(item.source)
+      : await renderMermaidSvg(item.source, item.prefix);
     if (svg) svgs.set(item.key, svg);
   }
   return svgs;
@@ -474,7 +478,7 @@ function buildSearchIndex(exportPage: ExportPage, pagesObj: Record<string, NoteP
 function offlineReaderContext(
   exportPage: ExportPage,
   pageId: string,
-  mermaidSvgs: ReadonlyMap<string, string>,
+  diagramSvgs: ReadonlyMap<string, string>,
   fileDataUrls?: ReadonlyMap<string, string>,
 ): ReaderContext {
   return {
@@ -482,7 +486,7 @@ function offlineReaderContext(
     fileHref: (file) => fileDataUrls?.get(file.path) ?? (file.preview ? fileDataUrls?.get(file.preview) : undefined) ?? "#",
     pageHref: (targetId) => (exportPage.pages.has(targetId) ? pageHash(targetId) : undefined),
     unresolvedPageLabel: "未导出页面",
-    mermaidSvg: (blockId) => mermaidSvgs.get(`${pageId}:${blockId}`),
+    diagramSvg: (blockId) => diagramSvgs.get(`${pageId}:${blockId}`),
     staticExport: true,
   };
 }

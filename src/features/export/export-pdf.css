@@ -6,15 +6,15 @@ body { column-count: 1; column-fill: auto; column-gap: 0; }
 .public-reader__cover { margin-bottom: 24px; }
 h1, h2, h3, h4, h5, h6, .public-reader__icon, .offline-crumb { break-after: avoid; }
 .public-reader__paragraph, blockquote, li { orphans: 2; widows: 2; }
-tr, .mermaid, .public-reader__callout, .db-card { break-inside: avoid; }
+tr, .mermaid, .plantuml, .public-reader__callout, .db-card { break-inside: avoid; }
 .public-reader__content pre { white-space: pre-wrap; overflow: visible; }
-.public-reader__image, .mermaid__host svg { max-height: 940px; max-width: 100%; }
+.public-reader__image, .mermaid__host svg, .plantuml__host svg { max-height: 940px; max-width: 100%; }
 .public-reader__table, .db__table-wrap { overflow: visible; }
 .public-reader__content table { width: 100% !important; }
 .public-reader__content col { width: auto !important; }
 .public-reader__content :is(th, td) { overflow-wrap: anywhere; padding: 6px; }
 .dbv { display: block; container-type: normal; }
-.db__toolbar, .mermaid__source, .public-reader__audio-static :is(audio, a) { display: none; }
+.db__toolbar, .mermaid__source, .plantuml__source, .public-reader__audio-static :is(audio, a) { display: none; }
 .db__text.is-one-line > .db__cell, .db__row-name > .db__row-title:not([data-empty]) {
   height: auto; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5;
 }

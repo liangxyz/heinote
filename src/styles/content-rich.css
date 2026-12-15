@@ -41,8 +41,9 @@
 .hljs-strong { font-weight: 600; }
 .hljs-link { text-decoration: underline; }
 
-/* Mermaid diagrams (Pele SVG) */
-.mermaid {
+/* Mermaid & PlantUML diagrams */
+.mermaid,
+.plantuml {
   --pele-bg: var(--fill);
   --pele-fg: var(--ink);
   --pele-muted: var(--ink-3);
@@ -58,25 +59,41 @@
   white-space: normal;
 }
 
-.mermaid__host svg {
+.mermaid__host svg,
+.plantuml__host svg {
   display: block;
   max-width: 100%;
   height: auto;
   margin: 0 auto;
 }
 
-.mermaid__hint {
+.plantuml__host.is-stale svg {
+  opacity: 0.4;
+}
+
+.plantuml__error {
+  margin-top: 4px;
+  font-size: 12px;
+  font-family: var(--heinote-font-code, monospace);
+  color: var(--danger);
+  white-space: pre-wrap;
+}
+
+.mermaid__hint,
+.plantuml__hint {
   margin: 4px 0 0;
   font-size: 12px;
   color: var(--ink-3);
 }
 
-.mermaid__source {
+.mermaid__source,
+.plantuml__source {
   margin-top: 6px;
   white-space: normal;
 }
 
-.mermaid__source summary {
+.mermaid__source summary,
+.plantuml__source summary {
   display: inline-block;
   color: var(--ink-3);
   font-size: 12px;
@@ -84,11 +101,13 @@
   user-select: none;
 }
 
-.mermaid__source summary:hover {
+.mermaid__source summary:hover,
+.plantuml__source summary:hover {
   color: var(--ink-2);
 }
 
-.mermaid__source pre {
+.mermaid__source pre,
+.plantuml__source pre {
   margin-top: 6px;
 }
 

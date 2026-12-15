@@ -6,6 +6,7 @@ import type { NotePage, StoredFile } from "../../core/types";
 import { codeLanguage, PLAIN_TEXT } from "../editor/code-highlight";
 import { MathView } from "../editor/math-render";
 import { MermaidDiagram } from "../editor/MermaidDiagram";
+import { PlantUmlDiagram } from "../editor/PlantUmlDiagram";
 import { pageCover, pageFont, pageIcon } from "../editor/page-decoration";
 import { ReaderCode, ReaderInline, ReaderPageIcon, titleOf, type ReaderContext } from "../share/reader";
 import type { ShareFlowItem, ShareImageMode, ShareImageTheme } from "./share-image-layout";
@@ -90,6 +91,9 @@ function ShareItemBody({ item, context }: { item: ShareFlowItem; context: Reader
       const lang = codeLanguage(block.language);
       if (lang.id === "mermaid" && !item.codeSlice) {
         return <MermaidDiagram text={source} eager onRendered={context.onMediaReady} />;
+      }
+      if (lang.id === "plantuml" && !item.codeSlice) {
+        return <PlantUmlDiagram text={source} eager onRendered={context.onMediaReady} />;
       }
       return (
         <div className="share-card__code-wrap">
