@@ -843,6 +843,26 @@ func (a *DesktopApp) executeStorageMigration(prevCfg Config, oldDir, targetDir s
 	a.refreshMenu()
 }
 
+func (a *DesktopApp) markInstallerRequired(check UpdateCheckResult, minLauncherVersion string) UpdateCheckResult {
+	check.NeedsInstallerOnly = true
+	a.mu.Lock()
+	cp := check
+	a.pendingUpdate = &cp
+	a.stagedUpdate = nil
+	a.mu.Unlock()
+	ClearPendingAppRecord(a.baseDir)
+	if minLauncherVersion != "" {
+		if err := SaveInstallerRequiredRecord(a.baseDir, InstallerRequiredRecord{
+			Version:            check.LatestVersion,
+			MinLauncherVersion: minLauncherVersion,
+			RecordedAt:         time.Now().UTC(),
+		}); err != nil {
+			a.appendUpdateLog("save installer-required record v%s warning: %v", check.LatestVersion, err)
+		}
+	}
+	return check
+}
+
 func (a *DesktopApp) preDownloadHotUpdate(cfg Config, check UpdateCheckResult) {
 	a.stageMu.Lock()
 	defer a.stageMu.Unlock()
@@ -850,6 +870,15 @@ func (a *DesktopApp) preDownloadHotUpdate(cfg Config, check UpdateCheckResult) {
 	a.mu.Lock()
 	curVer := a.activeApp.Version
 	if !IsNewerVersion(check.LatestVersion, curVer) {
+		a.mu.Unlock()
+		return
+	}
+	if a.pendingUpdate != nil && a.pendingUpdate.HasUpdate && a.pendingUpdate.NeedsInstallerOnly &&
+		CompareSemver(a.pendingUpdate.LatestVersion, check.LatestVersion) == 0 {
+		a.mu.Unlock()
+		return
+	}
+	if IsInstallerRequiredForVersion(a.baseDir, check.LatestVersion, Version) {
 		a.mu.Unlock()
 		return
 	}
@@ -869,16 +898,10 @@ func (a *DesktopApp) preDownloadHotUpdate(cfg Config, check UpdateCheckResult) {
 	}()
 
 	downloadClient := NewUpdateHTTPClient(3*time.Minute, cfg.ProxyURL)
-	stagedDir, _, err := DownloadAndStageAppUpdate(downloadClient, a.baseDir, check, Version)
+	stagedDir, manifest, err := DownloadAndStageAppUpdate(downloadClient, a.baseDir, check, Version)
 	if err != nil {
 		if errors.Is(err, ErrLauncherUpdateRequired) {
-			check.NeedsInstallerOnly = true
-			a.mu.Lock()
-			cp := check
-			a.pendingUpdate = &cp
-			a.stagedUpdate = nil
-			a.mu.Unlock()
-			ClearPendingAppRecord(a.baseDir)
+			a.markInstallerRequired(check, manifest.MinLauncherVersion)
 			a.appendUpdateLog("background check detected v%s requires newer launcher", check.LatestVersion)
 			return
 		}
@@ -954,6 +977,11 @@ func (a *DesktopApp) checkUpdateSilent() {
 	a.checkingUpdate = true
 	cfg := a.cfg
 	curVer := a.activeApp.Version
+	var cachedPending *UpdateCheckResult
+	if a.pendingUpdate != nil {
+		cp := *a.pendingUpdate
+		cachedPending = &cp
+	}
 	a.mu.Unlock()
 
 	defer func() {
@@ -969,6 +997,7 @@ func (a *DesktopApp) checkUpdateSilent() {
 		a.appendUpdateLog("background check failed: %v", err)
 		return
 	}
+	syncInstallerRequirement(a.baseDir, Version, &res, cachedPending)
 	a.mu.Lock()
 	if res.HasUpdate {
 		cp := res
@@ -1029,6 +1058,7 @@ func (a *DesktopApp) executeUpdate(cfg Config, curVer string, pending *UpdateChe
 		}
 		a.appendUpdateLog("refresh check before update failed (using cached v%s): %v", check.LatestVersion, err)
 	} else {
+		syncInstallerRequirement(a.baseDir, Version, &check, pending)
 		a.mu.Lock()
 		if check.HasUpdate {
 			cp := check
@@ -1062,10 +1092,11 @@ func (a *DesktopApp) executeUpdate(cfg Config, curVer string, pending *UpdateChe
 	}
 	a.mu.Unlock()
 
+	var stagedManifest DesktopAppManifest
 	if nextAppDir == "" {
 		downloadClient := NewUpdateHTTPClient(3*time.Minute, cfg.ProxyURL)
 		var stageErr error
-		nextAppDir, _, stageErr = DownloadAndStageAppUpdate(downloadClient, a.baseDir, check, Version)
+		nextAppDir, stagedManifest, stageErr = DownloadAndStageAppUpdate(downloadClient, a.baseDir, check, Version)
 		err = stageErr
 	} else {
 		err = nil
@@ -1074,13 +1105,7 @@ func (a *DesktopApp) executeUpdate(cfg Config, curVer string, pending *UpdateChe
 
 	if err != nil {
 		if errors.Is(err, ErrLauncherUpdateRequired) {
-			check.NeedsInstallerOnly = true
-			a.mu.Lock()
-			cp := check
-			a.pendingUpdate = &cp
-			a.stagedUpdate = nil
-			a.mu.Unlock()
-			ClearPendingAppRecord(a.baseDir)
+			check = a.markInstallerRequired(check, stagedManifest.MinLauncherVersion)
 			a.appendUpdateLog("v%s requires newer launcher; switching to in-app installer update", check.LatestVersion)
 			a.runLauncherInstallerUpdate(cfg, check)
 			return

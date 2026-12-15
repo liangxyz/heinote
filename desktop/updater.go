@@ -49,6 +49,15 @@ type PendingAppRecord struct {
 	PreparedAt time.Time `json:"preparedAt"`
 }
 
+// InstallerRequiredRecord remembers that a specific release version requires a
+// newer desktop launcher so periodic silent checks do not re-download the hot
+// update archive every 10 minutes.
+type InstallerRequiredRecord struct {
+	Version            string    `json:"version"`
+	MinLauncherVersion string    `json:"minLauncherVersion"`
+	RecordedAt         time.Time `json:"recordedAt"`
+}
+
 type DesktopAppManifest struct {
 	Name               string `json:"name"`
 	Version            string `json:"version"`
@@ -128,6 +137,10 @@ func activeAppRecordPath(baseDir string) string {
 
 func pendingAppRecordPath(baseDir string) string {
 	return filepath.Join(updatesRootDir(baseDir), "pending.json")
+}
+
+func installerRequiredRecordPath(baseDir string) string {
+	return filepath.Join(updatesRootDir(baseDir), "installer-required.json")
 }
 
 func updateVersionsDir(baseDir string) string {
@@ -277,6 +290,83 @@ func SavePendingAppRecord(baseDir string, rec PendingAppRecord) error {
 
 func ClearPendingAppRecord(baseDir string) {
 	_ = os.Remove(pendingAppRecordPath(baseDir))
+}
+
+func writeJSONRecordAtomic(path string, v any) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	encoded, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	encoded = append(encoded, '\n')
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, encoded, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+func LoadInstallerRequiredRecord(baseDir string) (*InstallerRequiredRecord, error) {
+	raw, err := os.ReadFile(installerRequiredRecordPath(baseDir))
+	if err != nil {
+		return nil, err
+	}
+	var rec InstallerRequiredRecord
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		return nil, err
+	}
+	return &rec, nil
+}
+
+func SaveInstallerRequiredRecord(baseDir string, rec InstallerRequiredRecord) error {
+	rec.Version = normalizeVersion(rec.Version)
+	rec.MinLauncherVersion = normalizeVersion(rec.MinLauncherVersion)
+	return writeJSONRecordAtomic(installerRequiredRecordPath(baseDir), rec)
+}
+
+func ClearInstallerRequiredRecord(baseDir string) {
+	_ = os.Remove(installerRequiredRecordPath(baseDir))
+}
+
+// IsInstallerRequiredForVersion reports whether targetVersion was already
+// verified on disk to require a launcher newer than launcherVersion.
+func IsInstallerRequiredForVersion(baseDir, targetVersion, launcherVersion string) bool {
+	rec, err := LoadInstallerRequiredRecord(baseDir)
+	if err != nil || rec == nil {
+		return false
+	}
+	target := normalizeVersion(targetVersion)
+	if target == "" || rec.Version == "" || CompareSemver(rec.Version, target) != 0 {
+		return false
+	}
+	if rec.MinLauncherVersion == "" || strings.TrimSpace(launcherVersion) == "" {
+		return false
+	}
+	return CompareSemver(launcherVersion, rec.MinLauncherVersion) < 0
+}
+
+// syncInstallerRequirement applies cached/persisted NeedsInstallerOnly state to
+// a fresh update check and cleans up stale persisted markers once superseded or
+// satisfied by a newer launcher.
+func syncInstallerRequirement(baseDir, launcherVersion string, res *UpdateCheckResult, cached *UpdateCheckResult) {
+	if res == nil || !res.HasUpdate {
+		ClearInstallerRequiredRecord(baseDir)
+		return
+	}
+	if cached != nil && cached.HasUpdate && cached.NeedsInstallerOnly &&
+		CompareSemver(res.LatestVersion, cached.LatestVersion) == 0 {
+		res.NeedsInstallerOnly = true
+		return
+	}
+	if IsInstallerRequiredForVersion(baseDir, res.LatestVersion, launcherVersion) {
+		res.NeedsInstallerOnly = true
+		return
+	}
+	if !res.NeedsInstallerOnly {
+		ClearInstallerRequiredRecord(baseDir)
+	}
 }
 
 func readDesktopAppManifest(appDir string) (DesktopAppManifest, error) {

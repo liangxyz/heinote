@@ -232,3 +232,102 @@ func TestCheckUpdateSilentPreDownloadsAndReusesStagedBundle(t *testing.T) {
 		t.Fatalf("expected second check to reuse staged bundle (1 download), got %d", downloads.Load())
 	}
 }
+
+func TestCheckUpdateSilentDoesNotRedownloadWhenLauncherTooOld(t *testing.T) {
+	origVersion := Version
+	Version = "0.1.97"
+	t.Cleanup(func() { Version = origVersion })
+
+	archiveBytes, archiveSHA := makeTarGz(t, map[string]string{
+		"package.json":              `{"name":"heinote","version":"0.1.99"}`,
+		"desktop-app-manifest.json": `{"name":"heinote-desktop-app","version":"0.1.99","minLauncherVersion":"0.1.99","minNodeMajor":24}`,
+		"server/index.mjs":          `console.log("ok")`,
+		"dist/index.html":           `<!doctype html>`,
+	})
+
+	var downloads atomic.Int32
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/liu-zhengdong/heinote/releases/latest":
+			_ = json.NewEncoder(w).Encode(githubReleaseResponse{
+				TagName: "v0.1.99",
+				HTMLURL: srv.URL + "/releases/v0.1.99",
+				Assets: []githubReleaseAsset{
+					{Name: "heinote-desktop-app-v0.1.99.tar.gz", BrowserDownloadURL: srv.URL + "/app.tar.gz"},
+					{Name: "heinote-desktop-app-v0.1.99.tar.gz.sha256", BrowserDownloadURL: srv.URL + "/app.tar.gz.sha256"},
+				},
+			})
+		case "/app.tar.gz":
+			downloads.Add(1)
+			_, _ = w.Write(archiveBytes)
+		case "/app.tar.gz.sha256":
+			_, _ = fmt.Fprintf(w, "%s  heinote-desktop-app-v0.1.99.tar.gz\n", archiveSHA)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	baseDir := t.TempDir()
+	app := &DesktopApp{
+		baseDir:   baseDir,
+		cfg:       Config{UpdateAPIBase: srv.URL},
+		activeApp: ActiveApp{Version: "0.1.97", Source: "bundled"},
+	}
+
+	// First check downloads once and learns v0.1.99 requires launcher >= 0.1.99.
+	app.checkUpdateSilent()
+	st := app.desktopUpdateStatus()
+	if !st.Available || st.Mode != "installer" || st.State != "installer_required" || st.LatestVersion != "0.1.99" {
+		t.Fatalf("expected installer_required status after first check, got %+v", st)
+	}
+	if downloads.Load() != 1 {
+		t.Fatalf("expected 1 download on initial check, got %d", downloads.Load())
+	}
+
+	// Subsequent 10-minute silent checks must NOT re-download the hot-update archive.
+	app.checkUpdateSilent()
+	app.checkUpdateSilent()
+	if downloads.Load() != 1 {
+		t.Fatalf("expected subsequent silent checks not to re-download, got %d", downloads.Load())
+	}
+	st = app.desktopUpdateStatus()
+	if !st.Available || st.Mode != "installer" || st.State != "installer_required" {
+		t.Fatalf("expected installer_required preserved on subsequent checks, got %+v", st)
+	}
+
+	// Simulating app restart: a fresh DesktopApp must honor the persisted marker too.
+	restarted := &DesktopApp{
+		baseDir:   baseDir,
+		cfg:       Config{UpdateAPIBase: srv.URL},
+		activeApp: ActiveApp{Version: "0.1.97", Source: "bundled"},
+	}
+	restarted.checkUpdateSilent()
+	if downloads.Load() != 1 {
+		t.Fatalf("expected restart check not to re-download, got %d", downloads.Load())
+	}
+	st = restarted.desktopUpdateStatus()
+	if !st.Available || st.Mode != "installer" || st.State != "installer_required" {
+		t.Fatalf("expected installer_required preserved after restart, got %+v", st)
+	}
+
+	// Once the launcher itself is upgraded to satisfy minLauncherVersion, hot-update resumes normally.
+	Version = "0.1.99"
+	upgraded := &DesktopApp{
+		baseDir:   baseDir,
+		cfg:       Config{UpdateAPIBase: srv.URL},
+		activeApp: ActiveApp{Version: "0.1.98", Source: "bundled"},
+	}
+	upgraded.checkUpdateSilent()
+	if downloads.Load() != 2 {
+		t.Fatalf("expected upgraded launcher to allow hot-update download (2 total), got %d", downloads.Load())
+	}
+	st = upgraded.desktopUpdateStatus()
+	if !st.Available || !st.Staged || st.Mode != "hot_update" || st.State != "ready" {
+		t.Fatalf("expected staged hot_update after launcher upgrade, got %+v", st)
+	}
+	if _, err := LoadInstallerRequiredRecord(baseDir); !os.IsNotExist(err) {
+		t.Fatalf("expected stale installer-required.json cleared, got err=%v", err)
+	}
+}
