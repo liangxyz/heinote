@@ -687,7 +687,8 @@ function pump(): void {
   });
 
   child.on("error", (error) => finish(error));
-  child.on("exit", (code, signal) => {
+  /* 监听 close 而非 exit，确保子进程在退出前发出的最后一条 IPC 状态消息已完全排空。 */
+  child.on("close", (code, signal) => {
     const effectiveStatus = terminalJob?.status ?? job.status;
     if (!["done", "failed"].includes(effectiveStatus) && (code !== 0 || signal)) {
       finish(new Error(signal ? `导入进程被终止（${signal}）。` : `导入进程异常退出（${code}）。`));

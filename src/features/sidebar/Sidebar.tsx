@@ -62,6 +62,7 @@ import { useUi } from "../../app/ui-context";
 import { pageName } from "../../core/block-tree";
 import { createId } from "../../core/ids";
 import { isMarkdownFileName, prepareMarkdownPage } from "../../core/markdown-import";
+import { readBlobText } from "../../core/file-read";
 import { imeComposing } from "../../core/keyboard";
 import {
   canConvertDatabaseToDocument,
@@ -997,7 +998,7 @@ export function Sidebar() {
     try {
       for (let i = 0; i < mdFiles.length; i += 1) {
         const file = mdFiles[i];
-        const raw = await file.text();
+        const raw = await readBlobText(file, { label: file.name });
         const { title, blockTree } = prepareMarkdownPage(file.name, raw, () => createId("block"));
         const id = createPage(parentId, "document", {
           title,

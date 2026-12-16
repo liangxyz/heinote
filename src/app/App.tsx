@@ -21,6 +21,7 @@ import { useUi } from "./ui-context";
 import { pageName } from "../core/block-tree";
 import { createId } from "../core/ids";
 import { isMarkdownFileName, prepareMarkdownPage } from "../core/markdown-import";
+import { readBlobText } from "../core/file-read";
 import { descendantCount, inTrash, isPurging, pageAncestry } from "../core/page-tree";
 import { useWorkspace } from "./workspace-context";
 import { linkedPageId } from "../features/editor/mentions";
@@ -551,19 +552,24 @@ export function App() {
           setPreference("sidebar_view", "files");
           let lastTitle = "";
           let count = 0;
-          for (let i = 0; i < loaded.length; i += 1) {
-            const file = loaded[i];
-            const text = await file.text();
-            const { title, blockTree } = prepareMarkdownPage(file.name, text, () => createId("block"));
-            const id = createPage(null, "document", {
-              title,
-              blockTree,
-              select: i === loaded.length - 1,
-            });
-            if (id) {
-              count += 1;
-              lastTitle = title;
+          try {
+            for (let i = 0; i < loaded.length; i += 1) {
+              const file = loaded[i];
+              const text = await readBlobText(file, { label: file.name });
+              const { title, blockTree } = prepareMarkdownPage(file.name, text, () => createId("block"));
+              const id = createPage(null, "document", {
+                title,
+                blockTree,
+                select: i === loaded.length - 1,
+              });
+              if (id) {
+                count += 1;
+                lastTitle = title;
+              }
             }
+          } catch (error) {
+            toast(error instanceof Error ? error.message : "读取 Markdown 文件失败", "error");
+            return;
           }
           if (count === 1) toast(`已导入《${lastTitle}》`, "success");
           else if (count > 1) toast(`已导入 ${count} 篇 Markdown 笔记`, "success");

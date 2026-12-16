@@ -1,10 +1,11 @@
 import { BookOpen, Check, ChevronRight, FileText, FileUp, Loader2, Upload, X } from "lucide-react";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useUi } from "../../app/ui-context";
 import { useWorkspace } from "../../app/workspace-context";
+import { readBlobBytes, readBlobText } from "../../core/file-read";
 import { createId } from "../../core/ids";
 import { isMarkdownFileName, prepareMarkdownPage } from "../../core/markdown-import";
-import { ZipStream, zipEntries } from "../../core/zip";
+import { ZIP_LIMIT_BYTES, ZIP_LIMIT_ENTRIES, ZipStream, zipEntriesFromBlob } from "../../core/zip";
 import { api } from "./api";
 import type { ImportJobDto, ImportReportDto, OneNotePageMode } from "./useImports";
 
@@ -16,6 +17,9 @@ type ImportReport = ImportReportDto;
 type Job = ImportJobDto;
 const CHUNK_BYTES = 8 * 1024 * 1024;
 const UPLOAD_CONCURRENCY = 4;
+const SCAN_CANCELLED = "SCAN_CANCELLED";
+const SCAN_PROGRESS_INTERVAL_MS = 80;
+const textEncoder = new TextEncoder();
 
 const ONENOTE_MODES: ReadonlyArray<{ id: OneNotePageMode; label: string; hint: string }> = [
   { id: "auto", label: "智能判定（推荐）", hint: "含手写墨迹或多容器自由排布转为画布，纯线性笔记转为文档" },
@@ -38,7 +42,7 @@ const Brand = ({ source }: { source: Source }) => (
 
 type Stage =
   | { kind: "pick" }
-  | { kind: "scanning" }
+  | { kind: "scanning"; detail: string; pct: number }
   | { kind: "confirm"; label: string; detail: string; warn: string | null; payload: File | Blob }
   | { kind: "uploading"; detail: string }
   | { kind: "running"; job: Job }
@@ -51,6 +55,10 @@ function formatMb(bytes: number): string {
   return bytes >= 102_400 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
+function formatSize(bytes: number): string {
+  return bytes >= 1_073_741_824 ? `${(bytes / 1073741824).toFixed(1)} GB` : formatMb(bytes);
+}
+
 function MarkdownFileWizard({ onClose, onOpenPage }: {
   onClose(): void;
   onOpenPage?(pageId: string): void;
@@ -59,11 +67,24 @@ function MarkdownFileWizard({ onClose, onOpenPage }: {
   const [drag, setDrag] = useState(false);
   const [status, setStatus] = useState<
     | { kind: "pick" }
-    | { kind: "reading" }
+    | { kind: "reading"; detail: string }
     | { kind: "done"; pages: Array<{ id: string; title: string }>; skipped: number }
     | { kind: "failed"; message: string }
   >({ kind: "pick" });
   const inputRef = useRef<HTMLInputElement>(null);
+  const scanSeq = useRef(0);
+
+  useEffect(() => () => { scanSeq.current += 1; }, []);
+
+  const cancelReading = () => {
+    scanSeq.current += 1;
+    setStatus({ kind: "pick" });
+  };
+
+  const close = () => {
+    scanSeq.current += 1;
+    onClose();
+  };
 
   const importFiles = useCallback(async (fileList: FileList | null) => {
     const files = fileList ? [...fileList] : [];
@@ -73,21 +94,33 @@ function MarkdownFileWizard({ onClose, onOpenPage }: {
       setStatus({ kind: "failed", message: "请选择 .md 或 .markdown 文件。" });
       return;
     }
-    setStatus({ kind: "reading" });
+    const seq = ++scanSeq.current;
+    let lastReport = 0;
+    setStatus({ kind: "reading", detail: `读取 1/${mdFiles.length}` });
     try {
       const created: Array<{ id: string; title: string }> = [];
-      for (const file of mdFiles) {
-        const text = await file.text();
+      for (let index = 0; index < mdFiles.length; index += 1) {
+        if (scanSeq.current !== seq) return;
+        const file = mdFiles[index];
+        const now = performance.now();
+        if (index === 0 || now - lastReport >= SCAN_PROGRESS_INTERVAL_MS) {
+          lastReport = now;
+          setStatus({ kind: "reading", detail: `读取 ${index + 1}/${mdFiles.length} · ${file.name}` });
+        }
+        const text = await readBlobText(file, { label: file.name });
+        if (scanSeq.current !== seq) return;
         const { title, blockTree } = prepareMarkdownPage(file.name, text, () => createId("block"));
         const id = createPage(null, "document", { title, blockTree, select: false });
         if (id) created.push({ id, title });
       }
+      if (scanSeq.current !== seq) return;
       if (!created.length) {
         setStatus({ kind: "failed", message: "当前空间无法创建页面，请检查编辑权限。" });
         return;
       }
       setStatus({ kind: "done", pages: created, skipped: files.length - mdFiles.length });
     } catch (error) {
+      if (scanSeq.current !== seq) return;
       setStatus({ kind: "failed", message: error instanceof Error ? error.message : "读取 Markdown 文件失败。" });
     }
   }, [createPage]);
@@ -99,7 +132,7 @@ function MarkdownFileWizard({ onClose, onOpenPage }: {
         <b>导入 Markdown 文件</b>
         <p>选单个或多个 .md 文件，直接创建为当前空间的新笔记</p>
       </div>
-      <button type="button" className="icon-btn import-wizard__close" aria-label="关闭导入" onClick={onClose}><X size={16} /></button>
+      <button type="button" className="icon-btn import-wizard__close" aria-label="关闭导入" onClick={close}><X size={16} /></button>
     </div>
 
     {status.kind === "pick" && <>
@@ -126,7 +159,12 @@ function MarkdownFileWizard({ onClose, onOpenPage }: {
       />
     </>}
 
-    {status.kind === "reading" && <p className="import-status"><Loader2 size={16} className="spin" aria-hidden="true" /> 正在导入 Markdown…</p>}
+    {status.kind === "reading" && <div className="import-progress">
+      <p className="import-status"><Loader2 size={16} className="spin" aria-hidden="true" /> 正在导入 Markdown… {status.detail}</p>
+      <div className="import-actions">
+        <button type="button" className="btn btn-secondary" onClick={cancelReading}>取消读取</button>
+      </div>
+    </div>}
 
     {status.kind === "done" && <div className="import-done">
       <p className="import-status import-status--ok">
@@ -137,9 +175,9 @@ function MarkdownFileWizard({ onClose, onOpenPage }: {
       </p>
       {status.skipped > 0 ? <p className="account-muted">已忽略 {status.skipped} 个非 .md 文件。</p> : null}
       <div className="import-actions">
-        {onOpenPage ? <button type="button" className="btn btn-primary" onClick={() => { const id = status.pages[status.pages.length - 1].id; onClose(); onOpenPage(id); }}>打开「{status.pages[status.pages.length - 1].title}」</button> : null}
+        {onOpenPage ? <button type="button" className="btn btn-primary" onClick={() => { const id = status.pages[status.pages.length - 1].id; close(); onOpenPage(id); }}>打开「{status.pages[status.pages.length - 1].title}」</button> : null}
         <button type="button" className="btn btn-secondary" onClick={() => setStatus({ kind: "pick" })}>继续导入</button>
-        <button type="button" className="btn btn-secondary" onClick={onClose}>关闭</button>
+        <button type="button" className="btn btn-secondary" onClick={close}>关闭</button>
       </div>
     </div>}
 
@@ -147,7 +185,7 @@ function MarkdownFileWizard({ onClose, onOpenPage }: {
       <p className="account-error" role="alert">{status.message}</p>
       <div className="import-actions">
         <button type="button" className="btn btn-secondary" onClick={() => setStatus({ kind: "pick" })}>重试</button>
-        <button type="button" className="btn btn-secondary" onClick={onClose}>关闭</button>
+        <button type="button" className="btn btn-secondary" onClick={close}>关闭</button>
       </div>
     </div>}
   </div>;
@@ -166,8 +204,60 @@ function Wizard({ source, onClose, onOpenPage, onBusyChange }: {
   const folderRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const poll = useRef<number>(0);
+  /* 单调递增令牌：取消、关闭或开始新一轮扫描时递增，保证旧扫描超时/返回不会覆盖新状态。 */
+  const scanSeq = useRef(0);
 
-  const busy = stage.kind === "uploading" || stage.kind === "running" || stage.kind === "scanning";
+  useEffect(() => () => {
+    scanSeq.current += 1;
+    window.clearInterval(poll.current);
+  }, []);
+
+  /* 扫描可以随时取消，上传/转换中途放弃会留下半截任务，所以只有这两段锁住关闭。 */
+  const busy = stage.kind === "uploading" || stage.kind === "running";
+
+  /** 把选中的文件按原顺序打进一个 store zip，边读边报进度，并在读字节前拦掉超上限的大目录。 */
+  const zipPicked = useCallback(async (
+    entries: ReadonlyArray<{ name: string; file: File }>,
+    seq: number,
+  ): Promise<Blob> => {
+    if (!entries.length) throw new Error("这个文件夹里没有可导入的文件。");
+    if (entries.length > ZIP_LIMIT_ENTRIES) {
+      throw new Error(`文件夹里有 ${entries.length} 个文件，超过浏览器打包上限 ${ZIP_LIMIT_ENTRIES} 个。请只选择笔记所在的子文件夹，或改用 heinote CLI 导入（heinote import ${source} <路径>）。`);
+    }
+    let totalBytes = 0;
+    let estimatedZipBytes = 0;
+    for (const entry of entries) {
+      totalBytes += entry.file.size;
+      estimatedZipBytes += entry.file.size + 46 + textEncoder.encode(entry.name).length;
+    }
+    if (totalBytes > ZIP_LIMIT_BYTES || estimatedZipBytes > ZIP_LIMIT_BYTES) {
+      throw new Error(`要打包 ${formatSize(totalBytes)}，超过浏览器内存打包上限 4 GB。请只选择笔记所在的子文件夹，或改用 heinote CLI 导入（heinote import ${source} <路径>，支持断点续传）。`);
+    }
+    const chunks: Uint8Array[] = [];
+    const zip = new ZipStream({ write: (chunk) => chunks.push(chunk) });
+    let read = 0;
+    let lastReport = 0;
+    for (let index = 0; index < entries.length; index += 1) {
+      if (scanSeq.current !== seq) throw new Error(SCAN_CANCELLED);
+      const { name, file } = entries[index];
+      const now = performance.now();
+      if (index === 0 || now - lastReport >= SCAN_PROGRESS_INTERVAL_MS) {
+        lastReport = now;
+        setStage({
+          kind: "scanning",
+          detail: `读取 ${index + 1}/${entries.length} · ${formatSize(read)}/${formatSize(totalBytes)}`,
+          pct: read / Math.max(1, totalBytes),
+        });
+      }
+      const bytes = await readBlobBytes(file, { label: name });
+      if (scanSeq.current !== seq) throw new Error(SCAN_CANCELLED);
+      read += bytes.byteLength;
+      await zip.add(name, bytes);
+    }
+    if (scanSeq.current !== seq) throw new Error(SCAN_CANCELLED);
+    zip.finish();
+    return new Blob(chunks.map((chunk) => chunk.buffer as ArrayBuffer), { type: "application/zip" });
+  }, [source]);
 
   const watch = useCallback((id: string) => {
     window.clearInterval(poll.current);
@@ -193,75 +283,75 @@ function Wizard({ source, onClose, onOpenPage, onBusyChange }: {
 
   /** Folder picked → bundle relevant files as a STORE zip in memory, then confirm. */
   const bundleFolder = useCallback(async (files: FileList) => {
-    setStage({ kind: "scanning" });
-    if (source === "onenote") {
-      const relevant = [...files].filter((file) => {
-        const rel = (file.webkitRelativePath || file.name).replace(/\\/g, "/");
-        const parts = rel.split("/");
-        if (parts.some((p) => p.startsWith(".") || p.toLowerCase() === "onenote_recyclebin")) return false;
-        const lower = file.name.toLowerCase();
-        return lower.endsWith(".one") || lower.endsWith(".onetoc2");
-      });
-      const oneFiles = relevant.filter((file) => file.name.toLowerCase().endsWith(".one"));
-      if (!oneFiles.length) {
-        setStage({ kind: "failed", message: "这个文件夹里没有 .one 分区文件。" });
+    const seq = ++scanSeq.current;
+    setStage({ kind: "scanning", detail: `枚举 ${files.length} 个文件…`, pct: 0 });
+    try {
+      if (source === "onenote") {
+        const relevant = [...files].filter((file) => {
+          const rel = (file.webkitRelativePath || file.name).replace(/\\/g, "/");
+          const parts = rel.split("/");
+          if (parts.some((p) => p.startsWith(".") || p.toLowerCase() === "onenote_recyclebin")) return false;
+          const lower = file.name.toLowerCase();
+          return lower.endsWith(".one") || lower.endsWith(".onetoc2");
+        });
+        const oneFiles = relevant.filter((file) => file.name.toLowerCase().endsWith(".one"));
+        if (!oneFiles.length) {
+          setStage({ kind: "failed", message: "这个文件夹里没有 .one 分区文件。" });
+          return;
+        }
+        const tocFiles = relevant.filter((file) => file.name.toLowerCase().endsWith(".onetoc2"));
+        const root = (relevant[0]?.webkitRelativePath || "").split("/")[0] || "OneNote 笔记本";
+        const blob = await zipPicked(relevant.map((file) => ({ name: file.webkitRelativePath || file.name, file })), seq);
+        if (scanSeq.current !== seq) return;
+        setStage({
+          kind: "confirm",
+          label: `${root}/`,
+          detail: `${oneFiles.length} 个分区 · ${tocFiles.length} 个目录 · ${formatMb(blob.size)}`,
+          warn: tocFiles.length ? null : "未发现 .onetoc2 目录文件：将按文件名顺序导入所有 .one 分区。",
+          payload: blob,
+        });
         return;
       }
-      const tocFiles = relevant.filter((file) => file.name.toLowerCase().endsWith(".onetoc2"));
-      const root = (relevant[0]?.webkitRelativePath || "").split("/")[0] || "OneNote 笔记本";
-      const chunks: Uint8Array[] = [];
-      const zip = new ZipStream({ write: (chunk) => chunks.push(chunk) });
-      for (const file of relevant) {
-        await zip.add(file.webkitRelativePath || file.name, new Uint8Array(await file.arrayBuffer()));
+
+      const list = [...files].filter((file) => !file.name.startsWith(".") || (file.webkitRelativePath || file.name).includes("/.obsidian/"));
+      const notes = list.filter((file) => file.name.toLowerCase().endsWith(".md"));
+      if (!notes.length) {
+        setStage({ kind: "failed", message: "这个文件夹里没有 Markdown 笔记。" });
+        return;
       }
-      zip.finish();
-      const blob = new Blob(chunks.map((chunk) => chunk.buffer as ArrayBuffer), { type: "application/zip" });
+      const vault = list.some((file) => (file.webkitRelativePath || file.name).includes("/.obsidian/"));
+      const root = list[0]?.webkitRelativePath.split("/")[0] || "库";
+      const blob = await zipPicked(list.map((file) => ({ name: file.webkitRelativePath || file.name, file })), seq);
+      if (scanSeq.current !== seq) return;
       setStage({
         kind: "confirm",
         label: `${root}/`,
-        detail: `${oneFiles.length} 个分区 · ${tocFiles.length} 个目录 · ${formatMb(blob.size)}`,
-        warn: tocFiles.length ? null : "未发现 .onetoc2 目录文件：将按文件名顺序导入所有 .one 分区。",
+        detail: `${notes.length} 篇笔记 · ${list.length} 个文件 · ${formatMb(blob.size)}`,
+        warn: vault ? null : "没找到 .obsidian 目录：将按普通 Markdown 文件夹导入，库名取文件夹名。",
         payload: blob,
       });
-      return;
+    } catch (error) {
+      if (scanSeq.current !== seq || (error instanceof Error && error.message === SCAN_CANCELLED)) return;
+      setStage({ kind: "failed", message: error instanceof Error ? error.message : "无法读取这个文件夹。" });
     }
-
-    const list = [...files].filter((file) => !file.name.startsWith(".") || (file.webkitRelativePath || file.name).includes("/.obsidian/"));
-    const notes = list.filter((file) => file.name.toLowerCase().endsWith(".md"));
-    if (!notes.length) {
-      setStage({ kind: "failed", message: "这个文件夹里没有 Markdown 笔记。" });
-      return;
-    }
-    const vault = list.some((file) => (file.webkitRelativePath || file.name).includes("/.obsidian/"));
-    const root = list[0]?.webkitRelativePath.split("/")[0] || "库";
-    const chunks: Uint8Array[] = [];
-    const zip = new ZipStream({ write: (chunk) => chunks.push(chunk) });
-    for (const file of list) await zip.add(file.webkitRelativePath || file.name, new Uint8Array(await file.arrayBuffer()));
-    zip.finish();
-    const blob = new Blob(chunks.map((chunk) => chunk.buffer as ArrayBuffer), { type: "application/zip" });
-    setStage({
-      kind: "confirm",
-      label: `${root}/`,
-      detail: `${notes.length} 篇笔记 · ${list.length} 个文件 · ${formatMb(blob.size)}`,
-      warn: vault ? null : "没找到 .obsidian 目录：将按普通 Markdown 文件夹导入，库名取文件夹名。",
-      payload: blob,
-    });
-  }, [source]);
+  }, [source, zipPicked]);
 
   /** Archive/package picked → validate & inspect header before upload. */
   const inspectFile = useCallback(async (file: File) => {
-    setStage({ kind: "scanning" });
+    const seq = ++scanSeq.current;
+    setStage({ kind: "scanning", detail: `读取 ${file.name}…`, pct: 0 });
     try {
       const lower = file.name.toLowerCase();
       if (source === "onenote") {
         if (lower.endsWith(".onepkg")) {
-          const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+          const head = await readBlobBytes(file.slice(0, 4), { label: file.name });
+          if (scanSeq.current !== seq) return;
           const isCab = head.length >= 4 && head[0] === 0x4d && head[1] === 0x53 && head[2] === 0x43 && head[3] === 0x46;
           if (!isCab) throw new Error("该文件不是有效的 .onepkg（MS-CAB）压缩包。");
           setStage({
             kind: "confirm",
             label: file.name,
-            detail: `OneNote 笔记本包（.onepkg） · ${formatMb(file.size)}`,
+            detail: `OneNote 笔记本包（.onepkg） · ${formatSize(file.size)}`,
             warn: null,
             payload: file,
           });
@@ -272,24 +362,24 @@ function Wizard({ source, onClose, onOpenPage, onBusyChange }: {
           setStage({
             kind: "confirm",
             label: file.name,
-            detail: `单个 OneNote 分区（.one） · ${formatMb(file.size)}`,
+            detail: `单个 OneNote 分区（.one） · ${formatSize(file.size)}`,
             warn: null,
             payload: file,
           });
           return;
         }
         if (lower.endsWith(".zip")) {
-          const bytes = new Uint8Array(await file.arrayBuffer());
-          const entries = zipEntries(bytes).filter(
+          const entries = (await zipEntriesFromBlob(file, (slice) => readBlobBytes(slice, { label: file.name }))).filter(
             (e) => !e.name.startsWith("__MACOSX/") && !/(?:^|\/)onenote_recyclebin(?:\/|$)/i.test(e.name),
           );
+          if (scanSeq.current !== seq) return;
           const oneCount = entries.filter((e) => e.name.toLowerCase().endsWith(".one")).length;
           const tocCount = entries.filter((e) => e.name.toLowerCase().endsWith(".onetoc2")).length;
           if (!oneCount) throw new Error("zip 里没有 .one 分区文件。");
           setStage({
             kind: "confirm",
             label: file.name,
-            detail: `${oneCount} 个分区 · ${tocCount} 个目录 · ${formatMb(file.size)}`,
+            detail: `${oneCount} 个分区 · ${tocCount} 个目录 · ${formatSize(file.size)}`,
             warn: tocCount ? null : "未发现 .onetoc2 目录文件：将按文件名顺序导入所有 .one 分区。",
             payload: file,
           });
@@ -298,19 +388,20 @@ function Wizard({ source, onClose, onOpenPage, onBusyChange }: {
         throw new Error("请选择 .onepkg、.one 或包含 OneNote 分区的 .zip 文件。");
       }
 
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const entries = zipEntries(bytes);
+      const entries = await zipEntriesFromBlob(file, (slice) => readBlobBytes(slice, { label: file.name }));
+      if (scanSeq.current !== seq) return;
       const notes = entries.filter((entry) => entry.name.toLowerCase().endsWith(".md")).length;
       if (!notes) throw new Error("zip 里没有 Markdown 笔记。");
       setStage({
         kind: "confirm",
         label: file.name,
-        detail: `${notes} 篇笔记 · ${entries.length} 个文件 · ${formatMb(file.size)}`,
+        detail: `${notes} 篇笔记 · ${entries.length} 个文件 · ${formatSize(file.size)}`,
         warn: source === "obsidian" && !entries.some((entry) => entry.name.includes("/.obsidian/") || entry.name.startsWith(".obsidian/"))
           ? "没找到 .obsidian 目录：将按普通 Markdown 文件夹导入。" : null,
         payload: file,
       });
     } catch (error) {
+      if (scanSeq.current !== seq) return;
       setStage({ kind: "failed", message: error instanceof Error ? error.message : "无法读取这个文件。" });
     }
   }, [source]);
@@ -384,8 +475,14 @@ function Wizard({ source, onClose, onOpenPage, onBusyChange }: {
     }
   }, [onBusyChange, oneNoteMode, refreshImports, source, watch]);
 
+  const cancelScan = () => {
+    scanSeq.current += 1;
+    setStage({ kind: "pick" });
+  };
+
   const close = () => {
     window.clearInterval(poll.current);
+    scanSeq.current += 1;
     onBusyChange(false);
     onClose();
   };
@@ -436,7 +533,14 @@ function Wizard({ source, onClose, onOpenPage, onBusyChange }: {
       />
     </>}
 
-    {stage.kind === "scanning" && <p className="import-status"><Loader2 size={16} className="spin" aria-hidden="true" /> 正在扫描文件…</p>}
+    {stage.kind === "scanning" && <div className="import-progress">
+      <div className="import-progress__bar"><span style={{ width: `${Math.max(4, Math.round(stage.pct * 100))}%` }} /></div>
+      <p className="import-status"><Loader2 size={16} className="spin" aria-hidden="true" /> 正在扫描文件… {stage.detail}</p>
+      <div className="import-actions">
+        <button type="button" className="btn btn-secondary" onClick={cancelScan}>取消扫描</button>
+      </div>
+      <p className="account-muted">选择文件夹时会在浏览器内存里打包成 zip；文件很多或含大附件时会明显变慢。</p>
+    </div>}
 
     {stage.kind === "confirm" && <div className="import-confirm">
       <div className="import-confirm__card">

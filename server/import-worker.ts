@@ -65,22 +65,40 @@ process.on("message", async (message: StartMessage | { kind: string }) => {
 
   let lastSentAt = 0;
   let lastStatus = job.status;
+  const buildPayload = () => ({
+    kind: "job",
+    job: {
+      status: job.status,
+      phase: job.phase,
+      done: job.done,
+      total: job.total,
+      ...(job.result ? { result: job.result } : {}),
+      ...(job.error ? { error: job.error } : {}),
+    },
+  });
+
   const emit = (force = false) => {
     const now = Date.now();
     if (!force && job.status === lastStatus && now - lastSentAt < PROGRESS_THROTTLE_MS) return;
     lastSentAt = now;
     lastStatus = job.status;
-    process.send?.({
-      kind: "job",
-      job: {
-        status: job.status,
-        phase: job.phase,
-        done: job.done,
-        total: job.total,
-        ...(job.result ? { result: job.result } : {}),
-        ...(job.error ? { error: job.error } : {}),
-      },
-    });
+    process.send?.(buildPayload());
+  };
+
+  /* Windows IPC 管道上的 process.send 是异步的：必须等最终状态消息刷完再退出，
+     否则父进程会在收到 done/error 之前先观察到子进程退出而误判「导入异常终止」。 */
+  const flushAndExit = (code: number) => {
+    if (!process.send) {
+      process.exit(code);
+      return;
+    }
+    try {
+      process.send(buildPayload(), undefined, undefined, () => {
+        process.exit(code);
+      });
+    } catch {
+      process.exit(code);
+    }
   };
 
   const mirror = new Proxy(job, {
@@ -103,12 +121,11 @@ process.on("message", async (message: StartMessage | { kind: string }) => {
         });
       },
     });
-    emit(true);
-    process.exit(0);
+    flushAndExit(0);
   } catch (error) {
-    mirror.status = "failed";
-    mirror.error = error instanceof Error ? error.message : String(error);
-    emit(true);
-    process.exit(0);
+    job.error = error instanceof Error ? error.message : String(error);
+    job.status = "failed";
+    job.phase = "失败";
+    flushAndExit(0);
   }
 });
