@@ -768,21 +768,34 @@
   color: var(--ink-2);
 }
 
+.agent-wb-cmd-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .agent-wb-cmd {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 260px;
   padding: 4px 6px 4px 10px;
   border-radius: var(--r-sm);
   background: var(--paper);
   box-shadow: inset 0 0 0 1px var(--hairline);
-  flex: none;
 }
 
 .agent-wb-cmd code {
   font-family: var(--heinote-font-code, ui-monospace, monospace);
   font-size: 12.5px;
   color: var(--ink);
+  min-width: 0;
+  flex: 1;
+  overflow-x: auto;
+  white-space: nowrap;
 }
 
 .agent-wb-subhead {

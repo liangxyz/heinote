@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -102,6 +104,169 @@ func cmdConfig(c *Client, rawArgs []string) {
 	saveConfig(urlPtr, tokenPtr)
 	fmt.Fprintf(os.Stderr, "# 已写入 %s\n", envFilePath())
 	emit(200, map[string]any{"saved": saved})
+}
+
+type authRequestOpts struct {
+	TargetURL     string
+	URLSource     string
+	InstanceKey   string
+	AgentKey      string
+	Name          string
+	DisplayName   string
+	Avatar        string
+	AvatarFile    string
+	Access        string
+	Scopes        []string
+	WebhookURL    string
+	WebhookEvents []string
+	TimeoutSec    int
+	IntervalSec   float64
+	ShouldOpen    bool
+}
+
+type authRequestOutcome struct {
+	HTTPStatus    int
+	Approved      bool
+	Token         string
+	WebhookSecret string
+	WebhookURL    string
+	WebhookEvents any
+	SavedInstance string
+	SavedAgent    string
+	RawPayload    any
+}
+
+func normalizeVerifyURL(targetURL, verifyURL string) string {
+	t, err1 := url.Parse(strings.TrimSpace(targetURL))
+	v, err2 := url.Parse(strings.TrimSpace(verifyURL))
+	if err1 != nil || err2 != nil || t == nil || v == nil {
+		return verifyURL
+	}
+	if strings.EqualFold(t.Scheme, "https") && strings.EqualFold(v.Scheme, "http") && strings.EqualFold(t.Host, v.Host) {
+		v.Scheme = "https"
+		return v.String()
+	}
+	return verifyURL
+}
+
+func runAuthRequestFlow(ctx context.Context, c *Client, opts authRequestOpts) (*authRequestOutcome, error) {
+	if opts.TimeoutSec <= 0 {
+		opts.TimeoutSec = 540
+	}
+	if opts.IntervalSec <= 0 {
+		opts.IntervalSec = 3.0
+	}
+	if opts.Access == "" {
+		opts.Access = "write"
+	}
+
+	reqBody := map[string]any{"name": opts.Name, "access": opts.Access}
+	if opts.DisplayName != "" {
+		reqBody["displayName"] = opts.DisplayName
+	}
+	if opts.Avatar != "" {
+		reqBody["avatar"] = opts.Avatar
+	}
+	if opts.AvatarFile != "" {
+		dataURL, encErr := encodeAvatarDataURL(opts.AvatarFile)
+		if encErr != nil {
+			return nil, encErr
+		}
+		reqBody["avatarData"] = dataURL
+	}
+	if len(opts.Scopes) > 0 {
+		reqBody["requestedScopes"] = opts.Scopes
+	}
+	if opts.WebhookURL != "" {
+		reqBody["webhookUrl"] = opts.WebhookURL
+	}
+	if len(opts.WebhookEvents) > 0 {
+		reqBody["webhookEvents"] = opts.WebhookEvents
+	}
+
+	st, createdPayload, hdr := anonRequest(opts.TargetURL, "POST", "/api/v1/auth/requests", reqBody)
+	if c != nil {
+		c.observeServerVersion(hdr)
+	}
+	created, ok := createdPayload.(map[string]any)
+	if st != 201 || !ok {
+		return &authRequestOutcome{
+			HTTPStatus: st,
+			Approved:   false,
+			RawPayload: createdPayload,
+		}, nil
+	}
+	requestID, _ := created["id"].(string)
+	verifyURL, _ := created["verificationUrl"].(string)
+	verifyURL = normalizeVerifyURL(opts.TargetURL, verifyURL)
+	fmt.Fprintf(os.Stderr, "# 授权页: %s\n", verifyURL)
+	if opts.ShouldOpen {
+		if err := openBrowser(verifyURL); err != nil {
+			fmt.Fprintf(os.Stderr, "# 自动打开失败（请手动访问上面的链接）: %v\n", err)
+		} else {
+			fmt.Fprintln(os.Stderr, "# 已在浏览器打开授权页，等待用户批准…")
+		}
+	} else if opts.URLSource == "desktop_runtime" {
+		fmt.Fprintln(os.Stderr, "# 已发现本机小黑笔记桌面端：请在桌面窗口弹窗或「设置 → Agent 令牌」中点「批准」，等待批准中…")
+	} else {
+		fmt.Fprintln(os.Stderr, "# 请把上面的链接发给已登录用户打开并批准。")
+	}
+
+	deadline := time.Now().Add(time.Duration(opts.TimeoutSec) * time.Second)
+	sleepDur := time.Duration(opts.IntervalSec * float64(time.Second))
+	for time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(sleepDur):
+		}
+		pollSt, polledPayload, _ := anonRequest(opts.TargetURL, "GET", "/api/v1/auth/requests/"+requestID, nil)
+		polled, ok := polledPayload.(map[string]any)
+		state := ""
+		if ok {
+			state, _ = polled["status"].(string)
+		}
+		if state == "pending" {
+			continue
+		}
+		if state == "approved" {
+			token, _ := polled["token"].(string)
+			if token == "" {
+				return nil, fmt.Errorf("请求已批准但令牌未下发（token 只在首次轮询返回一次）。若你之前已拿过，直接用它；否则请用户在设置里重建。")
+			}
+			ws, _ := polled["webhookSecret"].(string)
+			profile := &AgentProfile{
+				Name:        opts.Name,
+				DisplayName: opts.DisplayName,
+				Avatar:      opts.Avatar,
+				AvatarFile:  opts.AvatarFile,
+				Access:      opts.Access,
+			}
+			savedInst, savedAgent, saveErr := saveProfileCredential(opts.InstanceKey, opts.TargetURL, opts.AgentKey, profile, token, ws)
+			if saveErr != nil {
+				return nil, saveErr
+			}
+			fmt.Fprintf(os.Stderr, "# 令牌已保存到 %s (instance=%s, agent=%s)\n", profilesConfigPath(), savedInst, savedAgent)
+			wu, _ := polled["webhookUrl"].(string)
+			return &authRequestOutcome{
+				HTTPStatus:    pollSt,
+				Approved:      true,
+				Token:         token,
+				WebhookSecret: ws,
+				WebhookURL:    wu,
+				WebhookEvents: polled["webhookEvents"],
+				SavedInstance: savedInst,
+				SavedAgent:    savedAgent,
+				RawPayload:    polledPayload,
+			}, nil
+		}
+		return &authRequestOutcome{
+			HTTPStatus: pollSt,
+			Approved:   false,
+			RawPayload: polledPayload,
+		}, nil
+	}
+	return nil, fmt.Errorf("超时未获处理（%d 秒）。用户未及时打开链接，或请求已过期。", opts.TimeoutSec)
 }
 
 func cmdAuthRequest(c *Client, rawArgs []string) {
@@ -213,121 +378,67 @@ func cmdAuthRequest(c *Client, rawArgs []string) {
 		shouldOpen = a.flag("open")
 	}
 
-	reqBody := map[string]any{"name": name, "access": access}
-	if displayName != "" {
-		reqBody["displayName"] = displayName
-	}
-	if avatar != "" {
-		reqBody["avatar"] = avatar
-	}
-	if avatarFile != "" {
-		dataURL, encErr := encodeAvatarDataURL(avatarFile)
-		if encErr != nil {
-			die(encErr.Error(), 2)
-		}
-		reqBody["avatarData"] = dataURL
-	}
+	var scopes []string
 	if scopesRaw := strings.TrimSpace(a.str("scopes")); scopesRaw != "" {
-		var scopes []string
 		for _, part := range strings.Split(scopesRaw, ",") {
 			if p := strings.TrimSpace(part); p != "" {
 				scopes = append(scopes, p)
 			}
 		}
-		if len(scopes) > 0 {
-			reqBody["requestedScopes"] = scopes
-		}
 	}
-	if a.str("webhook-url") != "" {
-		reqBody["webhookUrl"] = a.str("webhook-url")
-	}
+	var events []string
 	if evRaw := a.str("webhook-events"); evRaw != "" {
-		var events []string
 		for _, part := range strings.Split(evRaw, ",") {
 			if p := strings.TrimSpace(part); p != "" {
 				events = append(events, p)
 			}
 		}
-		if len(events) > 0 {
-			reqBody["webhookEvents"] = events
-		}
 	}
 
-	st, createdPayload, hdr := anonRequest(targetURL, "POST", "/api/v1/auth/requests", reqBody)
-	c.observeServerVersion(hdr)
-	created, ok := createdPayload.(map[string]any)
-	if st != 201 || !ok {
-		emit(st, createdPayload)
+	outcome, flowErr := runAuthRequestFlow(context.Background(), c, authRequestOpts{
+		TargetURL:     targetURL,
+		URLSource:     c.URLSource,
+		InstanceKey:   instanceKey,
+		AgentKey:      agentKey,
+		Name:          name,
+		DisplayName:   displayName,
+		Avatar:        avatar,
+		AvatarFile:    avatarFile,
+		Access:        access,
+		Scopes:        scopes,
+		WebhookURL:    a.str("webhook-url"),
+		WebhookEvents: events,
+		TimeoutSec:    timeoutSec,
+		IntervalSec:   intervalSec,
+		ShouldOpen:    shouldOpen,
+	})
+	if flowErr != nil {
+		if strings.Contains(flowErr.Error(), "超时未获处理") {
+			die(flowErr.Error(), 1)
+		}
+		die(flowErr.Error(), 2)
 	}
-	requestID, _ := created["id"].(string)
-	verifyURL, _ := created["verificationUrl"].(string)
-	fmt.Fprintf(os.Stderr, "# 授权页: %s\n", verifyURL)
-	if shouldOpen {
-		if err := openBrowser(verifyURL); err != nil {
-			fmt.Fprintf(os.Stderr, "# 自动打开失败（请手动访问上面的链接）: %v\n", err)
-		} else {
-			fmt.Fprintln(os.Stderr, "# 已在浏览器打开授权页，等待用户批准…")
-		}
-	} else if c.URLSource == "desktop_runtime" {
-		fmt.Fprintln(os.Stderr, "# 已发现本机小黑笔记桌面端：请在桌面窗口弹窗或「设置 → Agent 令牌」中点「批准」，等待批准中…")
-	} else {
-		fmt.Fprintln(os.Stderr, "# 请把上面的链接发给已登录用户打开并批准。")
-	}
-
-	deadline := time.Now().Add(time.Duration(timeoutSec) * time.Second)
-	sleepDur := time.Duration(intervalSec * float64(time.Second))
-	for time.Now().Before(deadline) {
-		time.Sleep(sleepDur)
-		pollSt, polledPayload, _ := anonRequest(targetURL, "GET", "/api/v1/auth/requests/"+requestID, nil)
-		polled, ok := polledPayload.(map[string]any)
-		state := ""
-		if ok {
-			state, _ = polled["status"].(string)
-		}
-		if state == "pending" {
-			continue
-		}
-		if state == "approved" {
-			token, _ := polled["token"].(string)
-			if token == "" {
-				die("请求已批准但令牌未下发（token 只在首次轮询返回一次）。若你之前已拿过，直接用它；否则请用户在设置里重建。", 2)
-			}
-			ws, _ := polled["webhookSecret"].(string)
-			profile := &AgentProfile{
-				Name:        name,
-				DisplayName: displayName,
-				Avatar:      avatar,
-				AvatarFile:  avatarFile,
-				Access:      access,
-			}
-			savedInst, savedAgent, saveErr := saveProfileCredential(instanceKey, targetURL, agentKey, profile, token, ws)
-			if saveErr != nil {
-				die(saveErr.Error(), 2)
-			}
-			fmt.Fprintf(os.Stderr, "# 令牌已保存到 %s (instance=%s, agent=%s)\n", profilesConfigPath(), savedInst, savedAgent)
-			out := map[string]any{
-				"status":   "approved",
-				"savedTo":  profilesConfigPath(),
-				"instance": savedInst,
-				"agent":    savedAgent,
-				"url":      normalizeOrigin(targetURL),
-			}
-			if ws != "" {
-				out["webhookSecret"] = ws
-			}
-			if wu, _ := polled["webhookUrl"].(string); wu != "" {
-				out["webhookUrl"] = wu
-			}
-			if we, exists := polled["webhookEvents"]; exists && we != nil {
-				out["webhookEvents"] = we
-			}
-			emit(pollSt, out)
-			return
-		}
-		emit(pollSt, polledPayload)
+	if !outcome.Approved {
+		emit(outcome.HTTPStatus, outcome.RawPayload)
 		return
 	}
-	die(fmt.Sprintf("超时未获处理（%d 秒）。用户未及时打开链接，或请求已过期。", timeoutSec), 1)
+	out := map[string]any{
+		"status":   "approved",
+		"savedTo":  profilesConfigPath(),
+		"instance": outcome.SavedInstance,
+		"agent":    outcome.SavedAgent,
+		"url":      normalizeOrigin(targetURL),
+	}
+	if outcome.WebhookSecret != "" {
+		out["webhookSecret"] = outcome.WebhookSecret
+	}
+	if outcome.WebhookURL != "" {
+		out["webhookUrl"] = outcome.WebhookURL
+	}
+	if outcome.WebhookEvents != nil {
+		out["webhookEvents"] = outcome.WebhookEvents
+	}
+	emit(outcome.HTTPStatus, out)
 }
 
 func cmdReq(c *Client, rawArgs []string) {

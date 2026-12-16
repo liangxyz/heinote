@@ -33,7 +33,8 @@
           <li><a href="/api/v1/skill.md">接入技能（/api/v1/skill.md）</a>：使用说明与内嵌 heinote 命令行助手脚本</li>
           <li><a href="/api/v1/agent-api.md">API 契约（/api/v1/agent-api.md）</a>：页面、Database、附件与版本接口文档</li>
         </ul>
-        <p>无需预置令牌：向 <code>POST /api/v1/auth/requests</code> 提交授权请求，用户批准后轮询获取 Bearer 令牌。</p>
+        <p>连接本机电脑（免 Webhook 在聊天室直接 @ 本机 CLI）：安装最新版 <code>heinote</code> 后运行 <code>heinote --url &lt;站点地址&gt; agent serve</code>（缺令牌时自动发起授权）。</p>
+        <p>仅申请单 Agent API 令牌：向 <code>POST /api/v1/auth/requests</code> 提交授权请求，用户批准后轮询获取 Bearer 令牌。</p>
       </main>
     </noscript>
     <script type="module" src="/src/main.tsx"></script>

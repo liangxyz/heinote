@@ -199,6 +199,54 @@ func cmdAgentCancel(args []string) {
 	emit(st, payload)
 }
 
+var serveAuthPollInterval = 3.0
+
+func ensureServeClientToken(ctx context.Context, c *Client, deviceName string, noOpen bool, timeoutSec int) error {
+	if c.Token != "" {
+		return nil
+	}
+	agentKey := ""
+	if globalAgent != "" {
+		agentKey = validateProfileKey("Agent", globalAgent)
+	} else if c.AgentName != "" && c.AgentName != "default" {
+		agentKey = c.AgentName
+	}
+	reqName := strings.TrimSpace(deviceName)
+	if reqName == "" {
+		reqName = "My-PC"
+	}
+	fmt.Fprintf(os.Stderr, "# 实例 %s 尚未配置访问令牌，正在为本机设备「%s」自动发起授权请求…\n", c.URL, reqName)
+	shouldOpen := c.URLSource != "desktop_runtime" && !noOpen
+	outcome, err := runAuthRequestFlow(ctx, c, authRequestOpts{
+		TargetURL:   c.URL,
+		URLSource:   c.URLSource,
+		InstanceKey: c.InstanceName,
+		AgentKey:    agentKey,
+		Name:        reqName,
+		DisplayName: reqName,
+		Access:      "write",
+		TimeoutSec:  timeoutSec,
+		IntervalSec: serveAuthPollInterval,
+		ShouldOpen:  shouldOpen,
+	})
+	if err != nil {
+		return err
+	}
+	if !outcome.Approved {
+		return fmt.Errorf("授权未通过（HTTP %d）：%v", outcome.HTTPStatus, outcome.RawPayload)
+	}
+	c.Token = outcome.Token
+	c.TokenSource = "profile"
+	if outcome.SavedInstance != "" {
+		c.InstanceName = outcome.SavedInstance
+	}
+	if outcome.SavedAgent != "" {
+		c.AgentName = outcome.SavedAgent
+	}
+	fmt.Fprintln(os.Stderr, "# 授权完成，正在启动本机 Agent 中转…")
+	return nil
+}
+
 func cmdAgentServe(args []string) {
 	a, err := parseFlags(args, []flagSpec{
 		{name: "device-name"},
@@ -206,11 +254,13 @@ func cmdAgentServe(args []string) {
 		{name: "workdir"},
 		{name: "config"},
 		{name: "allow-local-tools", isBool: true},
+		{name: "no-open", isBool: true},
+		{name: "auth-timeout"},
 	})
 	if err != nil {
 		die(err.Error(), 2)
 	}
-	c := newClient(true)
+	c := newClient(false)
 	cfg, err := loadLocalAgentsConfig(a.str("config"))
 	if err != nil {
 		die(fmt.Sprintf("读取本机 Agent 配置失败: %v", err), 1)
@@ -238,6 +288,17 @@ func cmdAgentServe(args []string) {
 	onlyKeys := splitCSVKeys(a.str("only"))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	authTimeout := 540
+	if tv, ok := a.intOpt("auth-timeout"); ok && tv > 0 {
+		authTimeout = tv
+	}
+	if err := ensureServeClientToken(ctx, c, deviceName, a.flag("no-open"), authTimeout); err != nil {
+		if errors.Is(err, context.Canceled) {
+			return
+		}
+		die(fmt.Sprintf("本机中转自动授权失败：%v", err), 1)
+	}
 
 	relay := &localAgentRelay{
 		client:      c,

@@ -134,8 +134,16 @@ function formatRequesterIp(ip: string): string {
   return cleaned.replace(/^::ffff:/, "");
 }
 
+function buildComputerServeCommand(origin: string): string {
+  return origin ? `heinote --url ${origin} agent serve` : "heinote agent serve";
+}
+
+function buildComputerConnectPrompt(origin: string): string {
+  return `请帮我把这台电脑接入小黑笔记（${origin}）的本机 Agent 中转服务。先访问 ${origin} 获取接入说明，确保已安装最新版 heinote CLI，再运行 \`${buildComputerServeCommand(origin)}\` 把本机 CLI Agent 接入并保持后台常驻（如尚未授权请先按指引完成授权，我在小黑笔记里批准后确认本机设备已上线）。`;
+}
+
 function buildAgentPrompt(origin: string): string {
-  return `请接入我的小黑笔记：${origin} 。先访问该地址获取接入说明，按指引发起授权请求，我在小黑笔记里批准后即可开始使用。`;
+  return `请为自己申请小黑笔记（${origin}）的 API 访问令牌（用于读写笔记，无需启动本机中转）。先访问 ${origin} 获取接入说明，按指引发起授权请求，我在小黑笔记里批准后即可开始使用。`;
 }
 
 const ACTIONS: Record<string, string> = {
@@ -960,68 +968,76 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
     </form>
   );
 
-  const renderConnectView = () => (
-    <div className="agent-wb-section">
-      <div className="agent-wb-head">
-        <div>
-          <h2 className="agent-wb-head__title">接入设备与 Agent</h2>
-          <p className="agent-wb-head__sub">推荐在电脑跑本机中转，自动发现已安装的 CLI 并在聊天室直接 @ 唤醒，无需配置 Webhook。</p>
-        </div>
-      </div>
-
-      <div className="agent-wb-inset">
-        <div className="agent-wb-inset__row">
-          <div className="agent-wb-inset__text">
-            <strong>1. 连接我的电脑（推荐 · 免 Webhook）</strong>
-            <p>在装有 Claude Code、Codex、Gemini CLI 等工具的电脑运行下方命令，自动扫描并上报全部本机 Agent。</p>
+  const renderConnectView = () => {
+    const serveCmd = buildComputerServeCommand(agentOrigin);
+    return (
+      <div className="agent-wb-section">
+        <div className="agent-wb-head">
+          <div>
+            <h2 className="agent-wb-head__title">接入设备与 Agent</h2>
+            <p className="agent-wb-head__sub">推荐把电脑连入本机中转，自动发现已安装的 CLI 并在聊天室直接 @ 唤醒；若只需远程读写笔记，则单独申请 API 令牌。</p>
           </div>
-          <div className="agent-wb-cmd">
-            <code>heinote agent serve</code>
-            <button type="button" className="account-icon-btn" aria-label="复制启动命令" title="复制启动命令" onClick={() => void copyValue("heinote agent serve", "启动命令")}>
-              <Copy size={14} aria-hidden="true" />
-            </button>
-          </div>
+          {canToggleOrigin ? (
+            <div className="seg agent-connect__seg" role="radiogroup" aria-label="接入地址类型">
+              <button type="button" role="radio" aria-checked={addressScope === "local"} className={addressScope === "local" ? "is-on" : ""} onClick={() => setAddressScope("local")}>本机</button>
+              <button type="button" role="radio" aria-checked={addressScope === "lan"} className={addressScope === "lan" ? "is-on" : ""} onClick={() => setAddressScope("lan")}>局域网</button>
+            </div>
+          ) : null}
         </div>
 
-        {agentOrigin ? (
+        <div className="agent-wb-inset">
           <div className="agent-wb-inset__row agent-wb-inset__row--col">
-            <div className="agent-wb-inset__top">
-              <div className="agent-wb-inset__text">
-                <strong>2. 外部 / 远程 Agent 授权接入</strong>
-                <p>
-                  {primaryLocalOrigin && (!canToggleOrigin || addressScope === "local")
-                    ? "把地址或指令发给本机 Agent，它会自动读取说明并发起授权；本机回环地址切换 Wi-Fi 也不会掉线。"
-                    : "把地址或指令发给远程 Agent，它会自动读取说明并发起授权，你在此页批准即可生效。"}
-                </p>
+            <div className="agent-wb-inset__text">
+              <strong>1. 连接我的电脑（推荐 · 免 Webhook）</strong>
+              <p>在装有 Claude Code、Codex、Gemini CLI 等工具的电脑运行下方命令，或把接入指令发给本机 Agent 代为安装并启动常驻中转（首次未授权时会自动发起授权）。</p>
+            </div>
+            <div className="agent-wb-cmd-bar">
+              <div className="agent-wb-cmd">
+                <code>{serveCmd}</code>
+                <button type="button" className="account-icon-btn" aria-label="复制启动命令" title="复制启动命令" onClick={() => void copyValue(serveCmd, "启动命令")}>
+                  <Copy size={14} aria-hidden="true" />
+                </button>
               </div>
-              {canToggleOrigin ? (
-                <div className="seg agent-connect__seg" role="radiogroup" aria-label="接入地址类型">
-                  <button type="button" role="radio" aria-checked={addressScope === "local"} className={addressScope === "local" ? "is-on" : ""} onClick={() => setAddressScope("local")}>本机</button>
-                  <button type="button" role="radio" aria-checked={addressScope === "lan"} className={addressScope === "lan" ? "is-on" : ""} onClick={() => setAddressScope("lan")}>局域网</button>
-                </div>
+              {agentOrigin ? (
+                <button type="button" className="btn btn--primary" onClick={() => void copyValue(buildComputerConnectPrompt(agentOrigin), "电脑接入指令")}>
+                  复制电脑接入指令
+                </button>
               ) : null}
             </div>
-            <div className="agent-connect__line">
-              <input
-                className="agent-connect__url"
-                aria-label="Agent 接入地址"
-                value={agentOrigin}
-                readOnly
-                spellCheck={false}
-                onFocus={(event) => event.target.select()}
-              />
-              <button type="button" className="btn" onClick={() => void copyValue(agentOrigin, "接入地址")}>
-                <Copy size={14} aria-hidden="true" />复制地址
-              </button>
-              <button type="button" className="btn btn--primary" onClick={() => void copyValue(buildAgentPrompt(agentOrigin), "接入指令")}>
-                复制接入指令
-              </button>
-            </div>
           </div>
-        ) : null}
+
+          {agentOrigin ? (
+            <div className="agent-wb-inset__row agent-wb-inset__row--col">
+              <div className="agent-wb-inset__text">
+                <strong>2. 外部 / 远程 Agent 授权接入（仅 API 令牌）</strong>
+                <p>
+                  {primaryLocalOrigin && (!canToggleOrigin || addressScope === "local")
+                    ? "只需要单个 Agent 通过 API/CLI 读写笔记时，把地址或令牌指令发给它即可，不会启动本机中转；本机回环地址切换 Wi-Fi 也不会掉线。"
+                    : "只需要远程或单个 Agent 通过 API/CLI 读写笔记时，把地址或令牌指令发给它，它会自动发起授权，你在此页批准即可生效。"}
+                </p>
+              </div>
+              <div className="agent-connect__line">
+                <input
+                  className="agent-connect__url"
+                  aria-label="Agent 接入地址"
+                  value={agentOrigin}
+                  readOnly
+                  spellCheck={false}
+                  onFocus={(event) => event.target.select()}
+                />
+                <button type="button" className="btn" onClick={() => void copyValue(agentOrigin, "接入地址")}>
+                  <Copy size={14} aria-hidden="true" />复制地址
+                </button>
+                <button type="button" className="btn" onClick={() => void copyValue(buildAgentPrompt(agentOrigin), "令牌授权指令")}>
+                  复制令牌授权指令
+                </button>
+              </div>
+            </div>
+          ) : null}
+        </div>
       </div>
-    </div>
-  );
+    );
+  };
 
   const renderDeviceDetail = (dev: (typeof deviceGroups)[number]) => {
     const liveDev = runnerDevices.find((d) => d.deviceId === dev.deviceId);
@@ -1049,7 +1065,7 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
                 <RefreshCw size={13} aria-hidden="true" />重新扫描
               </button>
             ) : (
-              <button type="button" className="btn" onClick={() => void copyValue("heinote agent serve", "启动命令")}>
+              <button type="button" className="btn" onClick={() => void copyValue(buildComputerServeCommand(agentOrigin), "启动命令")}>
                 <Copy size={13} aria-hidden="true" />复制启动命令
               </button>
             )}

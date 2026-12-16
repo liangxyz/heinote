@@ -634,13 +634,15 @@ func init() {
 	// ── 事件通知与 Webhook ──
 	register("runner", commandSpec{
 		group: "事件通知与 Webhook",
-		usage: "heinote runner [serve|scan|status|rescan <deviceId>|cancel <runId>] [--device-name NAME] [--only LIST] [--workdir DIR] [--allow-local-tools] [--config FILE] [--json]",
-		help:  "本机 Agent 中转站（亦可用 heinote agent serve/scan/status）：自动扫描本机 CLI（Claude Code / Codex / Gemini / OpenCode / 自定义 ACP），长连接上报至小黑笔记并在聊天室 @ 时实时唤醒",
+		usage: "heinote runner [serve|scan|status|rescan <deviceId>|cancel <runId>] [--device-name NAME] [--only LIST] [--workdir DIR] [--allow-local-tools] [--no-open] [--config FILE] [--json]",
+		help:  "本机 Agent 中转站（亦可用 heinote agent serve/scan/status）：自动扫描本机 CLI（Claude Code / Codex / Gemini / OpenCode / 自定义 ACP），缺令牌时自动发起授权，长连接上报至小黑笔记并在聊天室 @ 时实时唤醒",
 		flags: []flagSpec{
 			{name: "device-name", valueName: "NAME", help: "设备展示名（默认使用本机主机名）"},
 			{name: "only", valueName: "LIST", help: "仅启用指定 Agent key（逗号分隔，如 claude,codex,gemini）"},
 			{name: "workdir", valueName: "DIR", help: "本机 Agent 默认工作目录（默认隔离目录 ~/.config/heinote/agent-workdir）"},
 			{name: "allow-local-tools", isBool: true, help: "允许本机 Agent 执行本地写文件/Shell 工具（默认安全模式仅放行 HeiNote 操作与只读）"},
+			{name: "no-open", isBool: true, help: "缺令牌自动授权时不自动打开浏览器，只打印授权链接"},
+			{name: "auth-timeout", valueName: "SEC", help: "缺令牌自动授权等待批准超时秒数（默认 540）"},
 			{name: "config", valueName: "FILE", help: "自定义本机 Agent 配置文件路径（默认 ~/.config/heinote/agents.json）"},
 			{name: "json", isBool: true, help: "以 JSON 格式输出扫描结果（用于 runner scan）"},
 		},

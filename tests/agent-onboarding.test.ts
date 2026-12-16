@@ -43,6 +43,9 @@ test("UC-52: 三个公开文档匿名可读，markdown 类型且内容齐备", a
   // 自举四步在导览里讲透：发请求 → verificationUrl 批准 → 轮询拿 token → Bearer。
   assert.match(llmsBody, /verificationUrl/);
   assert.match(llmsBody, /Bearer/);
+  // 本机中转接入路径在导览里显式区分，防止接入电脑时只停在申请 API 令牌。
+  assert.match(llmsBody, /agent serve/);
+  assert.match(llmsBody, /runner status/);
 
   const skill = await get(server, "/api/v1/skill.md");
   assert.equal(skill.status, 200);
@@ -51,6 +54,8 @@ test("UC-52: 三个公开文档匿名可读，markdown 类型且内容齐备", a
   assert.match(skillBody, /小黑笔记 HTTP 接入/);
   assert.match(skillBody, /\/api\/v1\/cli\/install\.sh/);
   assert.match(skillBody, /self-update/);
+  assert.match(skillBody, /连接本机电脑/);
+  assert.match(skillBody, /agent serve/);
 
   const api = await get(server, "/api/v1/agent-api.md");
   assert.equal(api.status, 200);
@@ -124,6 +129,7 @@ test("UC-52: index.html 内置面向 WebFetch 的精简 AI 导览指针", async 
   assert.match(noscript, /href="\/api\/v1\/skill\.md"/);
   assert.match(noscript, /href="\/api\/v1\/agent-api\.md"/);
   assert.match(noscript, /POST \/api\/v1\/auth\/requests/);
+  assert.match(noscript, /agent serve/);
 });
 
 test("UC-52: /api/v1 响应带 describedby Link 指回导览", async (t) => {

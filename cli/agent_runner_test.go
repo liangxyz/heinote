@@ -383,3 +383,88 @@ func TestMultimodalImageAttachmentEncoding(t *testing.T) {
 		t.Fatalf("unexpected Codex input items: %#v", codexItems)
 	}
 }
+
+func TestNormalizeVerifyURL(t *testing.T) {
+	got := normalizeVerifyURL("https://heinote.shrc.babelgo.cn", "http://heinote.shrc.babelgo.cn/?auth_request=abc")
+	if got != "https://heinote.shrc.babelgo.cn/?auth_request=abc" {
+		t.Fatalf("expected https upgrade, got %q", got)
+	}
+	// Different host must stay untouched.
+	other := normalizeVerifyURL("https://heinote.shrc.babelgo.cn", "http://other.example.com/?auth_request=abc")
+	if other != "http://other.example.com/?auth_request=abc" {
+		t.Fatalf("different host should not be modified, got %q", other)
+	}
+	// HTTP target stays HTTP.
+	local := normalizeVerifyURL("http://127.0.0.1:3000", "http://127.0.0.1:3000/?auth_request=abc")
+	if local != "http://127.0.0.1:3000/?auth_request=abc" {
+		t.Fatalf("http target should stay http, got %q", local)
+	}
+}
+
+func TestEnsureServeClientTokenAutoBootstrap(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("HEINOTE_CONFIG_DIR", cfgDir)
+	origPoll := serveAuthPollInterval
+	serveAuthPollInterval = 0.02
+	t.Cleanup(func() { serveAuthPollInterval = origPoll })
+
+	var createdName, createdAccess string
+	pollCount := 0
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/auth/requests":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			createdName, _ = body["name"].(string)
+			createdAccess, _ = body["access"].(string)
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":              "req-serve-1",
+				"verificationUrl": "http://" + r.Host + "/?auth_request=req-serve-1",
+				"expiresAt":       time.Now().Add(10 * time.Minute).UTC().Format(time.RFC3339),
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/auth/requests/req-serve-1":
+			pollCount++
+			if pollCount == 1 {
+				_ = json.NewEncoder(w).Encode(map[string]any{"status": "pending"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": "approved",
+				"token":  "notes_auto_serve_token_123",
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ts.Close()
+
+	// 1. Existing token skips auth flow completely.
+	existing := &Client{URL: ts.URL, Token: "notes_existing", HTTP: ts.Client()}
+	if err := ensureServeClientToken(context.Background(), existing, "MacMini", true, 5); err != nil {
+		t.Fatalf("unexpected error for existing token: %v", err)
+	}
+	if createdName != "" {
+		t.Fatalf("expected no auth request when token already set, got name=%q", createdName)
+	}
+
+	// 2. Missing token auto-bootstraps, persists to config.json, and populates client.Token.
+	client := &Client{URL: ts.URL, HTTP: ts.Client()}
+	if err := ensureServeClientToken(context.Background(), client, "MacMini-Studio", true, 5); err != nil {
+		t.Fatalf("ensureServeClientToken failed: %v", err)
+	}
+	if createdName != "MacMini-Studio" || createdAccess != "write" {
+		t.Fatalf("unexpected auth request payload: name=%q access=%q", createdName, createdAccess)
+	}
+	if client.Token != "notes_auto_serve_token_123" {
+		t.Fatalf("expected client.Token populated, got %q", client.Token)
+	}
+	pc, err := loadProfilesConfig()
+	if err != nil {
+		t.Fatalf("loadProfilesConfig failed: %v", err)
+	}
+	if len(pc.Credentials) == 0 {
+		t.Fatalf("expected saved credential in config.json")
+	}
+}

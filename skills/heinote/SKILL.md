@@ -53,7 +53,21 @@ irm "$SITE/api/v1/cli/install.ps1" | iex
 
 连通性检查：`heinote pages` 能列出页面即正常。401 为令牌无效，403 为无权。
 
-## 没有令牌时的自举（授权请求）
+## 连接本机电脑（本机常驻中转 · 推荐）
+
+当用户要求**把这台电脑接入小黑笔记 / 启动本机中转 / 在聊天室直接 `@` 唤醒本机 CLI Agent**（Claude Code、Codex、Gemini CLI、OpenCode 等）时，目标是运行 `heinote agent serve` 常驻中转，**不要只申请完 API 令牌就结束**：
+
+```bash
+heinote --url "$SITE" agent serve               # 自动扫描本机 CLI 并建立长连接（缺令牌时自动发起授权）
+heinote --url "$SITE" agent serve --no-open     # 无头/Agent 代跑模式：缺令牌时打印授权链接而不强弹浏览器
+heinote agent scan                              # 仅预检扫描本机已安装的 CLI Agent
+heinote --url "$SITE" runner status             # 查看已上线设备与上报的本机 Agent
+```
+
+- 首次运行若目标实例尚未配置令牌，`agent serve` 会自动以本机设备名发起授权请求、等待用户批准并写入 `~/.config/heinote/config.json`，随后直接进入常驻中转。
+- 已安装旧版 CLI 若缺少 `agent serve` 子命令，先执行 `heinote --url "$SITE" self-update`（或重跑一键安装脚本）。
+
+## 没有令牌时的自举（单 Agent API 授权请求）
 
 Agent 未持凭据也能自己申请一条令牌，由用户在网页上点一次批准：
 
@@ -215,8 +229,8 @@ heinote admin-users / admin-user <user_id> / admin-teams / admin-team <space_id>
 heinote admin-settings / admin-audit [--limit N] [--action PREFIX]
                                               # 只读运维数据（仅管理员在设置中勾选「运维只读」的令牌可用）
 heinote runner scan [--json] [--config FILE]  # 扫描本机已安装的 CLI Agent（Claude / Codex / Gemini / OpenCode / 自定义 ACP）
-heinote runner serve [--device-name N] [--only LIST] [--workdir D] [--allow-local-tools]
-                                              # 启动本机常驻中转客户端（也可用 heinote agent serve），免 Webhook 在聊天室直接 @ 唤醒本机 Agent
+heinote runner serve [--device-name N] [--only LIST] [--workdir D] [--allow-local-tools] [--no-open]
+                                              # 启动本机常驻中转客户端（也可用 heinote agent serve，缺令牌时自动发起授权），免 Webhook 在聊天室直接 @ 唤醒本机 Agent
 heinote runner status / rescan <deviceId> / cancel <runId>
                                               # 查看在线设备与本机 Agent、触发热重扫或停止执行中的任务
 heinote listen [--events LIST] [--space S] [--database ID] [--property P --value V] [--tag T] [--cursor-file F] [--exec CMD] [--forward URL] [--once]
