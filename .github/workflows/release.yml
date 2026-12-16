@@ -1,8 +1,17 @@
-# Release → Tencent deploy pipeline.
-# Push a tag v* (or run it by hand with a tag name): the tests gate, then the
-# runtime archive is attached to a GitHub Release — UC-32's update source —
-# and the deploy job logs in on the production site and applies it through
-# the server's own one-click update path.
+# Release → Tencent deploy pipeline (parallel DAG).
+# Push a tag v* (or run via workflow_dispatch):
+#   1. Tests (web/typecheck/vitest, 3x sharded server tests, Go tests) and builds
+#      (web/runtime/desktop-app bundle, 6-target parallel CLI binaries) fan out
+#      immediately after tag validation.
+#   2. Desktop installers (win-x64, darwin-arm64, darwin-x64) start as soon as
+#      the shared bundles finish, reusing them without reinstalling npm or
+#      rebuilding the frontend/server/CLI.
+#   3. Production deploy runs immediately once tests + web bundle are green,
+#      uploading the runtime archive directly to `/api/admin/update-upload`
+#      (with automatic GitHub Release fallback for pre-upload hosts), completely
+#      decoupled from slow desktop DMG/EXE packaging.
+#   4. Publish atomically creates/updates the public GitHub Release only after
+#      every test suite and all desktop installers succeed.
 name: release
 
 on:
@@ -20,25 +29,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  prepare:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.26"
-          cache-dependency-path: cli/go.mod
-
       - name: Resolve tag
         id: meta
         run: |
@@ -46,53 +41,270 @@ jobs:
           case "$tag" in v*) ;; *) echo "tag must look like v1.2.0, got: $tag" >&2; exit 1 ;; esac
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
+  test-web:
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
       - run: npm ci
-
       - run: node scripts/gen-agent-onboarding.mjs --check
       - run: node scripts/gen-changelog.mjs --check
       - run: npm run typecheck
+      - run: npx vitest run src
+
+  test-server:
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Run server test shard ${{ matrix.shard }}/3
+        run: node scripts/run-server-tests.mjs --shard "${{ matrix.shard }}/3"
+
+  test-go:
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache-dependency-path: |
+            cli/go.mod
+            desktop/go.mod
       - run: cd cli && go test ./...
       - run: cd desktop && CGO_ENABLED=0 go test -tags purego ./...
-      - run: npm test
+
+  build-web:
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
       - run: npm run build
-
-      # Builds the production bundle itself; kept as the single source of the
-      # archive layout the update runner unpacks.
       - name: Package runtime archive
-        run: node scripts/package-runtime.mjs "${{ steps.meta.outputs.tag }}"
-
-      # Builds the cross-platform hot-update desktop app bundle (~8 MB).
+        run: node scripts/package-runtime.mjs "${{ needs.prepare.outputs.tag }}" --skip-build
       - name: Package desktop app hot-update archive
-        run: node scripts/build-server-bundle.mjs --skip-client-build --tag "${{ steps.meta.outputs.tag }}" --archive "release/heinote-desktop-app-${{ steps.meta.outputs.tag }}.tar.gz"
+        run: node scripts/build-server-bundle.mjs --skip-client-build --tag "${{ needs.prepare.outputs.tag }}" --archive "release/heinote-desktop-app-${{ needs.prepare.outputs.tag }}.tar.gz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-bundles
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            release/heinote-runtime-*.tar.gz
+            release/heinote-runtime-*.tar.gz.sha256
+            release/heinote-desktop-app-*.tar.gz
+            release/heinote-desktop-app-*.tar.gz.sha256
 
-      # Cross-compiles the standalone Go heinote CLI binaries + SHA-256 files.
+  build-cli:
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache-dependency-path: cli/go.mod
       - name: Build cross-platform CLI binaries
-        run: node scripts/build-cli.mjs "${{ steps.meta.outputs.tag }}"
+        run: node scripts/build-cli.mjs "${{ needs.prepare.outputs.tag }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-binaries
+          retention-days: 1
+          if-no-files-found: error
+          path: release/heinote-cli-*
 
-      - name: Create draft GitHub Release
+  desktop:
+    needs: [prepare, build-web, build-cli]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: win-x64
+            use_local_node: "--use-local-node"
+            run_go_test: true
+            cli_asset: "windows-amd64.exe"
+          - os: macos-latest
+            target: darwin-arm64
+            use_local_node: "--use-local-node"
+            run_go_test: true
+            cli_asset: "darwin-arm64"
+          - os: macos-latest
+            target: darwin-x64
+            use_local_node: ""
+            run_go_test: false
+            cli_asset: "darwin-amd64"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: false
+
+      - name: Resolve Go cache paths
+        id: go-env
+        shell: bash
+        run: |
+          printf 'gocache=%s\n' "$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+          printf 'gomodcache=%s\n' "$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Go modules and build artifacts (${{ matrix.target }})
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ steps.go-env.outputs.gocache }}
+            ${{ steps.go-env.outputs.gomodcache }}
+          key: go-desktop-${{ runner.os }}-${{ matrix.target }}-${{ hashFiles('desktop/go.sum') }}
+          restore-keys: |
+            go-desktop-${{ runner.os }}-${{ matrix.target }}-
+
+      - name: Cache downloaded Node runtime (${{ matrix.target }})
+        if: matrix.use_local_node == ''
+        uses: actions/cache@v4
+        with:
+          path: .cache/node-runtime
+          key: node-runtime-${{ matrix.target }}-v24
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-bundles
+          path: release
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: cli-binaries
+          path: release
+
+      - name: Test desktop launcher (${{ matrix.target }})
+        if: matrix.run_go_test
+        shell: bash
+        run: cd desktop && go test ./...
+
+      - name: Build desktop installer (${{ matrix.target }})
+        shell: bash
+        run: >
+          node scripts/build-desktop.mjs
+          --target "${{ matrix.target }}"
+          --tag "${{ needs.prepare.outputs.tag }}"
+          --app-bundle "release/heinote-desktop-app-${{ needs.prepare.outputs.tag }}.tar.gz"
+          --cli-bin "release/heinote-cli-${{ needs.prepare.outputs.tag }}-${{ matrix.cli_asset }}"
+          ${{ matrix.use_local_node }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.target }}
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            release/HeiNote-*.dmg
+            release/HeiNote-*.dmg.sha256
+            release/HeiNote-*.zip
+            release/HeiNote-*.zip.sha256
+            release/HeiNote-Setup-*.exe
+            release/HeiNote-Setup-*.exe.sha256
+
+  deploy:
+    needs: [prepare, test-web, test-server, test-go, build-web]
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      HEINOTE_DEPLOY_URL: ${{ vars.HEINOTE_DEPLOY_URL }}
+      HEINOTE_DEPLOY_HANDLE: ${{ secrets.HEINOTE_DEPLOY_HANDLE }}
+      HEINOTE_DEPLOY_PASSWORD: ${{ secrets.HEINOTE_DEPLOY_PASSWORD }}
+      HEINOTE_EXPECTED_TAG: ${{ needs.prepare.outputs.tag }}
+      HEINOTE_DEPLOY_ARCHIVE: release/heinote-runtime-${{ needs.prepare.outputs.tag }}.tar.gz
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-bundles
+          path: release
+
+      - name: Apply update on the production site
+        run: node scripts/deploy-update.mjs
+
+  publish:
+    needs: [prepare, test-web, test-server, test-go, build-web, build-cli, desktop]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.meta.outputs.tag }}
+          TAG: ${{ needs.prepare.outputs.tag }}
         run: |
+          shopt -s nullglob
           ASSETS=(
             "release/heinote-runtime-$TAG.tar.gz"
             "release/heinote-runtime-$TAG.tar.gz.sha256"
             "release/heinote-desktop-app-$TAG.tar.gz"
             "release/heinote-desktop-app-$TAG.tar.gz.sha256"
+            release/HeiNote-"$TAG"-*.dmg
+            release/HeiNote-"$TAG"-*.dmg.sha256
+            release/HeiNote-"$TAG"-*.zip
+            release/HeiNote-"$TAG"-*.zip.sha256
+            release/HeiNote-Setup-"$TAG"-*.exe
+            release/HeiNote-Setup-"$TAG"-*.exe.sha256
           )
           NOTES_FILE="$(mktemp)"
           node scripts/gen-changelog.mjs --release-notes "$TAG" --repo "https://github.com/${{ github.repository }}" > "$NOTES_FILE" || true
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${ASSETS[@]}" --clobber
             if [ -s "$NOTES_FILE" ]; then
-              gh release edit "$TAG" --notes-file "$NOTES_FILE"
+              gh release edit "$TAG" --notes-file "$NOTES_FILE" --draft=false --latest
+            else
+              gh release edit "$TAG" --draft=false --latest
             fi
           elif [ -s "$NOTES_FILE" ]; then
             gh release create "$TAG" "${ASSETS[@]}" \
-              --title "$TAG" --notes-file "$NOTES_FILE" --draft
+              --title "$TAG" --notes-file "$NOTES_FILE" --latest
           else
             gh release create "$TAG" "${ASSETS[@]}" \
-              --title "$TAG" --generate-notes --draft
+              --title "$TAG" --generate-notes --latest
           fi
           rm -f "$NOTES_FILE"
 
@@ -100,7 +312,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ steps.meta.outputs.tag }}
+          TAG: ${{ needs.prepare.outputs.tag }}
           CLI_RELEASE_TAG: cli-assets
         run: |
           shopt -s nullglob
@@ -119,99 +331,3 @@ jobs:
           fi
           node scripts/prune-cli-release-assets.mjs --repo "$GH_REPO" --release-tag "$CLI_RELEASE_TAG" --keep 40 --keep-tag "$TAG" \
             || echo "::warning::Failed to prune old cli-assets entries; continuing release"
-
-  desktop:
-    needs: release
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            target: win-x64
-            use_local_node: "--use-local-node"
-          - os: macos-latest
-            target: darwin-arm64
-            use_local_node: "--use-local-node"
-          - os: macos-latest
-            target: darwin-x64
-            use_local_node: ""
-    runs-on: ${{ matrix.os }}
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.26"
-          cache-dependency-path: desktop/go.mod
-
-      - run: npm ci
-
-      - name: Test desktop launcher (${{ matrix.target }})
-        run: cd desktop && go test ./...
-
-      - name: Build desktop installer (${{ matrix.target }})
-        run: node scripts/build-desktop.mjs --target "${{ matrix.target }}" --tag "${{ needs.release.outputs.tag }}" ${{ matrix.use_local_node }}
-
-      - name: Upload desktop assets to GitHub Release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ needs.release.outputs.tag }}
-        run: |
-          shopt -s nullglob
-          ASSETS=(
-            release/HeiNote-"$TAG"-*.dmg
-            release/HeiNote-"$TAG"-*.dmg.sha256
-            release/HeiNote-"$TAG"-*.zip
-            release/HeiNote-"$TAG"-*.zip.sha256
-            release/HeiNote-Setup-"$TAG"-*.exe
-            release/HeiNote-Setup-"$TAG"-*.exe.sha256
-          )
-          if [ ${#ASSETS[@]} -eq 0 ]; then
-            echo "No desktop artifacts produced for ${{ matrix.target }}" >&2
-            exit 1
-          fi
-          gh release upload "$TAG" "${ASSETS[@]}" --clobber
-
-  publish:
-    needs: [release, desktop]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Publish GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ needs.release.outputs.tag }}
-        run: |
-          IS_DRAFT="$(gh release view "$TAG" --json isDraft --jq '.isDraft')"
-          if [ "$IS_DRAFT" = "true" ]; then
-            gh release edit "$TAG" --draft=false --latest
-          fi
-
-  deploy:
-    needs: [release, publish]
-    runs-on: ubuntu-latest
-    environment: production
-    env:
-      HEINOTE_DEPLOY_URL: ${{ vars.HEINOTE_DEPLOY_URL }}
-      HEINOTE_DEPLOY_HANDLE: ${{ secrets.HEINOTE_DEPLOY_HANDLE }}
-      HEINOTE_DEPLOY_PASSWORD: ${{ secrets.HEINOTE_DEPLOY_PASSWORD }}
-      HEINOTE_EXPECTED_TAG: ${{ needs.release.outputs.tag }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-
-      - name: Apply update on the production site
-        run: node scripts/deploy-update.mjs

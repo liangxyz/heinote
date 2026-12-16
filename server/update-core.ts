@@ -100,13 +100,17 @@ export const dropVersion = (dataDir: string, tag: string): void => {
   if (dir.startsWith(versionsDir(dataDir)) && existsSync(dir)) rmSync(dir, { recursive: true, force: true });
 };
 
-/** Removes stale .current-* and .stage-* leftovers from interrupted runs. */
-export const cleanStaging = (dataDir: string): void => {
+/** Removes stale .current-*, .stage-*, and .upload-* leftovers from interrupted runs. */
+export const cleanStaging = (dataDir: string, keepPath?: string): void => {
+  const keep = keepPath ? resolve(keepPath) : null;
   for (const dir of [dataDir, versionsDir(dataDir)]) {
     if (!existsSync(dir)) continue;
     for (const name of readdirSync(dir)) {
-      if (name.startsWith(".current-") || name.startsWith(".stage-"))
-        rmSync(join(dir, name), { recursive: true, force: true });
+      if (name.startsWith(".current-") || name.startsWith(".stage-") || name.startsWith(".upload-")) {
+        const full = resolve(dir, name);
+        if (keep && (keep === full || keep.startsWith(`${full}/`) || keep.startsWith(`${full}\\`))) continue;
+        rmSync(full, { recursive: true, force: true });
+      }
     }
   }
 };

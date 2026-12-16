@@ -1,9 +1,9 @@
 import express, { type Request, type Response, type NextFunction } from "express";
 import compression from "compression";
-import { scrypt, timingSafeEqual, randomBytes } from "node:crypto";
+import { createHash, scrypt, timingSafeEqual, randomBytes } from "node:crypto";
 import { promisify } from "node:util";
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { resolve, dirname } from "node:path";
+import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
@@ -88,7 +88,8 @@ import { clearEmbedCookie, createEmbed } from "./embed.ts";
 import { writeExport } from "./export.ts";
 import { cancelImport, importActive, importCommitting, importJob, initializeImports, setImportUpdateListener, shutdownImports, startImport, toImportDto } from "./import.ts";
 import { migrateDatabase } from "./migrations/index.ts";
-import { applyUpdate, checkUpdate, reconcileUpdateOnBoot, updateStatus, type UpdateConfig } from "./update.ts";
+import { applyUpdate, applyUploadedUpdate, checkUpdate, reconcileUpdateOnBoot, updateStatus, validateUploadHeaders, type UpdateConfig } from "./update.ts";
+import { versionsDir } from "./update-core.ts";
 import { attachAdminBackupRoutes, Backups } from "./backups.ts";
 import { isLoopbackHost, resolveShareOrigin, type LanAddress } from "./network.ts";
 import { attachChangelogRoute } from "./changelog.ts";
@@ -329,7 +330,8 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     || /^\/api\/v1\/imports\/[^/]+\/parts\/\d+\/?$/i.test(path)
     || /^\/api\/account\/import\/(obsidian|notion|onenote)\/?$/i.test(path)
     || /^\/api\/account\/avatar\/?$/i.test(path)
-    || /^\/api\/tokens\/[^/]+\/avatar\/?$/i.test(path);
+    || /^\/api\/tokens\/[^/]+\/avatar\/?$/i.test(path)
+    || /^\/api\/admin\/update-upload\/?$/i.test(path);
   const isLargeJsonPath = (path: string) =>
     path.startsWith("/api/records/")
     || path.startsWith("/api/v1/pages")
@@ -357,7 +359,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     /* Embed tickets only write an in-memory map + last_used_at; the plugin
        must still be able to redeem a session while an import runs. */
     if (req.path.startsWith("/account/import") || req.path.startsWith("/v1/imports") || req.path.startsWith("/admin/update-apply") ||
-        req.path.startsWith("/admin/desktop-update/") || req.path.startsWith("/auth/") || req.path.startsWith("/v1/embed/")) return next();
+        req.path.startsWith("/admin/update-upload") || req.path.startsWith("/admin/desktop-update/") || req.path.startsWith("/auth/") || req.path.startsWith("/v1/embed/")) return next();
     if (importCommitting()) return fail(503, "导入提交中，请稍后再试。", "import_running");
     next();
   });
@@ -803,6 +805,89 @@ export async function startServer(options: { dataDir?: string; host?: string; po
       tracker.audit(who, "site.update", "site", "update", "版本更新", result.version ? `更新到 ${result.version}` : "发起在线更新");
       res.status(202).json(result);
     } catch (error) { next(error); }
+  });
+  app.post("/api/admin/update-upload", async (req, res, next) => {
+    let uploadDir = "";
+    try {
+      const who = admin(req);
+      if (desktopUpdate.enabled) {
+        fail(409, "桌面版请点击系统托盘或菜单栏中的「检查更新」完成升级。", "desktop_managed_update");
+      }
+      const { tag, sha256: expectedSha } = validateUploadHeaders(
+        updateConfig,
+        String(req.get("x-heinote-update-tag") ?? ""),
+        String(req.get("x-heinote-update-sha256") ?? ""),
+      );
+      const vDir = versionsDir(dataDir);
+      mkdirSync(vDir, { recursive: true });
+      uploadDir = mkdtempSync(join(vDir, ".upload-"));
+      const archivePath = join(uploadDir, "runtime.tar.gz");
+      const maxBytes = 64 * 1024 * 1024;
+      let total = 0;
+      const hash = createHash("sha256");
+      const out = createWriteStream(archivePath, { mode: 0o600 });
+      try {
+        await new Promise<void>((resolveWrite, rejectWrite) => {
+          let settled = false;
+          const finishErr = (err: Error) => {
+            if (settled) return;
+            settled = true;
+            out.destroy();
+            rejectWrite(err);
+          };
+          out.on("error", finishErr);
+          req.on("error", finishErr);
+          req.on("aborted", () => finishErr(new HttpError(400, "上传连接已中断。", "bad_request")));
+          req.on("data", (chunk: Buffer) => {
+            if (settled) return;
+            total += chunk.length;
+            if (total > maxBytes) {
+              req.pause();
+              finishErr(new HttpError(413, "更新包超过 64 MiB 上限。", "payload_too_large"));
+              return;
+            }
+            hash.update(chunk);
+            if (!out.write(chunk)) {
+              req.pause();
+              out.once("drain", () => { if (!settled) req.resume(); });
+            }
+          });
+          req.on("end", () => {
+            if (settled) return;
+            out.end(() => {
+              if (!settled) {
+                settled = true;
+                resolveWrite();
+              }
+            });
+          });
+        });
+      } catch (error) {
+        rmSync(uploadDir, { recursive: true, force: true });
+        uploadDir = "";
+        throw error;
+      }
+      if (total === 0) {
+        rmSync(uploadDir, { recursive: true, force: true });
+        uploadDir = "";
+        fail(400, "上传的更新包为空。", "bad_request");
+      }
+      const actualSha = hash.digest("hex");
+      if (actualSha !== expectedSha) {
+        rmSync(uploadDir, { recursive: true, force: true });
+        uploadDir = "";
+        fail(400, `更新包 SHA-256 校验失败：期望 ${expectedSha}，实际 ${actualSha}。`, "bad_request");
+      }
+      const address = server.address();
+      const port = typeof address === "object" && address ? address.port : 0;
+      const result = await applyUploadedUpdate(updateConfig, port, { tag, archivePath, sha256: actualSha });
+      uploadDir = ""; // Ownership transferred to detached update-runner.
+      tracker.audit(who, "site.update", "site", "update", "直传版本更新", `直传并更新到 ${tag}`);
+      res.status(202).json(result);
+    } catch (error) {
+      if (uploadDir) rmSync(uploadDir, { recursive: true, force: true });
+      next(error);
+    }
   });
   app.get("/api/admin/update-status", (req, res) => {
     admin(req); res.json(updateStatus(updateConfig));

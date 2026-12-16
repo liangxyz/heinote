@@ -10,6 +10,7 @@ import { test, type TestContext } from "node:test";
 import { startServer } from "../server/index.ts";
 import { newerVersion } from "../server/update.ts";
 import { PRE_UPDATE_BACKUPS_KEPT, pruneOldVersions, prunePreUpdateBackups, readState, switchCurrent, updateLogDir, versionsDir, writeState, type UpdateState } from "../server/update-core.ts";
+import { selectShard, SERVER_TEST_FILES } from "../scripts/run-server-tests.mjs";
 import { Browser, type Json, type Reply } from "./helpers/github.ts";
 
 // UC-32 acceptance uses real HTTP plus the real detached runner (test mode).
@@ -288,4 +289,85 @@ test("server boot completes container restart hand-off and reclaims stale versio
   assert.equal(existsSync(join(versionsDir(directory), "v0.1.2")), false);
   const backups = readdirSync(logDir).filter((n) => n.startsWith("notes-pre-update-")).sort();
   assert.equal(backups.length, PRE_UPDATE_BACKUPS_KEPT);
+});
+
+test("update-upload enforces auth, header validation, sha256 match, and applies uploaded archive without GitHub download", async (t) => {
+  process.env.HEINOTE_UPDATE_TEST_MODE = "no-restart";
+  process.env.HEINOTE_UPDATE_SKIP_NPM = "1";
+  t.after(() => { delete process.env.HEINOTE_UPDATE_TEST_MODE; delete process.env.HEINOTE_UPDATE_SKIP_NPM; });
+
+  const f = await fixture(t, "http://127.0.0.1:1"); // Unreachable GitHub stub proves zero external download.
+  const archiveDir = await mkdtemp(join(tmpdir(), "heinote-upload-src-"));
+  t.after(() => rm(archiveDir, { recursive: true, force: true }));
+  const archivePath = makeArchive(archiveDir, "v9.9.9");
+  const bytes = readFileSync(archivePath);
+  const digest = createHash("sha256").update(bytes).digest("hex");
+
+  // Unauthenticated and non-admin callers are rejected immediately.
+  const anonRes = await fetch(`${f.server.url}/api/admin/update-upload`, {
+    method: "POST",
+    headers: { "Content-Type": "application/octet-stream", "X-HeiNote-Update-Tag": "v9.9.9", "X-HeiNote-Update-Sha256": digest },
+    body: bytes,
+  });
+  assert.equal(anonRes.status, 401);
+
+  const guest = new Browser(() => f.server.url);
+  await status(await guest.request("/api/auth/register", { method: "POST", body: { handle: "guest", displayName: "Guest", password } }), 201);
+  const guestRes = await fetch(`${f.server.url}/api/admin/update-upload`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "X-HeiNote-Update-Tag": "v9.9.9",
+      "X-HeiNote-Update-Sha256": digest,
+      cookie: guest.cookie,
+    },
+    body: bytes,
+  });
+  assert.equal(guestRes.status, 403);
+
+  // Invalid headers / older version / digest mismatch / empty payload are rejected and leave no temp upload dir.
+  const sendUpload = (tag: string, sha: string, body: Buffer) => fetch(`${f.server.url}/api/admin/update-upload`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "X-HeiNote-Update-Tag": tag,
+      "X-HeiNote-Update-Sha256": sha,
+      cookie: f.browser.cookie,
+    },
+    body,
+  });
+
+  assert.equal((await sendUpload("bad-tag", digest, bytes)).status, 400);
+  assert.equal((await sendUpload("v9.9.9", "not-a-sha", bytes)).status, 400);
+  assert.equal((await sendUpload("v0.0.1", digest, bytes)).status, 409);
+  assert.equal((await sendUpload("v9.9.9", digest, Buffer.alloc(0))).status, 400);
+  assert.equal((await sendUpload("v9.9.9", "0".repeat(64), bytes)).status, 400);
+
+  // Valid upload streams straight into update-runner and switches current.
+  const okRes = await sendUpload("v9.9.9", digest, bytes);
+  assert.equal(okRes.status, 202, await okRes.clone().text());
+  const accepted = await okRes.json() as UpdateState;
+  assert.equal(accepted.status, "running");
+  assert.equal(accepted.version, "v9.9.9");
+
+  const applied = await waitState(f.directory, "applied");
+  assert.equal(applied.version, "v9.9.9");
+  const link = readlinkSync(join(f.directory, "current"));
+  assert.equal(link, join(versionsDir(f.directory), "v9.9.9"));
+  assert.ok(existsSync(join(link, "runtime-manifest.json")));
+  const leftovers = readdirSync(versionsDir(f.directory)).filter((name) => name.startsWith(".upload-") || name.startsWith(".stage-"));
+  assert.deepEqual(leftovers, [], "temporary upload and staging dirs must be cleaned up");
+});
+
+test("run-server-tests selectShard partitions all files without drops or duplicates", () => {
+  const shards = [1, 2, 3].map((i) => selectShard(SERVER_TEST_FILES, `${i}/3`));
+  const combined = shards.flat();
+  assert.equal(combined.length, SERVER_TEST_FILES.length);
+  assert.equal(new Set(combined).size, SERVER_TEST_FILES.length);
+  for (const shard of shards) {
+    assert.ok(shard.length >= Math.floor(SERVER_TEST_FILES.length / 3));
+  }
+  assert.throws(() => selectShard(SERVER_TEST_FILES, "0/3"), /Invalid --shard/);
+  assert.throws(() => selectShard(SERVER_TEST_FILES, "4/3"), /Invalid --shard/);
+  assert.throws(() => selectShard(SERVER_TEST_FILES, "abc"), /Invalid --shard/);
 });

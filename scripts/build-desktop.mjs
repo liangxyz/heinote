@@ -14,11 +14,10 @@
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { buildServerBundle } from "./build-server-bundle.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DESKTOP_DIR = join(ROOT, "desktop");
@@ -44,6 +43,8 @@ function parseArgs(argv) {
   let tag = `v${pkg.version}`;
   let useLocalNode = false;
   let skipClientBuild = false;
+  let appBundlePath = null;
+  let cliBinPath = null;
   let nodeVersion = process.env.HEINOTE_NODE_VERSION || process.version;
   let outDir = RELEASE_DIR;
 
@@ -53,6 +54,8 @@ function parseArgs(argv) {
     else if (arg === "--tag" && argv[i + 1]) tag = argv[++i];
     else if (arg === "--node-version" && argv[i + 1]) nodeVersion = argv[++i];
     else if (arg === "--out" && argv[i + 1]) outDir = resolve(argv[++i]);
+    else if (arg === "--app-bundle" && argv[i + 1]) appBundlePath = resolve(argv[++i]);
+    else if (arg === "--cli-bin" && argv[i + 1]) cliBinPath = resolve(argv[++i]);
     else if (arg === "--use-local-node") useLocalNode = true;
     else if (arg === "--skip-client-build") skipClientBuild = true;
     else {
@@ -65,7 +68,7 @@ function parseArgs(argv) {
     process.exit(2);
   }
   if (!nodeVersion.startsWith("v")) nodeVersion = `v${nodeVersion}`;
-  return { target, tag, version: tag.replace(/^v/i, ""), useLocalNode, skipClientBuild, nodeVersion, outDir };
+  return { target, tag, version: tag.replace(/^v/i, ""), useLocalNode, skipClientBuild, appBundlePath, cliBinPath, nodeVersion, outDir };
 }
 
 function run(cmd, args, opts = {}) {
@@ -379,13 +382,58 @@ async function buildWindowsInstaller({ target, tag, version, nodeBin, appBundleD
   }
 }
 
+async function prepareAppBundle({ appBundlePath, outDir, tag, skipClientBuild }) {
+  if (!appBundlePath) {
+    const { buildServerBundle } = await import("./build-server-bundle.mjs");
+    return buildServerBundle({ outDir, tag, skipClientBuild });
+  }
+  if (!existsSync(appBundlePath)) {
+    throw new Error(`Prebuilt --app-bundle not found: ${appBundlePath}`);
+  }
+  rmSync(outDir, { recursive: true, force: true });
+  mkdirSync(outDir, { recursive: true });
+  if (statSync(appBundlePath).isDirectory()) {
+    cpSync(appBundlePath, outDir, { recursive: true });
+  } else {
+    // Pass basename from its parent directory so Git Bash's GNU tar on Windows
+    // never misinterprets a drive letter ("D:\...") in `-f` as a remote host.
+    run("tar", ["-xzf", basename(appBundlePath), "-C", outDir], { cwd: dirname(appBundlePath) });
+  }
+  console.log(`Using prebuilt app bundle: ${appBundlePath}`);
+  return outDir;
+}
+
+function stagePrebuiltCli({ target, tag, cliBinPath, outDir }) {
+  if (!existsSync(cliBinPath)) {
+    throw new Error(`Prebuilt --cli-bin not found: ${cliBinPath}`);
+  }
+  const spec = TARGETS[target];
+  const ext = spec.goos === "windows" ? ".exe" : "";
+  const assetName = `heinote-cli-${tag}-${spec.goos}-${spec.goarch}${ext}`;
+  mkdirSync(outDir, { recursive: true });
+  const outBinary = join(outDir, assetName);
+  cpSync(cliBinPath, outBinary);
+  if (spec.goos !== "windows") chmodSync(outBinary, 0o755);
+  console.log(`Bundled prebuilt CLI binary: ${assetName}`);
+  return outBinary;
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const workDir = mkdtempSync(join(tmpdir(), "heinote-desktop-build-"));
   try {
     const appBundleDir = join(workDir, "app");
-    await buildServerBundle({ outDir: appBundleDir, tag: args.tag, skipClientBuild: args.skipClientBuild });
-    buildGoCli({ target: args.target, tag: args.tag, version: args.version, outDir: join(appBundleDir, "cli") });
+    await prepareAppBundle({
+      appBundlePath: args.appBundlePath,
+      outDir: appBundleDir,
+      tag: args.tag,
+      skipClientBuild: args.skipClientBuild,
+    });
+    if (args.cliBinPath) {
+      stagePrebuiltCli({ target: args.target, tag: args.tag, cliBinPath: args.cliBinPath, outDir: join(appBundleDir, "cli") });
+    } else {
+      buildGoCli({ target: args.target, tag: args.tag, version: args.version, outDir: join(appBundleDir, "cli") });
+    }
     const nodeBin = await resolveNodeBinary(args);
 
     if (args.target.startsWith("darwin-")) {

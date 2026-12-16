@@ -158,11 +158,12 @@ const backupDatabase = async (dataDir: string): Promise<void> => {
 const inContainer = (): boolean =>
   existsSync("/.dockerenv") || Boolean(process.env.KUBERNETES_SERVICE_HOST || process.env.HEINOTE_UPDATE_IN_CONTAINER);
 
-const spawnRunner = (config: UpdateConfig, state: UpdateState): number => {
+const spawnRunner = (config: UpdateConfig, state: UpdateState, localArchivePath?: string): number => {
   const env = {
     ...process.env,
     HEINOTE_DATA_DIR: config.dataDir,
-    HEINOTE_UPDATE_ASSET: state.assetUrl!,
+    HEINOTE_UPDATE_ASSET: state.assetUrl ?? "",
+    HEINOTE_UPDATE_LOCAL_ARCHIVE: localArchivePath ?? "",
     HEINOTE_UPDATE_SHA256: state.assetSha256 ?? "",
     HEINOTE_UPDATE_TAG: state.version!,
     HEINOTE_UPDATE_PORT: String(state.port ?? 0),
@@ -182,6 +183,61 @@ const spawnRunner = (config: UpdateConfig, state: UpdateState): number => {
   });
   child.unref();
   return child.pid ?? 0;
+};
+
+const VALID_UPDATE_TAG = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+
+export const validateUploadHeaders = (
+  config: UpdateConfig,
+  tag: string,
+  sha256: string,
+): { tag: string; sha256: string } => {
+  if (process.env.HEINOTE_DESKTOP_MODE === "1") {
+    fail(409, "桌面版请点击系统托盘或菜单栏中的「检查更新」完成升级。", "desktop_managed_update");
+  }
+  const cleanTag = tag.trim();
+  const cleanSha = sha256.trim().toLowerCase();
+  if (!VALID_UPDATE_TAG.test(cleanTag)) {
+    fail(400, "X-HeiNote-Update-Tag 格式无效（需形如 v1.2.3）。", "bad_request");
+  }
+  if (!/^[a-f0-9]{64}$/.test(cleanSha)) {
+    fail(400, "X-HeiNote-Update-Sha256 必须为 64 位十六进制摘要。", "bad_request");
+  }
+  const state = updateStatus(config);
+  if (state.status === "running") fail(409, "已有更新任务进行中。", "conflict");
+  if (!newerVersion(cleanTag, config.version)) fail(409, "当前已是最新版本。", "conflict");
+  return { tag: cleanTag, sha256: cleanSha };
+};
+
+/**
+ * Applies a runtime archive uploaded directly by an authenticated admin (e.g. CI
+ * deploy runner), bypassing slow GitHub release downloads on constrained hosts.
+ */
+export const applyUploadedUpdate = async (
+  config: UpdateConfig,
+  port: number,
+  options: { tag: string; archivePath: string; sha256: string },
+): Promise<UpdateState> => {
+  const { tag, sha256 } = validateUploadHeaders(config, options.tag, options.sha256);
+  cleanStaging(config.dataDir, options.archivePath);
+  await backupDatabase(config.dataDir);
+  const next: UpdateState = {
+    status: "running", step: "verify", version: tag,
+    startedAt: new Date().toISOString(),
+    assetSha256: sha256, port,
+  };
+  writeState(config.dataDir, next);
+  try {
+    next.pid = spawnRunner(config, next, options.archivePath);
+  } catch (error) {
+    next.status = "failed";
+    next.error = `启动更新进程失败：${error instanceof Error ? error.message : String(error)}`;
+    next.finishedAt = new Date().toISOString();
+    writeState(config.dataDir, next);
+    throw error;
+  }
+  writeState(config.dataDir, next);
+  return next;
 };
 
 /**

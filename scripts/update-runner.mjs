@@ -20,11 +20,13 @@ import { spawnSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, readlinkSync, writeFileSync } from "node:fs";
 import { pipeline } from "node:stream/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 const env = process.env;
 const DATA_DIR = resolve(env.HEINOTE_DATA_DIR ?? "");
 const ASSET = env.HEINOTE_UPDATE_ASSET ?? "";
+const LOCAL_ARCHIVE = env.HEINOTE_UPDATE_LOCAL_ARCHIVE ? resolve(env.HEINOTE_UPDATE_LOCAL_ARCHIVE) : "";
+const GITHUB_MIRROR = (env.HEINOTE_GITHUB_MIRROR ?? "").trim().replace(/\/+$/, "");
 const SHA256 = env.HEINOTE_UPDATE_SHA256 ?? "";
 const TAG = env.HEINOTE_UPDATE_TAG ?? "";
 const PORT = Number(env.HEINOTE_UPDATE_PORT ?? 0);
@@ -34,8 +36,8 @@ const RESPAWN_CWD = env.HEINOTE_RESPAWN_CWD ?? process.cwd();
 const TEST_MODE = env.HEINOTE_UPDATE_TEST_MODE ?? "";
 const PPID = Number(env.HEINOTE_UPDATE_PPID ?? 0);
 
-if (!DATA_DIR || !ASSET || !TAG) {
-  console.error("update-runner: HEINOTE_DATA_DIR / HEINOTE_UPDATE_ASSET / HEINOTE_UPDATE_TAG are required.");
+if (!DATA_DIR || (!ASSET && !LOCAL_ARCHIVE) || !TAG) {
+  console.error("update-runner: HEINOTE_DATA_DIR, HEINOTE_UPDATE_TAG, and HEINOTE_UPDATE_ASSET (or HEINOTE_UPDATE_LOCAL_ARCHIVE) are required.");
   process.exit(2);
 }
 
@@ -160,10 +162,25 @@ const rollback = (previousLink) => {
   }
 };
 
-const downloadAsset = async (target) => {
-  const response = await fetch(ASSET, { headers: { "User-Agent": "heinote-updater", Accept: "application/octet-stream" }, signal: AbortSignal.timeout(120_000), redirect: "follow" });
+const downloadFromUrl = async (url, target, timeoutMs) => {
+  const response = await fetch(url, { headers: { "User-Agent": "heinote-updater", Accept: "application/octet-stream" }, signal: AbortSignal.timeout(timeoutMs), redirect: "follow" });
   if (!response.ok || !response.body) throw new Error(`下载失败：HTTP ${response.status}`);
   await pipeline(response.body, createWriteStream(target));
+};
+
+const downloadAsset = async (target) => {
+  if (GITHUB_MIRROR && ASSET.startsWith("https://github.com/")) {
+    const mirroredUrl = `${GITHUB_MIRROR}/${ASSET}`;
+    try {
+      logLine(`downloading via mirror: ${GITHUB_MIRROR}`);
+      await downloadFromUrl(mirroredUrl, target, 45_000);
+      return;
+    } catch (error) {
+      logLine(`mirror download failed (${error instanceof Error ? error.message : String(error)}); falling back to direct GitHub URL`);
+      rmSync(target, { force: true });
+    }
+  }
+  await downloadFromUrl(ASSET, target, 120_000);
 };
 
 const killParent = () => {
@@ -187,12 +204,19 @@ const main = async () => {
   state({ status: "running", version: TAG, pid: process.pid, startedAt: new Date().toISOString() });
   mkdirSync(versionsDir, { recursive: true });
   const staging = mkdtempSync(join(versionsDir, ".stage-"));
-  let currentStep = "download";
+  let currentStep = LOCAL_ARCHIVE ? "verify" : "download";
   try {
-    step("download");
-    const archive = join(staging, "runtime" + (ASSET.includes("tar.gz") ? ".tar.gz" : ".zip"));
-    await downloadAsset(archive);
-    logLine(`downloaded ${archive}`);
+    let archive;
+    if (LOCAL_ARCHIVE) {
+      if (!existsSync(LOCAL_ARCHIVE)) throw new Error(`直传更新包不存在：${LOCAL_ARCHIVE}`);
+      archive = LOCAL_ARCHIVE;
+      logLine(`using locally uploaded archive ${archive}`);
+    } else {
+      step("download");
+      archive = join(staging, "runtime" + (ASSET.includes("tar.gz") ? ".tar.gz" : ".zip"));
+      await downloadAsset(archive);
+      logLine(`downloaded ${archive}`);
+    }
 
     currentStep = "verify";
     step("verify");
@@ -265,6 +289,12 @@ const main = async () => {
     process.exit(1);
   } finally {
     rmSync(staging, { recursive: true, force: true });
+    if (LOCAL_ARCHIVE) {
+      const parent = dirname(LOCAL_ARCHIVE);
+      if (parent.startsWith(versionsDir) && parent !== versionsDir) {
+        rmSync(parent, { recursive: true, force: true });
+      }
+    }
   }
 };
 

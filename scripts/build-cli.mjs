@@ -7,9 +7,10 @@
  *   node scripts/build-cli.mjs <tag>                # builds all 6 targets
  *   node scripts/build-cli.mjs <tag> --current-only # builds host OS/arch only
  */
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { join, resolve } from "node:path";
 
 const ALL_TARGETS = [
@@ -47,29 +48,46 @@ const targets = currentOnly
   ? [{ os: hostOsMap[process.platform] ?? process.platform, arch: hostArchMap[process.arch] ?? process.arch }]
   : ALL_TARGETS;
 
-for (const target of targets) {
-  const ext = target.os === "windows" ? ".exe" : "";
-  const assetName = `heinote-cli-${normalizedTag}-${target.os}-${target.arch}${ext}`;
-  const outPath = join(outDir, assetName);
-  const res = spawnSync(
-    "go",
-    ["build", "-trimpath", "-ldflags", `-s -w -X main.Version=${version}`, "-o", outPath, "."],
-    {
-      cwd: cliDir,
-      stdio: "inherit",
-      env: {
-        ...process.env,
-        CGO_ENABLED: "0",
-        GOOS: target.os,
-        GOARCH: target.arch,
+function buildTarget(target) {
+  return new Promise((resolveBuild, rejectBuild) => {
+    const ext = target.os === "windows" ? ".exe" : "";
+    const assetName = `heinote-cli-${normalizedTag}-${target.os}-${target.arch}${ext}`;
+    const outPath = join(outDir, assetName);
+    const child = spawn(
+      "go",
+      ["build", "-trimpath", "-ldflags", `-s -w -X main.Version=${version}`, "-o", outPath, "."],
+      {
+        cwd: cliDir,
+        stdio: "inherit",
+        env: {
+          ...process.env,
+          CGO_ENABLED: "0",
+          GOOS: target.os,
+          GOARCH: target.arch,
+        },
       },
-    },
-  );
-  if (res.status !== 0) {
-    console.error(`Failed to build ${assetName}`);
-    process.exit(res.status ?? 1);
-  }
-  const digest = createHash("sha256").update(readFileSync(outPath)).digest("hex");
-  writeFileSync(`${outPath}.sha256`, `${digest}  ${assetName}\n`, "utf8");
-  console.log(`built ${assetName} (${digest.slice(0, 12)}...)`);
+    );
+    child.on("error", rejectBuild);
+    child.on("close", (code) => {
+      if (code !== 0) {
+        rejectBuild(new Error(`Failed to build ${assetName} (exit ${code ?? 1})`));
+        return;
+      }
+      const digest = createHash("sha256").update(readFileSync(outPath)).digest("hex");
+      writeFileSync(`${outPath}.sha256`, `${digest}  ${assetName}\n`, "utf8");
+      console.log(`built ${assetName} (${digest.slice(0, 12)}...)`);
+      resolveBuild();
+    });
+  });
 }
+
+const concurrency = Math.max(1, Math.min(targets.length, availableParallelism()));
+const queue = [...targets];
+await Promise.all(
+  Array.from({ length: concurrency }, async () => {
+    while (queue.length > 0) {
+      const target = queue.shift();
+      if (target) await buildTarget(target);
+    }
+  }),
+);

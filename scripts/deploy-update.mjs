@@ -12,11 +12,16 @@
  *   HEINOTE_EXPECTED_TAG      tag the deploy must land on, e.g. v1.2.0 (optional)
  *   HEINOTE_DEPLOY_TIMEOUT_MS poll budget, default 600000 — npm ci on the host
  */
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 const env = process.env;
 const BASE = (env.HEINOTE_DEPLOY_URL ?? "").replace(/\/+$/, "");
 const HANDLE = env.HEINOTE_DEPLOY_HANDLE ?? "";
 const PASSWORD = env.HEINOTE_DEPLOY_PASSWORD ?? "";
 const EXPECTED = env.HEINOTE_EXPECTED_TAG ?? "";
+const ARCHIVE_PATH = env.HEINOTE_DEPLOY_ARCHIVE ? resolve(env.HEINOTE_DEPLOY_ARCHIVE) : "";
 const TIMEOUT = Number(env.HEINOTE_DEPLOY_TIMEOUT_MS ?? 600_000);
 
 const STEP_LABEL = {
@@ -82,36 +87,104 @@ const login = async () => {
 const status = async () => call("/api/admin/update-status");
 const version = (tag) => tag.replace(/^v/i, "");
 
+const uploadArchive = async (tag, archivePath) => {
+  const bytes = readFileSync(archivePath);
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const sizeMb = (bytes.length / (1024 * 1024)).toFixed(2);
+  log(`uploading ${tag} runtime archive directly (${sizeMb} MiB, sha256 ${sha256.slice(0, 12)}…)`);
+  const response = await fetch(`${BASE}/api/admin/update-upload`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "X-HeiNote-Update-Tag": tag,
+      "X-HeiNote-Update-Sha256": sha256,
+      ...(cookie ? { cookie } : {}),
+    },
+    body: bytes,
+    signal: AbortSignal.timeout(180_000),
+  });
+  if (response.status === 404) return { unsupported: true };
+  if (!response.ok) {
+    let detail = "";
+    try { detail = (await response.json())?.message ?? (await response.text()).slice(0, 200); }
+    catch { /* not json */ }
+    throw new Error(`POST /api/admin/update-upload → ${response.status}${detail ? `：${detail}` : ""}`);
+  }
+  return { unsupported: false, state: await response.json() };
+};
+
+const waitForPublishedRelease = async (deadline) => {
+  let warned = false;
+  while (Date.now() < deadline) {
+    const check = await call("/api/admin/update-check");
+    if (!EXPECTED) return check;
+    if (check.newer && version(check.tag) === version(EXPECTED) && check.asset) return check;
+    if (!warned) {
+      warned = true;
+      log(`waiting for GitHub Release ${EXPECTED} to publish (latest currently ${check.tag ?? "none"})…`);
+    }
+    await sleep(5000);
+  }
+  fail(`timed out waiting for GitHub Release ${EXPECTED} to publish.`);
+};
+
 const main = async () => {
   await login();
   log(`logged in as ${HANDLE}`);
 
   const current = await call("/api/admin/about");
   log(`server reports v${current.version}`);
-
-  const check = await call("/api/admin/update-check");
-  if (!check.newer) { log(`already latest (${check.tag}); nothing to deploy`); return; }
-  if (EXPECTED && version(check.tag) !== version(EXPECTED))
-    fail(`latest release is ${check.tag} but the pipeline expected ${EXPECTED}; refusing to deploy a different version.`);
-  if (!check.asset) fail(`release ${check.tag} carries no runtime archive; the release step must attach it.`);
-  log(`update available: ${check.tag} — applying`);
-
-  let state;
-  try { state = await call("/api/admin/update-apply", { method: "POST" }); }
-  catch (error) {
-    // A run already in flight may be this tag from a retried deploy — adopt
-    // it instead of failing outright.
-    const running = await status().catch(() => null);
-    if (running?.status === "running" && (!EXPECTED || version(running.version) === version(EXPECTED))) {
-      state = running;
-      log(`an update to ${running.version} is already running; watching it`);
-    } else throw error;
+  if (EXPECTED && version(current.version) === version(EXPECTED)) {
+    log(`already running ${EXPECTED}; nothing to deploy`);
+    return;
   }
-  log(`update started (pid ${state.pid ?? "?"})`);
+
+  const deadline = Date.now() + TIMEOUT;
+  let state = null;
+
+  if (ARCHIVE_PATH && EXPECTED && existsSync(ARCHIVE_PATH)) {
+    try {
+      const uploaded = await uploadArchive(EXPECTED, ARCHIVE_PATH);
+      if (!uploaded.unsupported) {
+        state = uploaded.state;
+        log(`direct upload accepted (pid ${state?.pid ?? "?"})`);
+      } else {
+        log("server does not support /api/admin/update-upload yet; falling back to GitHub Release pull");
+      }
+    } catch (error) {
+      const running = await status().catch(() => null);
+      if (running?.status === "running" && version(running.version) === version(EXPECTED)) {
+        state = running;
+        log(`an update to ${running.version} is already running; watching it`);
+      } else throw error;
+    }
+  }
+
+  if (!state) {
+    const check = ARCHIVE_PATH
+      ? await waitForPublishedRelease(deadline)
+      : await call("/api/admin/update-check");
+    if (!check.newer) { log(`already latest (${check.tag}); nothing to deploy`); return; }
+    if (EXPECTED && version(check.tag) !== version(EXPECTED))
+      fail(`latest release is ${check.tag} but the pipeline expected ${EXPECTED}; refusing to deploy a different version.`);
+    if (!check.asset) fail(`release ${check.tag} carries no runtime archive; the release step must attach it.`);
+    log(`update available: ${check.tag} — applying`);
+
+    try { state = await call("/api/admin/update-apply", { method: "POST" }); }
+    catch (error) {
+      // A run already in flight may be this tag from a retried deploy — adopt
+      // it instead of failing outright.
+      const running = await status().catch(() => null);
+      if (running?.status === "running" && (!EXPECTED || version(running.version) === version(EXPECTED))) {
+        state = running;
+        log(`an update to ${running.version} is already running; watching it`);
+      } else throw error;
+    }
+    log(`update started (pid ${state.pid ?? "?"})`);
+  }
 
   // Poll through the restart window: the server is briefly unreachable while
   // Docker brings it back, so a fetch error means "still going", not failure.
-  const deadline = Date.now() + TIMEOUT;
   let last = "";
   while (Date.now() < deadline) {
     try {
