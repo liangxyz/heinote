@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.1.130",
+    "date": "2026-12-16",
+    "items": [
+      { "category": "fix", "text": "修复本机中转中 `@Codex` 与 `@Claude Code` 无法直接编辑小黑笔记页面的问题：为 Codex（`app-server`）与 Claude Code（`stream-json`）自动注入当前空间短时委派令牌的独立 `heinote_space` MCP 服务（避免与用户已有 `heinote` 配置冲突），为 Codex 沙箱开启网络放行并允许安全模式执行 `heinote` CLI，同时修正反代场景下的 `SiteURL` / `MCPURL` 协议降级与提示词命令指引。" }
+    ]
+  },
+  {
     "version": "0.1.129",
     "date": "2026-12-16",
     "items": [
