@@ -1,7 +1,7 @@
 import type { Person, SpaceSummary } from "../core/types";
 import { ApiError } from "./http";
 import { registerServiceWorkerUpdater, reportServiceWorkerUpdate } from "./app-update";
-import { syncDesktopWindowTheme } from "./desktop-shell";
+import { isDesktopWcoActive, onWcoVisibilityChange, syncDesktopWindowTheme } from "./desktop-shell";
 
 export type OfflineSessionUser = Person & { siteRole: "admin" | "user" };
 
@@ -36,6 +36,13 @@ export const THEME_COLORS = {
   light: "#ffffff",
   dark: "#191919",
 } as const;
+
+export const DESKTOP_TRAY_THEME_COLORS = {
+  light: "#f4f4f1",
+  dark: "#202020",
+} as const;
+
+let lastSyncedTheme: "light" | "dark" | null = null;
 
 const OFFLINE_SESSION_KEY = "heinote:offline-session";
 const SPACES_CACHE_PREFIX = "heinote:spaces:";
@@ -109,9 +116,10 @@ export function isStandalonePwa(): boolean {
 
 /** Keep the mobile/desktop PWA titlebar & status bar matched to the active workspace theme. */
 export function syncThemeColor(theme: "light" | "dark"): void {
+  lastSyncedTheme = theme;
   syncDesktopWindowTheme(theme);
   if (typeof document === "undefined") return;
-  const color = THEME_COLORS[theme];
+  const color = isDesktopWcoActive() ? DESKTOP_TRAY_THEME_COLORS[theme] : THEME_COLORS[theme];
   const metas = document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]');
   if (metas.length > 0) {
     metas.forEach((meta, index) => {
@@ -135,6 +143,12 @@ export function syncThemeColor(theme: "light" | "dark"): void {
 export function initPwaInstallListeners(): void {
   if (typeof window === "undefined" || listenersInitialized) return;
   listenersInitialized = true;
+
+  onWcoVisibilityChange(() => {
+    const theme = lastSyncedTheme
+      ?? (document.documentElement?.dataset.theme === "dark" ? "dark" : "light");
+    syncThemeColor(theme);
+  });
 
   updateState({
     standalone: detectStandalone(),

@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { NotebookPen } from "lucide-react";
 import { ErrorBoundary } from "./app/ErrorBoundary";
 import { DesktopFallbackChrome } from "./components/DesktopWindowControls";
+import { initDesktopShell } from "./platform/desktop-shell";
 import {
   initPwaInstallListeners,
   installStandaloneExternalLinkHandler,
@@ -12,6 +13,7 @@ import "./styles/index.css";
 import "./styles/standalone.css";
 import "./components/desktop-chrome.css";
 
+initDesktopShell();
 initPwaInstallListeners();
 installStandaloneExternalLinkHandler();
 

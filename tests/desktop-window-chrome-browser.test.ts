@@ -218,4 +218,99 @@ test("Regular Web browser renders zero desktop window chrome", async ({ page }) 
   await expect(page.locator(".desktop-fallback-chrome")).toHaveCount(0);
   await expect(page.locator(".desktop-win-controls")).toHaveCount(0);
   await expect(page.locator(".desktop-tray-strip")).toHaveCount(0);
+
+  const manifestRes = await page.request.get(`${server.url}/manifest.webmanifest`);
+  expect(manifestRes.status()).toBe(200);
+  const manifest = (await manifestRes.json()) as { display?: string; display_override?: string[] };
+  expect(manifest.display).toBe("standalone");
+  expect(manifest.display_override).toEqual(["window-controls-overlay", "standalone"]);
+});
+
+async function installMockPwaWco(page: Page, initial: { visible: boolean; x: number; y: number; width: number; height: number }) {
+  await page.addInitScript((init: { visible: boolean; x: number; y: number; width: number; height: number }) => {
+    let visible = init.visible;
+    let rect = { x: init.x, y: init.y, width: init.width, height: init.height };
+    const target = new EventTarget();
+    const wco = {
+      get visible() { return visible; },
+      getTitlebarAreaRect() {
+        return new DOMRect(rect.x, rect.y, rect.width, rect.height);
+      },
+      addEventListener: target.addEventListener.bind(target),
+      removeEventListener: target.removeEventListener.bind(target),
+      dispatchEvent: target.dispatchEvent.bind(target),
+    };
+    Object.defineProperty(navigator, "windowControlsOverlay", {
+      configurable: true,
+      get: () => wco,
+    });
+    (window as unknown as { __SET_MOCK_WCO__: (next: { visible: boolean; x?: number; y?: number; width?: number; height?: number }) => void }).__SET_MOCK_WCO__ = (next) => {
+      visible = next.visible;
+      rect = {
+        x: next.x ?? rect.x,
+        y: next.y ?? rect.y,
+        width: next.width ?? rect.width,
+        height: next.height ?? rect.height,
+      };
+      target.dispatchEvent(new Event("geometrychange"));
+    };
+  }, initial);
+}
+
+test("Desktop PWA Window Controls Overlay clears browser overlays, aligns tray height, and syncs theme-color", async ({ page }) => {
+  // Windows-style WCO: right overlay 190px (1320 - 1130), height 38px.
+  await installMockPwaWco(page, { visible: true, x: 0, y: 0, width: 1130, height: 38 });
+  await page.goto(server.url);
+  await register(page, "pwawco_win");
+
+  await expect(page.locator("html")).toHaveAttribute("data-desktop-shell", "pwa-wco");
+  await expect(page.locator("html")).toHaveAttribute("data-wco-left", "false");
+  await expect(page.locator("html")).toHaveAttribute("data-wco-right", "true");
+  // Browser renders its own caption controls in WCO mode; app must not duplicate them.
+  await expect(page.locator(".desktop-win-controls")).toHaveCount(0);
+  // Warm-grey tray theme-color matches --sidebar so browser overlay blends in.
+  await expect.poll(() => page.locator('meta[name="theme-color"]').getAttribute("content")).toBe("#f4f4f1");
+
+  await page.locator(".tabbar").getByRole("button", { name: "新建标签页" }).click();
+  await expect(page.locator(".pane-tab")).toHaveCount(1);
+
+  const tabbarBox = await page.locator(".tabbar").boundingBox();
+  const toolsBox = await page.locator(".tabbar__tools").boundingBox();
+  expect(tabbarBox).not.toBeNull();
+  expect(toolsBox).not.toBeNull();
+  expect(Math.round(tabbarBox!.height)).toBe(38);
+  expect(Math.round(toolsBox!.x + toolsBox!.width)).toBeLessThanOrEqual(1130);
+
+  // Memos view uses matching 38px tray strip above paper island.
+  await page.locator(".rail").getByRole("tab", { name: "Memos", exact: true }).click();
+  const memosIslandTop = Math.round((await page.locator(".app-main--desktop-feed .pane-island").boundingBox())!.y);
+  expect(memosIslandTop).toBe(38);
+
+  // Toggling WCO off restores normal browser shell and #ffffff theme-color.
+  await page.evaluate(() => {
+    (window as unknown as { __SET_MOCK_WCO__: (n: { visible: boolean }) => void }).__SET_MOCK_WCO__({ visible: false });
+  });
+  await expect(page.locator("html")).not.toHaveAttribute("data-desktop-shell", "pwa-wco");
+  await expect.poll(() => page.locator('meta[name="theme-color"]').getAttribute("content")).toBe("#ffffff");
+});
+
+test("macOS Desktop PWA Window Controls Overlay clears both left traffic lights and right menu overlay", async ({ page }) => {
+  await installMockPwaWco(page, { visible: true, x: 78, y: 0, width: 1162, height: 38 });
+  await page.goto(server.url);
+  await register(page, "pwawco_mac");
+
+  await expect(page.locator("html")).toHaveAttribute("data-desktop-shell", "pwa-wco");
+  await expect(page.locator("html")).toHaveAttribute("data-wco-left", "true");
+  await expect(page.locator("html")).toHaveAttribute("data-wco-right", "true");
+
+  const railPadTop = await page.locator(".rail").evaluate((el) => parseFloat(getComputedStyle(el).paddingTop));
+  expect(railPadTop).toBeGreaterThanOrEqual(38);
+
+  await page.getByRole("button", { name: "Collapse to rail" }).click();
+  const tabPadLeft = await page.locator(".workspace-pane:first-child .tabbar").evaluate((el) => parseFloat(getComputedStyle(el).paddingLeft));
+  expect(tabPadLeft).toBeGreaterThanOrEqual(34);
+
+  const toolsBox = await page.locator(".tabbar__tools").boundingBox();
+  expect(toolsBox).not.toBeNull();
+  expect(Math.round(toolsBox!.x + toolsBox!.width)).toBeLessThanOrEqual(78 + 1162);
 });

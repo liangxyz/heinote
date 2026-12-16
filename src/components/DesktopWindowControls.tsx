@@ -10,7 +10,7 @@ import {
  *  on macOS, Linux, or regular Web/PWA browsers. */
 export function DesktopWindowControls({ className = "" }: { className?: string }) {
   const shell = useDesktopShell();
-  if (!shell.active || shell.platform !== "windows") return null;
+  if (!shell.active || shell.shell !== "wails" || shell.platform !== "windows") return null;
 
   return (
     <div

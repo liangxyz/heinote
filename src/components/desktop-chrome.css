@@ -202,3 +202,81 @@ html[data-desktop-shell="wails"][data-desktop-platform="darwin"]:not([data-deskt
 html[data-desktop-shell="wails"][data-desktop-platform="darwin"]:not([data-desktop-fullscreen="true"]) .workspace-pane--fullscreen .topbar {
   padding-left: calc(var(--desktop-mac-lights-w) + 8px);
 }
+
+/* ============================================================================
+   Desktop PWA Window Controls Overlay (WCO)
+   Drives native Chromium/Edge window dragging via `app-region` and clears the
+   live browser overlay insets (`--wco-left`, `--wco-right`, `--wco-height`).
+   ========================================================================== */
+html[data-desktop-shell="pwa-wco"] {
+  --desktop-tray-h: var(--wco-height, 36px);
+}
+
+html[data-desktop-shell="pwa-wco"] [data-window-drag="true"] {
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+
+html[data-desktop-shell="pwa-wco"] [data-window-drag="true"] :is(
+  button,
+  a,
+  input,
+  textarea,
+  select,
+  [contenteditable="true"],
+  [role="button"],
+  [role="tab"],
+  [role="menuitem"],
+  [draggable="true"],
+  [data-window-no-drag]
+) {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+html[data-desktop-shell="pwa-wco"] .tabbar {
+  height: var(--desktop-tray-h);
+}
+
+html[data-desktop-shell="pwa-wco"] .tabbar__spacer {
+  min-width: 36px;
+}
+
+html[data-desktop-shell="pwa-wco"][data-wco-right="true"] .tabbar--has-win-controls {
+  padding-right: max(4px, calc(var(--wco-right, 0px) - 4px));
+}
+
+html[data-desktop-shell="pwa-wco"] .app-main.app-main--desktop-feed {
+  flex-direction: column;
+  margin: 0 8px 8px 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+html[data-desktop-shell="pwa-wco"] .admin {
+  padding-top: 0;
+}
+
+html[data-desktop-shell="pwa-wco"]:not([data-wco-left="true"]) .admin__nav {
+  padding-top: 10px;
+}
+
+html[data-desktop-shell="pwa-wco"][data-wco-left="true"] .rail {
+  padding-top: calc(var(--desktop-tray-h) + 2px);
+}
+
+html[data-desktop-shell="pwa-wco"][data-wco-left="true"] .sidebar__head--pane,
+html[data-desktop-shell="pwa-wco"][data-wco-left="true"] .admin__nav {
+  padding-top: var(--desktop-tray-h);
+}
+
+html[data-desktop-shell="pwa-wco"][data-wco-left="true"] .app-shell--railed .workspace-pane:first-child .tabbar {
+  padding-left: max(4px, calc(var(--wco-left, 0px) - var(--sidebar-rail) + 6px));
+}
+
+html[data-desktop-shell="pwa-wco"] .workspace-pane--fullscreen .topbar {
+  padding-left: max(12px, calc(var(--wco-left, 0px) + 8px));
+  padding-right: max(12px, calc(var(--wco-right, 0px) + 8px));
+}
