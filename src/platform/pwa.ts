@@ -1,6 +1,7 @@
 import type { Person, SpaceSummary } from "../core/types";
 import { ApiError } from "./http";
 import { registerServiceWorkerUpdater, reportServiceWorkerUpdate } from "./app-update";
+import { syncDesktopWindowTheme } from "./desktop-shell";
 
 export type OfflineSessionUser = Person & { siteRole: "admin" | "user" };
 
@@ -108,6 +109,7 @@ export function isStandalonePwa(): boolean {
 
 /** Keep the mobile/desktop PWA titlebar & status bar matched to the active workspace theme. */
 export function syncThemeColor(theme: "light" | "dark"): void {
+  syncDesktopWindowTheme(theme);
   if (typeof document === "undefined") return;
   const color = THEME_COLORS[theme];
   const metas = document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]');

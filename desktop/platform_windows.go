@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"unsafe"
 
+	"github.com/wailsapp/wails/v3/pkg/application"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
@@ -26,7 +27,9 @@ const (
 )
 
 var (
-	user32           = windows.NewLazySystemDLL("user32.dll")
+	dwmapi                  = windows.NewLazySystemDLL("dwmapi.dll")
+	procDwmSetWindowAttr    = dwmapi.NewProc("DwmSetWindowAttribute")
+	user32                  = windows.NewLazySystemDLL("user32.dll")
 	kernel32         = windows.NewLazySystemDLL("kernel32.dll")
 	procOpenClip     = user32.NewProc("OpenClipboard")
 	procCloseClip    = user32.NewProc("CloseClipboard")
@@ -44,6 +47,38 @@ func platformTrayIcon() []byte {
 
 func platformAppIcon() []byte {
 	return trayIconBytes
+}
+
+func applyPlatformWindowTheme(win *application.WebviewWindow, theme string) {
+	if win == nil {
+		return
+	}
+	hwnd := uintptr(win.NativeWindow())
+	if hwnd == 0 {
+		return
+	}
+	var dark uint32
+	if theme == "dark" {
+		dark = 1
+	}
+	const (
+		dwmwaUseImmersiveDarkModeBefore20H1 = 19
+		dwmwaUseImmersiveDarkMode           = 20
+	)
+	hr, _, _ := procDwmSetWindowAttr.Call(
+		hwnd,
+		dwmwaUseImmersiveDarkMode,
+		uintptr(unsafe.Pointer(&dark)),
+		unsafe.Sizeof(dark),
+	)
+	if hr != 0 {
+		_, _, _ = procDwmSetWindowAttr.Call(
+			hwnd,
+			dwmwaUseImmersiveDarkModeBefore20H1,
+			uintptr(unsafe.Pointer(&dark)),
+			unsafe.Sizeof(dark),
+		)
+	}
 }
 
 func hideConsoleWindow(cmd *exec.Cmd) {

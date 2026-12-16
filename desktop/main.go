@@ -222,14 +222,17 @@ func (a *DesktopApp) setupWindowAndMenus() {
 		MinWidth:           900,
 		MinHeight:          600,
 		Hidden:             true,
+		Frameless:          runtime.GOOS == "windows",
+		BackgroundColour:   application.NewRGB(0xf4, 0xf4, 0xf1),
 		HTML:               startupSplashHTML,
-		JS:                 externalLinkBridgeJS,
+		JS:                 currentDesktopBridgeJS(),
 		ZoomControlEnabled: true,
 		Mac: application.MacWindow{
-			TitleBar: application.MacTitleBarDefault,
+			TitleBar: application.MacTitleBarHiddenInset,
 		},
 		Windows: application.WindowsWindow{
-			Theme: application.SystemDefault,
+			Theme:                             application.SystemDefault,
+			DisableFramelessWindowDecorations: false,
 		},
 	})
 	win.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
@@ -239,14 +242,23 @@ func (a *DesktopApp) setupWindowAndMenus() {
 		e.Cancel()
 		win.Hide()
 	})
-	// Re-inject the external-link bridge after every navigation on both macOS
+	// Re-inject the desktop bridge after every navigation on both macOS
 	// (WKWebView) and Windows (WebView2), since Windows only evaluates
 	// WebviewWindowOptions.JS for inline HTML and skips it on SetURL navigations.
 	injectBridge := func(_ *application.WindowEvent) {
-		win.ExecJS(externalLinkBridgeJS)
+		win.ExecJS(currentDesktopBridgeJS())
+		a.pushWindowStateUI(win)
 	}
 	win.OnWindowEvent(events.Mac.WebViewDidFinishNavigation, injectBridge)
 	win.OnWindowEvent(events.Windows.WebViewNavigationCompleted, injectBridge)
+	syncState := func(_ *application.WindowEvent) {
+		a.syncWindowStateToWebview()
+	}
+	win.OnWindowEvent(events.Common.WindowMaximise, syncState)
+	win.OnWindowEvent(events.Common.WindowUnMaximise, syncState)
+	win.OnWindowEvent(events.Common.WindowRestore, syncState)
+	win.OnWindowEvent(events.Common.WindowFullscreen, syncState)
+	win.OnWindowEvent(events.Common.WindowUnFullscreen, syncState)
 	a.mainWindow = win
 
 	// Start the embedded server and background loops only after the native

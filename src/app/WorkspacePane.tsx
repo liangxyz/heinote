@@ -1,6 +1,7 @@
 import { Archive, Clock3, Eye, FileText, Globe, Plus, RotateCcw, Trash2, Unplug } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useState, type CSSProperties, type DragEvent, type ReactNode } from "react";
 import { FullscreenExitPill } from "../components/FullscreenExitPill";
+import { DesktopWindowControls } from "../components/DesktopWindowControls";
 import { isPurging, pageAncestry, shelvedRoot } from "../core/page-tree";
 import { pageName } from "../core/block-tree";
 import type { PaneId, PaneState } from "../core/tab-layout";
@@ -212,9 +213,12 @@ export function WorkspacePane({
           paneId={paneId}
           paneState={paneState}
           splitActive={splitActive}
+          showWindowControls={!splitActive || paneId === "right"}
           onTabDragState={(dragging) => { if (!dragging) setRightDropVisible(false); }}
         />
       ) : null}
+
+      {!mobile && fullscreen ? <DesktopWindowControls className="desktop-win-controls--floating" /> : null}
 
       <div className="pane-island">
         <LinkSurfaceContext.Provider value={linkSurface}>

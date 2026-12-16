@@ -1,0 +1,200 @@
+/* ============================================================================
+   Desktop Shell Window Chrome (Wails v3 — Option A: Zero-Titlebar Integrated Tray)
+   Scoped strictly to `html[data-desktop-shell="wails"]` so Web/PWA/Mobile stay
+   untouched.
+   ========================================================================== */
+
+:root {
+  --desktop-tray-h: 36px;
+  --desktop-mac-lights-h: 38px;
+  --desktop-mac-lights-w: 78px;
+}
+
+/* ── Windows 11 thin-line caption buttons ─────────────────────────────────── */
+.desktop-win-controls {
+  position: relative;
+  display: inline-flex;
+  height: var(--desktop-tray-h);
+  flex: none;
+  align-items: stretch;
+  margin-left: 6px;
+  user-select: none;
+}
+
+.tabbar--has-win-controls .desktop-win-controls::before {
+  position: absolute;
+  top: 50%;
+  left: -3px;
+  width: 1px;
+  height: 14px;
+  transform: translateY(-50%);
+  background: var(--hairline-strong);
+  content: "";
+  pointer-events: none;
+}
+
+.desktop-win-btn {
+  display: grid;
+  width: 46px;
+  height: 100%;
+  flex: none;
+  place-items: center;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--ink-2);
+  cursor: default;
+  transition: background var(--t-tap) var(--e-out), color var(--t-tap) var(--e-out);
+}
+
+.desktop-win-btn:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.desktop-win-btn:active {
+  background: var(--fill-active);
+}
+
+.desktop-win-btn--close:hover {
+  background: #c42b1c;
+  color: #ffffff;
+}
+
+.desktop-win-btn--close:active {
+  background: #b22619;
+  color: #ffffff;
+}
+
+.desktop-win-controls--floating {
+  position: fixed;
+  top: 0;
+  right: 0;
+  z-index: calc(var(--z-panel) + 2);
+  margin-left: 0;
+  border-bottom-left-radius: var(--r-md);
+  background: color-mix(in srgb, var(--paper) 92%, transparent);
+  backdrop-filter: blur(8px);
+  overflow: hidden;
+}
+
+/* ── Non-tabbed tray strip (Memos, Todos, Admin) ──────────────────────────── */
+.desktop-tray-strip {
+  display: flex;
+  height: var(--desktop-tray-h);
+  flex: none;
+  align-items: stretch;
+  background: transparent;
+  user-select: none;
+}
+
+.desktop-tray-strip__drag {
+  flex: 1;
+  min-width: 36px;
+}
+
+html[data-desktop-shell="wails"][data-desktop-platform="windows"] .desktop-tray-strip {
+  margin-right: -8px;
+}
+
+/* ── Fallback chrome (AuthGate / Loading / Error / OAuth) ─────────────────── */
+.desktop-fallback-chrome {
+  position: fixed;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: var(--z-panel);
+  display: flex;
+  height: var(--desktop-tray-h);
+  align-items: stretch;
+  pointer-events: none;
+  user-select: none;
+}
+
+.desktop-fallback-chrome__drag {
+  flex: 1;
+  pointer-events: auto;
+}
+
+.desktop-fallback-chrome .desktop-win-controls {
+  margin-left: 0;
+  pointer-events: auto;
+}
+
+/* ── Desktop shell TabBar integration ─────────────────────────────────────── */
+html[data-desktop-shell="wails"] .tabbar__spacer {
+  min-width: 36px;
+}
+
+/* Windows: rightmost tabbar sits flush to the top-right window corner so
+   Fitts's law holds for the Close button (especially when maximized). */
+html[data-desktop-shell="wails"][data-desktop-platform="windows"] .tabbar--has-win-controls {
+  align-items: center;
+  margin-right: -8px;
+  padding-top: 0;
+  padding-right: 0;
+}
+
+html[data-desktop-shell="wails"][data-desktop-platform="windows"] .tabbar--has-win-controls .tabbar__list {
+  align-self: flex-end;
+  padding-top: 4px;
+}
+
+html[data-desktop-shell="wails"][data-desktop-platform="windows"] .tabbar--has-win-controls .tabbar__tools {
+  margin-bottom: 0;
+}
+
+/* ── Feed views (Memos / Todos) inside desktop shell ──────────────────────── */
+html[data-desktop-shell="wails"] .app-main.app-main--desktop-feed {
+  flex-direction: column;
+  margin: 0 8px 8px 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+/* ── Admin console inside desktop shell ───────────────────────────────────── */
+.admin__stage {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+html[data-desktop-shell="wails"] .admin {
+  padding-top: 0;
+}
+
+html[data-desktop-shell="wails"][data-desktop-platform="darwin"][data-desktop-fullscreen="true"] .admin {
+  padding-top: 8px;
+}
+
+html[data-desktop-shell="wails"][data-desktop-platform="windows"] .admin__nav {
+  padding-top: 10px;
+}
+
+/* ── macOS HiddenInset traffic-light safe areas ───────────────────────────── */
+html[data-desktop-shell="wails"][data-desktop-platform="darwin"]:not([data-desktop-fullscreen="true"]) .rail {
+  padding-top: 40px;
+}
+
+html[data-desktop-shell="wails"][data-desktop-platform="darwin"]:not([data-desktop-fullscreen="true"]) .sidebar__head--pane {
+  padding-top: var(--desktop-mac-lights-h);
+}
+
+html[data-desktop-shell="wails"][data-desktop-platform="darwin"]:not([data-desktop-fullscreen="true"]) .admin__nav {
+  padding-top: var(--desktop-mac-lights-h);
+}
+
+/* When the directory sidebar is collapsed to the 46px rail, traffic lights
+   extend ~32px past the rail into the first pane's tabbar. */
+html[data-desktop-shell="wails"][data-desktop-platform="darwin"]:not([data-desktop-fullscreen="true"]) .app-shell--railed .workspace-pane:first-child .tabbar {
+  padding-left: calc(var(--desktop-mac-lights-w) - var(--sidebar-rail) + 6px);
+}
+
+/* Ensure in-app pane fullscreen clears macOS traffic lights when not in OS fullscreen. */
+html[data-desktop-shell="wails"][data-desktop-platform="darwin"]:not([data-desktop-fullscreen="true"]) .workspace-pane--fullscreen .topbar {
+  padding-left: calc(var(--desktop-mac-lights-w) + 8px);
+}

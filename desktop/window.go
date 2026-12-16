@@ -1,7 +1,9 @@
 package main
 
 import (
+	"fmt"
 	"net/url"
+	"runtime"
 	"strings"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -17,11 +19,11 @@ const startupSplashHTML = `<!doctype html>
   :root { color-scheme: light dark; }
   html, body {
     margin: 0; height: 100%; display: flex; align-items: center; justify-content: center;
-    font-family: -apple-system, BlinkMacSystemFont, "Noto Sans SC", "PingFang SC", "Segoe UI", sans-serif;
-    background: #ffffff; color: #37352f;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", "PingFang SC", sans-serif;
+    background: #f4f4f1; color: #37352f;
   }
   @media (prefers-color-scheme: dark) {
-    html, body { background: #191919; color: #e5e5e5; }
+    html, body { background: #202020; color: #e5e5e5; }
     .sub { color: #9b9a97; }
   }
   .wrap { text-align: center; user-select: none; }
@@ -29,7 +31,7 @@ const startupSplashHTML = `<!doctype html>
   .sub { margin-top: 8px; font-size: 13px; color: #787774; }
 </style>
 </head>
-<body>
+<body data-window-drag="true">
   <div class="wrap">
     <div class="title">小黑笔记</div>
     <div class="sub">正在启动本地服务…</div>
@@ -37,18 +39,70 @@ const startupSplashHTML = `<!doctype html>
 </body>
 </html>`
 
-// externalLinkBridgeJS runs inside the embedded WebView to intercept external
-// links (cross-origin, target="_blank", or mailto:) and delegate them to the
-// OS default browser via Wails RawMessageHandler so clicking a reference link
-// never navigates the HeiNote window away from the user's notes.
-const externalLinkBridgeJS = `
-(function () {
-  if (window.__HEINOTE_WAILS_BRIDGE__) return;
-  window.__HEINOTE_WAILS_BRIDGE__ = true;
-  window.__HEINOTE_DESKTOP_SHELL__ = "wails";
+type WindowControlAction struct {
+	Kind  string // "minimize", "toggle-maximize", "close", "sync-state", "theme"
+	Theme string // "light" or "dark" when Kind == "theme"
+}
 
-  function postExternal(href) {
-    var msg = "heinote:open-external:" + href;
+const windowControlPrefix = "heinote:window:"
+
+// ParseWindowControlMessage validates a window-chrome control message sent from
+// the embedded WebView to the native desktop launcher.
+func ParseWindowControlMessage(raw string) (WindowControlAction, bool) {
+	if !strings.HasPrefix(raw, windowControlPrefix) {
+		return WindowControlAction{}, false
+	}
+	rest := strings.TrimPrefix(raw, windowControlPrefix)
+	switch rest {
+	case "minimize", "toggle-maximize", "close", "sync-state":
+		return WindowControlAction{Kind: rest}, true
+	case "theme:light":
+		return WindowControlAction{Kind: "theme", Theme: "light"}, true
+	case "theme:dark":
+		return WindowControlAction{Kind: "theme", Theme: "dark"}, true
+	default:
+		return WindowControlAction{}, false
+	}
+}
+
+func desktopPlatformName(goos string) string {
+	switch goos {
+	case "windows", "darwin", "linux":
+		return goos
+	default:
+		return "other"
+	}
+}
+
+// desktopBridgeJS runs inside the embedded WebView to:
+// 1. Intercept external links (cross-origin, target="_blank", or mailto:) and
+//    open them in the OS default browser via Wails RawMessageHandler.
+// 2. Expose window.__HEINOTE_DESKTOP__ for native window controls (minimize,
+//    maximize/restore, close, theme sync, and window state subscriptions).
+// 3. Drive native window dragging and titlebar double-click on [data-window-drag]
+//    regions, plus native edge-resizing on frameless Windows windows.
+func desktopBridgeJS(goos string) string {
+	platform := desktopPlatformName(goos)
+	return fmt.Sprintf(`
+(function () {
+  var PLATFORM = %q;
+  var root = document.documentElement;
+  if (root) {
+    root.dataset.desktopShell = "wails";
+    root.dataset.desktopPlatform = PLATFORM;
+  }
+  window.__HEINOTE_DESKTOP_SHELL__ = "wails";
+  window.__HEINOTE_DESKTOP_PLATFORM__ = PLATFORM;
+
+  if (window.__HEINOTE_WAILS_BRIDGE__) {
+    if (window.__HEINOTE_DESKTOP__ && typeof window.__HEINOTE_DESKTOP__.requestState === "function") {
+      window.__HEINOTE_DESKTOP__.requestState();
+    }
+    return;
+  }
+  window.__HEINOTE_WAILS_BRIDGE__ = true;
+
+  function postNative(msg) {
     try {
       if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.external) {
         window.webkit.messageHandlers.external.postMessage(msg);
@@ -60,6 +114,85 @@ const externalLinkBridgeJS = `
       }
     } catch (_) {}
     return false;
+  }
+
+  var state = { maximized: false, fullscreen: false };
+  var listeners = [];
+  var activeResizeEdge = "";
+  var savedCursor = "";
+
+  function applyStateAttrs() {
+    var el = document.documentElement;
+    if (!el) return;
+    el.dataset.desktopShell = "wails";
+    el.dataset.desktopPlatform = PLATFORM;
+    el.dataset.desktopMaximized = state.maximized ? "true" : "false";
+    el.dataset.desktopFullscreen = state.fullscreen ? "true" : "false";
+  }
+
+  function clearResizeCursor() {
+    if (!activeResizeEdge) return;
+    activeResizeEdge = "";
+    if (document.documentElement) {
+      document.documentElement.style.cursor = savedCursor;
+    }
+    savedCursor = "";
+  }
+
+  function setState(next) {
+    if (!next || typeof next !== "object") return;
+    var nextMax = Boolean(next.maximized);
+    var nextFull = Boolean(next.fullscreen);
+    var changed = nextMax !== state.maximized || nextFull !== state.fullscreen;
+    state = { maximized: nextMax, fullscreen: nextFull };
+    applyStateAttrs();
+    if (nextMax || nextFull) clearResizeCursor();
+    if (!changed) return;
+    var snapshot = { maximized: state.maximized, fullscreen: state.fullscreen };
+    for (var i = 0; i < listeners.length; i++) {
+      try { listeners[i](snapshot); } catch (_) {}
+    }
+  }
+
+  applyStateAttrs();
+
+  window.__HEINOTE_DESKTOP__ = {
+    shell: "wails",
+    platform: PLATFORM,
+    getState: function () { return { maximized: state.maximized, fullscreen: state.fullscreen }; },
+    setState: setState,
+    subscribe: function (fn) {
+      if (typeof fn !== "function") return function () {};
+      listeners.push(fn);
+      return function () {
+        var idx = listeners.indexOf(fn);
+        if (idx >= 0) listeners.splice(idx, 1);
+      };
+    },
+    minimize: function () { return postNative("heinote:window:minimize"); },
+    toggleMaximize: function () { return postNative("heinote:window:toggle-maximize"); },
+    close: function () { return postNative("heinote:window:close"); },
+    setTheme: function (theme) {
+      if (theme !== "light" && theme !== "dark") return false;
+      return postNative("heinote:window:theme:" + theme);
+    },
+    requestState: function () { return postNative("heinote:window:sync-state"); },
+    startDrag: function () { return postNative("wails:drag"); },
+    toggleTitlebarDoubleClick: function () { return postNative("wails:drag:doubleclick"); }
+  };
+
+  // Sync current theme if already resolved before the bridge injected.
+  if (root && (root.dataset.theme === "light" || root.dataset.theme === "dark")) {
+    window.__HEINOTE_DESKTOP__.setTheme(root.dataset.theme);
+  }
+  window.__HEINOTE_DESKTOP__.requestState();
+  try {
+    window.dispatchEvent(new CustomEvent("heinote:desktop-bridge-ready"));
+  } catch (_) {}
+
+  // ── External link interception ────────────────────────────────────────────
+  function postExternal(href) {
+    return postNative("heinote:open-external:" + href);
   }
 
   function resolveExternalHref(rawHref, targetAttr) {
@@ -110,8 +243,133 @@ const externalLinkBridgeJS = `
     }
     return typeof nativeOpen === "function" ? nativeOpen.call(window, url, target, features) : null;
   };
+
+  // ── Unified window drag, titlebar double-click & Windows edge resize ──────
+  var NO_DRAG_SELECTOR = 'button, a, input, textarea, select, [contenteditable="true"], [role="button"], [role="tab"], [role="menuitem"], [draggable="true"], [data-window-no-drag]';
+  var RESIZE_CURSORS = {
+    "se-resize": "nwse-resize",
+    "sw-resize": "nesw-resize",
+    "nw-resize": "nwse-resize",
+    "ne-resize": "nesw-resize",
+    "w-resize": "ew-resize",
+    "e-resize": "ew-resize",
+    "n-resize": "ns-resize",
+    "s-resize": "ns-resize"
+  };
+
+  function isDragTarget(target) {
+    if (!target || target.nodeType !== 1) return false;
+    var el = target;
+    if (!el.closest("[data-window-drag]")) return false;
+    if (el.closest(NO_DRAG_SELECTOR)) return false;
+    return true;
+  }
+
+  function detectWindowsResizeEdge(e) {
+    if (PLATFORM !== "windows" || state.maximized || state.fullscreen) return "";
+    var w = window.innerWidth;
+    var h = window.innerHeight;
+    if (!w || !h) return "";
+    var edge = 5;
+    var corner = 14;
+    var x = e.clientX;
+    var y = e.clientY;
+    var nearL = x < edge;
+    var nearR = x >= w - edge;
+    var nearT = y < edge;
+    var nearB = y >= h - edge;
+    if (!nearL && !nearR && !nearT && !nearB) return "";
+    var corL = x < corner;
+    var corR = x >= w - corner;
+    var corT = y < corner;
+    var corB = y >= h - corner;
+    if (corL && corT) return "nw-resize";
+    if (corR && corT) return "ne-resize";
+    if (corL && corB) return "sw-resize";
+    if (corR && corB) return "se-resize";
+    if (nearT) return "n-resize";
+    if (nearB) return "s-resize";
+    if (nearL) return "w-resize";
+    if (nearR) return "e-resize";
+    return "";
+  }
+
+  var dragArmed = false;
+  var dragDownX = 0;
+  var dragDownY = 0;
+
+  window.addEventListener("mousedown", function (e) {
+    if (e.button !== 0) {
+      dragArmed = false;
+      return;
+    }
+    if (PLATFORM === "windows" && !state.maximized && !state.fullscreen) {
+      var edge = detectWindowsResizeEdge(e);
+      if (edge) {
+        dragArmed = false;
+        e.preventDefault();
+        e.stopPropagation();
+        postNative("wails:resize:" + edge);
+        return;
+      }
+    }
+    if (e.detail === 1 && isDragTarget(e.target)) {
+      dragArmed = true;
+      dragDownX = e.clientX;
+      dragDownY = e.clientY;
+    } else {
+      dragArmed = false;
+    }
+  }, true);
+
+  window.addEventListener("mousemove", function (e) {
+    if (dragArmed) {
+      if (!(e.buttons & 1)) {
+        dragArmed = false;
+      } else if (Math.abs(e.clientX - dragDownX) >= 2 || Math.abs(e.clientY - dragDownY) >= 2) {
+        dragArmed = false;
+        postNative("wails:drag");
+        return;
+      }
+    }
+    if (PLATFORM === "windows") {
+      if (e.buttons) {
+        clearResizeCursor();
+        return;
+      }
+      var edge = detectWindowsResizeEdge(e);
+      if (edge) {
+        if (!activeResizeEdge && document.documentElement) {
+          savedCursor = document.documentElement.style.cursor || "";
+        }
+        activeResizeEdge = edge;
+        if (document.documentElement) {
+          document.documentElement.style.cursor = RESIZE_CURSORS[edge] || "";
+        }
+      } else {
+        clearResizeCursor();
+      }
+    }
+  }, true);
+
+  window.addEventListener("mouseup", function () {
+    dragArmed = false;
+  }, true);
+
+  window.addEventListener("blur", function () {
+    dragArmed = false;
+    clearResizeCursor();
+  });
+
+  window.addEventListener("dblclick", function (e) {
+    if (e.defaultPrevented || e.button !== 0) return;
+    if (!isDragTarget(e.target)) return;
+    dragArmed = false;
+    postNative("wails:drag:doubleclick");
+  }, true);
 })();
-`
+`, platform)
+}
 
 func originMatchesAny(rawOrigin string, candidates ...string) bool {
 	trimmed := strings.TrimSpace(rawOrigin)
@@ -139,14 +397,9 @@ func originMatchesAny(rawOrigin string, candidates ...string) bool {
 	return false
 }
 
-func (a *DesktopApp) handleWebviewRawMessage(_ application.Window, message string, originInfo *application.OriginInfo) {
-	target, ok := ParseExternalLinkMessage(message)
-	if !ok {
-		return
-	}
+func (a *DesktopApp) handleWebviewRawMessage(win application.Window, message string, originInfo *application.OriginInfo) {
 	if originInfo != nil {
 		if !originInfo.IsMainFrame && originInfo.TopOrigin != "" {
-			// Still verify top-level origin belongs to our local HeiNote instance.
 			if !a.isLocalAppOrigin(originInfo.TopOrigin) {
 				return
 			}
@@ -154,7 +407,94 @@ func (a *DesktopApp) handleWebviewRawMessage(_ application.Window, message strin
 			return
 		}
 	}
-	_ = OpenExternalURL(target)
+
+	if target, ok := ParseExternalLinkMessage(message); ok {
+		_ = OpenExternalURL(target)
+		return
+	}
+
+	// Only accept window control commands from the main frame.
+	if originInfo != nil && !originInfo.IsMainFrame {
+		return
+	}
+	action, ok := ParseWindowControlMessage(message)
+	if !ok {
+		return
+	}
+
+	a.mu.Lock()
+	mainWin := a.mainWindow
+	a.mu.Unlock()
+	if mainWin == nil {
+		return
+	}
+	if win != nil && win.Name() != "" && win.Name() != mainWin.Name() {
+		return
+	}
+
+	switch action.Kind {
+	case "minimize":
+		a.onUIThread(func() {
+			mainWin.Minimise()
+		})
+	case "toggle-maximize":
+		a.onUIThread(func() {
+			mainWin.ToggleMaximise()
+			a.pushWindowStateUI(mainWin)
+		})
+	case "close":
+		a.onUIThread(func() {
+			mainWin.Close()
+		})
+	case "theme":
+		a.applyWindowTheme(action.Theme)
+	case "sync-state":
+		a.syncWindowStateToWebview()
+	}
+}
+
+func (a *DesktopApp) applyWindowTheme(theme string) {
+	a.mu.Lock()
+	win := a.mainWindow
+	a.mu.Unlock()
+	if win == nil {
+		return
+	}
+	var bg application.RGBA
+	if theme == "dark" {
+		bg = application.NewRGB(0x20, 0x20, 0x20)
+	} else {
+		bg = application.NewRGB(0xf4, 0xf4, 0xf1)
+	}
+	a.onUIThread(func() {
+		win.SetBackgroundColour(bg)
+		applyPlatformWindowTheme(win, theme)
+	})
+}
+
+func (a *DesktopApp) pushWindowStateUI(win *application.WebviewWindow) {
+	if win == nil {
+		return
+	}
+	maximized := win.IsMaximised()
+	fullscreen := win.IsFullscreen()
+	win.ExecJS(fmt.Sprintf(
+		"window.__HEINOTE_DESKTOP__&&window.__HEINOTE_DESKTOP__.setState&&window.__HEINOTE_DESKTOP__.setState({maximized:%t,fullscreen:%t});",
+		maximized,
+		fullscreen,
+	))
+}
+
+func (a *DesktopApp) syncWindowStateToWebview() {
+	a.mu.Lock()
+	win := a.mainWindow
+	a.mu.Unlock()
+	if win == nil {
+		return
+	}
+	a.onUIThread(func() {
+		a.pushWindowStateUI(win)
+	})
 }
 
 func (a *DesktopApp) isLocalAppOrigin(rawOrigin string) bool {
@@ -178,6 +518,7 @@ func (a *DesktopApp) showAndFocusWindow() {
 		}
 		win.Show()
 		win.Focus()
+		a.pushWindowStateUI(win)
 	})
 }
 
@@ -198,4 +539,8 @@ func (a *DesktopApp) navigateMainWindow(targetURL, origin string) {
 		win.Show()
 		win.Focus()
 	})
+}
+
+func currentDesktopBridgeJS() string {
+	return desktopBridgeJS(runtime.GOOS)
 }

@@ -1646,7 +1646,7 @@ export function Sidebar() {
           </div>
         </div>
       ) : (
-        <div className="sidebar__head sidebar__head--pane">
+        <div className="sidebar__head sidebar__head--pane" data-window-drag="true">
           <SpaceSwitcher header placement="bottom-start" onSwitch={afterNavigate} />
           <Tooltip label="Collapse to rail" hint="⌘\">
             <button
@@ -2046,7 +2046,7 @@ export function Sidebar() {
   return (
     <>
       {!mobile ? (
-        <nav className={`rail ${railed ? "rail--collapsed" : ""}`} aria-label="HeiNote navigation">
+        <nav className={`rail ${railed ? "rail--collapsed" : ""}`} aria-label="HeiNote navigation" data-window-drag="true">
           <div className="rail__group rail__group--verbs">
             <Tooltip label={writable ? "新建页面或数据库" : "当前空间只读"} placement="right-start">
               <button

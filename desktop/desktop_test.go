@@ -154,6 +154,42 @@ func TestResolveExternalURLCommandAndLinkMessageValidation(t *testing.T) {
 	}
 }
 
+func TestParseWindowControlMessageAndBridgeJS(t *testing.T) {
+	cases := []struct {
+		raw       string
+		wantOK    bool
+		wantKind  string
+		wantTheme string
+	}{
+		{"heinote:window:minimize", true, "minimize", ""},
+		{"heinote:window:toggle-maximize", true, "toggle-maximize", ""},
+		{"heinote:window:close", true, "close", ""},
+		{"heinote:window:sync-state", true, "sync-state", ""},
+		{"heinote:window:theme:light", true, "theme", "light"},
+		{"heinote:window:theme:dark", true, "theme", "dark"},
+		{"heinote:window:theme:purple", false, "", ""},
+		{"heinote:window:exec:rm", false, "", ""},
+		{"heinote:window:", false, "", ""},
+		{"wails:drag", false, "", ""},
+	}
+	for _, tc := range cases {
+		got, ok := ParseWindowControlMessage(tc.raw)
+		if ok != tc.wantOK || got.Kind != tc.wantKind || got.Theme != tc.wantTheme {
+			t.Fatalf("ParseWindowControlMessage(%q) = (%+v, %v), want (%s/%s, %v)",
+				tc.raw, got, ok, tc.wantKind, tc.wantTheme, tc.wantOK)
+		}
+	}
+
+	winJS := desktopBridgeJS("windows")
+	if !containsSubstring(winJS, `var PLATFORM = "windows"`) || !containsSubstring(winJS, `wails:resize:`) {
+		t.Fatalf("expected windows platform and resize hook in desktopBridgeJS")
+	}
+	macJS := desktopBridgeJS("darwin")
+	if !containsSubstring(macJS, `var PLATFORM = "darwin"`) || !containsSubstring(macJS, `wails:drag:doubleclick`) {
+		t.Fatalf("expected darwin platform and doubleclick hook in desktopBridgeJS")
+	}
+}
+
 func TestSingleInstanceActivatesFirstInstance(t *testing.T) {
 	dir := t.TempDir()
 	var activated atomic.Int32

@@ -2,6 +2,8 @@ import { AlertTriangle, ArrowLeft, BarChart3, BookMarked, CheckCircle2, Database
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLayer } from "../../components/layer-stack";
 import { ProfileAvatar, personName } from "../../components/ProfileAvatar";
+import { DesktopTrayStrip } from "../../components/DesktopWindowControls";
+import { useFold } from "../../hooks/useFold";
 import { useUi } from "../../app/ui-context";
 import { useSession } from "../account/AuthGate";
 import { errorMessage } from "../account/api";
@@ -32,6 +34,7 @@ const TAB_GROUPS: readonly ("运营" | "系统")[] = ["运营", "系统"];
 export function AdminConsole({ onClose }: { onClose(): void }) {
   const { user } = useSession();
   const { toast } = useUi();
+  const mobile = useFold();
   const [tab, setTab] = useState<Tab>("overview");
   const [selectedUser, setSelectedUser] = useState<string | null>(null);
   const [selectedTeam, setSelectedTeam] = useState<string | null>(null);
@@ -83,7 +86,7 @@ export function AdminConsole({ onClose }: { onClose(): void }) {
 
   return (
     <div className="admin" ref={root} tabIndex={-1} data-detail={detail ? "1" : undefined} aria-busy={busy || undefined}>
-      <aside className="admin__nav">
+      <aside className="admin__nav" data-window-drag="true">
         <header className="admin__top">
           <button type="button" className="btn admin__back" onClick={onClose}><ArrowLeft size={15} />返回笔记</button>
           <span className="admin__who admin__who--mobile">{user ? `管理员 · ${personName(user)}` : ""}</span>
@@ -128,7 +131,9 @@ export function AdminConsole({ onClose }: { onClose(): void }) {
         ) : null}
       </aside>
 
-      <div className="admin__island">
+      <div className="admin__stage">
+        {!mobile ? <DesktopTrayStrip /> : null}
+        <div className="admin__island">
         <header className="admin__header">
           <div>
             <h1>{activeMeta.label}</h1>
@@ -166,6 +171,7 @@ export function AdminConsole({ onClose }: { onClose(): void }) {
           {tab === "backups" ? <BackupsPanel /> : null}
           {tab === "about" ? <AboutPanel /> : null}
         </main>
+        </div>
       </div>
 
       {confirm ? (

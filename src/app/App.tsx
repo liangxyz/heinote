@@ -28,6 +28,8 @@ import { linkedPageId } from "../features/editor/mentions";
 import { usePage, useWorkspaceState, useWorkspaceStore } from "./workspace-store";
 import { WorkspacePane } from "./WorkspacePane";
 import { consumePendingShare } from "../platform/pwa";
+import { useClaimDesktopChrome, useDesktopShell } from "../platform/desktop-shell";
+import { DesktopTrayStrip } from "../components/DesktopWindowControls";
 import { resolveIncomingAppRoute } from "../core/deep-link";
 import { useJoinRequestNotifications } from "../features/share/useJoinRequests";
 import { subscribeAuthRequests, subscribeDesktopNavigate } from "../collaboration/client";
@@ -672,6 +674,9 @@ export function App() {
   const inMemos = !activeSpace?.knowledgeBase && preferences.sidebar_view === "memos" && !graphOpen && !adminOpen;
   const inTodos = !activeSpace?.knowledgeBase && preferences.sidebar_view === "todos" && !graphOpen && !adminOpen;
   const inPersonalFeed = inMemos || inTodos;
+  const desktopShell = useDesktopShell();
+  const desktopFeedShell = !mobile && inPersonalFeed && desktopShell.active && !(desktopShell.platform === "darwin" && desktopShell.fullscreen);
+  useClaimDesktopChrome(!mobile && !loading && !error);
 
   /* Per-pane in-app Back/Forward navigation:
      - macOS: ⌘[ / ⌘] (leaves Option+←/→ free for word cursor navigation)
@@ -811,26 +816,28 @@ export function App() {
       style={{ ["--sidebar-w" as string]: `${preferences.sidebar_width}px`, ["--peek-w" as string]: `${peek.width}px` }}
     >
       <Sidebar />
-      <div ref={mainContainerRef} className={`app-main ${!mobile && !inPersonalFeed ? "app-main--tabbed" : ""} ${!mobile && inPersonalFeed ? "app-main--feed" : ""}`}>
-        {inMemos ? (
-          <>
-            <div className="pane-island__body">
-              <Suspense fallback={<div className="page-loading" aria-busy="true"><span className="page-loading__line" /><span className="page-loading__line" /><span className="page-loading__line" /></div>}>
-                <MemoStream onSurfaceRef={setSurfaceEl} />
-              </Suspense>
-            </div>
-            {dockedSidePeek}
-          </>
-        ) : inTodos ? (
-          <>
-            <div className="pane-island__body">
-              <Suspense fallback={<div className="page-loading" aria-busy="true"><span className="page-loading__line" /><span className="page-loading__line" /><span className="page-loading__line" /></div>}>
-                <TodoWorkspace onSurfaceRef={setSurfaceEl} />
-              </Suspense>
-            </div>
-            {dockedSidePeek}
-          </>
-        ) : splitVisible ? (
+      <div
+        ref={mainContainerRef}
+        className={`app-main ${!mobile && !inPersonalFeed ? "app-main--tabbed" : ""} ${!mobile && inPersonalFeed ? (desktopFeedShell ? "app-main--desktop-feed" : "app-main--feed") : ""}`}
+      >
+        {inPersonalFeed ? (() => {
+          const feedContent = (
+            <>
+              <div className="pane-island__body">
+                <Suspense fallback={<div className="page-loading" aria-busy="true"><span className="page-loading__line" /><span className="page-loading__line" /><span className="page-loading__line" /></div>}>
+                  {inMemos ? <MemoStream onSurfaceRef={setSurfaceEl} /> : <TodoWorkspace onSurfaceRef={setSurfaceEl} />}
+                </Suspense>
+              </div>
+              {dockedSidePeek}
+            </>
+          );
+          return desktopFeedShell ? (
+            <>
+              <DesktopTrayStrip />
+              <div className="pane-island">{feedContent}</div>
+            </>
+          ) : feedContent;
+        })() : splitVisible ? (
           <>
             <WorkspacePane
               paneId="left"

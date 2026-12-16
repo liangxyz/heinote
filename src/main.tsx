@@ -2,6 +2,7 @@ import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { NotebookPen } from "lucide-react";
 import { ErrorBoundary } from "./app/ErrorBoundary";
+import { DesktopFallbackChrome } from "./components/DesktopWindowControls";
 import {
   initPwaInstallListeners,
   installStandaloneExternalLinkHandler,
@@ -9,6 +10,7 @@ import {
 } from "./platform/pwa";
 import "./styles/index.css";
 import "./styles/standalone.css";
+import "./components/desktop-chrome.css";
 
 initPwaInstallListeners();
 installStandaloneExternalLinkHandler();
@@ -34,6 +36,7 @@ const loadingScreen = (
    an error in the workspace itself: Try again opens it afresh. */
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
+    <DesktopFallbackChrome />
     <ErrorBoundary>
       {isRemoteMountLanding ? (
         <Suspense fallback={loadingScreen}><RemoteMountLanding /></Suspense>

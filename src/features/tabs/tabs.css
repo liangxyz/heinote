@@ -20,11 +20,17 @@
 .tabbar__list {
   display: flex;
   min-width: 0;
-  flex: 1;
+  flex: 0 1 auto;
   align-items: center;
   gap: 2px;
   overflow-x: auto;
   scrollbar-width: none;
+}
+
+.tabbar__spacer {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
 }
 
 .tabbar__list::-webkit-scrollbar {

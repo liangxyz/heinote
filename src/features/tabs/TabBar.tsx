@@ -2,6 +2,7 @@ import "./tabs.css";
 import { ArrowLeftRight, Columns2, Pin, PinOff, Plus, X } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { MenuDivider, MenuItem, MenuList } from "../../components/Menu";
+import { DesktopWindowControls } from "../../components/DesktopWindowControls";
 import { Popover } from "../../components/Popover";
 import { Tooltip } from "../../components/Tooltip";
 import { pointRect, type AnchorRect } from "../../hooks/useAnchoredPosition";
@@ -42,11 +43,13 @@ export function TabBar({
   paneId,
   paneState,
   splitActive,
+  showWindowControls = false,
   onTabDragState,
 }: {
   paneId: PaneId;
   paneState: PaneState;
   splitActive: boolean;
+  showWindowControls?: boolean;
   onTabDragState?(dragging: DraggedTab | null): void;
 }) {
   const {
@@ -245,7 +248,11 @@ export function TabBar({
   const otherPane: PaneId = paneId === "left" ? "right" : "left";
 
   return (
-    <div className="tabbar" data-pane-id={paneId}>
+    <div
+      className={`tabbar ${showWindowControls ? "tabbar--has-win-controls" : ""}`}
+      data-pane-id={paneId}
+      data-window-drag="true"
+    >
       <div
         ref={listRef}
         className="tabbar__list"
@@ -276,6 +283,8 @@ export function TabBar({
         {normalTabs.map((tab, index) => renderTab(tab, pinnedTabs.length + index))}
       </div>
 
+      <div className="tabbar__spacer" aria-hidden="true" />
+
       <div className="tabbar__tools">
         <Tooltip label="新建标签页">
           <button
@@ -299,6 +308,8 @@ export function TabBar({
           </button>
         </Tooltip>
       </div>
+
+      {showWindowControls ? <DesktopWindowControls /> : null}
 
       <Popover
         open={Boolean(contextMenu)}

@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"strings"
 	"syscall"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 //go:embed assets/tray.png
@@ -20,6 +22,8 @@ func platformTrayIcon() []byte {
 func platformAppIcon() []byte {
 	return trayIconBytes
 }
+
+func applyPlatformWindowTheme(_ *application.WebviewWindow, _ string) {}
 
 func hideConsoleWindow(_ *exec.Cmd) {}
 
