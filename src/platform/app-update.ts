@@ -71,7 +71,9 @@ let adoptNextVersionIntoDismiss = false;
 let swUpdatedForKey: string | null = null;
 let lastCheckedAt = 0;
 let lastSwCheckedAt = 0;
-let inFlightCheck: Promise<boolean> | null = null;
+type VersionCheckOutcome = "changed" | "current" | "unknown";
+let inFlightCheck: Promise<VersionCheckOutcome> | null = null;
+let silentlyActivatedWorkers = new WeakSet<ServiceWorker>();
 
 let monitorRefs = 0;
 let stopMonitorListeners: (() => void) | null = null;
@@ -230,6 +232,22 @@ export function reportDesktopUpdate(info: DesktopUpdatePayload | null | undefine
   return false;
 }
 
+function activateWaitingServiceWorkerSilently(registration?: ServiceWorkerRegistration | null): void {
+  const reg = registration ?? waitingRegistration;
+  if (!reg) return;
+  if (waitingRegistration === reg) {
+    waitingRegistration = null;
+  }
+  const waiting = reg.waiting ?? null;
+  if (!waiting || silentlyActivatedWorkers.has(waiting)) return;
+  silentlyActivatedWorkers.add(waiting);
+  try {
+    waiting.postMessage({ type: "SKIP_WAITING" });
+  } catch {
+    // Ignore errors if the waiting worker already transitioned.
+  }
+}
+
 export function reportServiceWorkerUpdate(registration: ServiceWorkerRegistration): void {
   waitingRegistration = registration;
   const waiting = registration.waiting ?? null;
@@ -240,15 +258,49 @@ export function reportServiceWorkerUpdate(registration: ServiceWorkerRegistratio
     return;
   }
 
-  updateState({
-    available: true,
-    dismissed: false,
-    source: currentState.source ?? "sw",
-  });
-
-  if (!currentState.latestVersion) {
-    void checkForAppUpdate({ force: true });
+  // If a real server/chunk update is already surfaced, keep it as-is; the waiting
+  // SW will be activated when the user confirms reload.
+  if (currentState.available && currentState.source && currentState.source !== "sw" && currentState.source !== "desktop") {
+    if (!currentState.latestVersion) {
+      void checkForAppUpdate({ force: true });
+    }
+    return;
   }
+
+  // Verify against /api/version before surfacing a bare SW-only prompt:
+  // after a deployment, a network-first navigation already loads the latest HTML
+  // while the previous SW still controls the tab, causing the new SW to enter
+  // `waiting` even though the page is already up to date.
+  const canVerifyWithServer =
+    typeof fetch === "function"
+    && (typeof navigator === "undefined" || navigator.onLine !== false);
+
+  if (!canVerifyWithServer) {
+    updateState({
+      available: true,
+      dismissed: false,
+      source: currentState.source ?? "sw",
+    });
+    return;
+  }
+
+  void runVersionCheck({ force: true }).then((outcome) => {
+    if (waitingRegistration !== registration) return;
+    if (outcome === "changed") return;
+    if (outcome === "current") {
+      activateWaitingServiceWorkerSilently(registration);
+      return;
+    }
+    // Verification failed (offline / transient error / dev / no baseline):
+    // fall back to surfacing the waiting SW so it isn't silently stuck.
+    if (waiting && dismissedSwWorker === waiting) return;
+    if (currentState.available && currentState.source && currentState.source !== "sw") return;
+    updateState({
+      available: true,
+      dismissed: false,
+      source: currentState.source ?? "sw",
+    });
+  });
 }
 
 export function reportStaleChunk(): void {
@@ -263,13 +315,13 @@ export function reportStaleChunk(): void {
   void checkForAppUpdate({ force: true });
 }
 
-export async function checkForAppUpdate(options?: { force?: boolean; checkSw?: boolean }): Promise<boolean> {
-  if (typeof fetch !== "function") return false;
-  if (typeof navigator !== "undefined" && navigator.onLine === false) return false;
+async function runVersionCheck(options?: { force?: boolean; checkSw?: boolean }): Promise<VersionCheckOutcome> {
+  if (typeof fetch !== "function") return "unknown";
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return "unknown";
 
   const now = Date.now();
   if (!options?.force && lastCheckedAt > 0 && now - lastCheckedAt < MIN_CHECK_INTERVAL_MS) {
-    return false;
+    return "unknown";
   }
 
   if (options?.checkSw && swUpdater && (options.force || now - lastSwCheckedAt >= SW_CHECK_INTERVAL_MS)) {
@@ -279,7 +331,7 @@ export async function checkForAppUpdate(options?: { force?: boolean; checkSw?: b
 
   if (inFlightCheck) return inFlightCheck;
 
-  inFlightCheck = (async () => {
+  inFlightCheck = (async (): Promise<VersionCheckOutcome> => {
     try {
       const response = await fetch("/api/version", {
         cache: "no-store",
@@ -287,20 +339,41 @@ export async function checkForAppUpdate(options?: { force?: boolean; checkSw?: b
         headers: { Accept: "application/json" },
       });
       lastCheckedAt = Date.now();
-      if (!response.ok) return false;
+      if (!response.ok) return "unknown";
       const payload = (await response.json()) as {
         version?: unknown;
         buildId?: unknown;
         desktopUpdate?: DesktopUpdatePayload;
       };
+      const nextVersion = typeof payload?.version === "string" ? payload.version.trim() : "";
+      const nextBuildId = typeof payload?.buildId === "string" ? payload.buildId.trim() : "";
+      const hadBaseline = Boolean(currentState.currentVersion || currentState.currentBuildId);
       const serverChanged = reportServerVersion({
-        version: typeof payload?.version === "string" ? payload.version : "",
-        buildId: typeof payload?.buildId === "string" ? payload.buildId : "",
+        version: nextVersion,
+        buildId: nextBuildId,
       });
-      if (serverChanged) return true;
-      return reportDesktopUpdate(payload?.desktopUpdate);
+      if (serverChanged) return "changed";
+      const desktopChanged = reportDesktopUpdate(payload?.desktopUpdate);
+      if (desktopChanged) return "changed";
+      if (hadBaseline && nextBuildId !== "dev" && (nextVersion || nextBuildId)) {
+        if (currentState.source === "sw") {
+          updateState({
+            available: false,
+            dismissed: false,
+            latestVersion: "",
+            latestBuildId: "",
+            source: null,
+            desktopMode: null,
+            desktopStaged: false,
+            desktopState: "",
+          });
+          activateWaitingServiceWorkerSilently();
+        }
+        return "current";
+      }
+      return "unknown";
     } catch {
-      return false;
+      return "unknown";
     } finally {
       inFlightCheck = null;
       adoptNextVersionIntoDismiss = false;
@@ -308,6 +381,10 @@ export async function checkForAppUpdate(options?: { force?: boolean; checkSw?: b
   })();
 
   return inFlightCheck;
+}
+
+export async function checkForAppUpdate(options?: { force?: boolean; checkSw?: boolean }): Promise<boolean> {
+  return (await runVersionCheck(options)) === "changed";
 }
 
 export function dismissAppUpdate(): void {
@@ -538,6 +615,7 @@ export function __resetAppUpdateForTests(initial?: { version?: string; buildId?:
   lastCheckedAt = 0;
   lastSwCheckedAt = 0;
   inFlightCheck = null;
+  silentlyActivatedWorkers = new WeakSet<ServiceWorker>();
   desktopFollowUpDone = false;
   currentState = buildInitialState(initial);
 }

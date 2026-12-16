@@ -168,17 +168,94 @@ describe("platform/app-update", () => {
     });
   });
 
-  it("suppresses in-flight /api/version adoption when an SW-only prompt is dismissed immediately", async () => {
-    let resolveFetch!: (value: unknown) => void;
-    const fetchMock = vi.fn().mockImplementation(
-      () => new Promise((resolve) => { resolveFetch = resolve; }),
-    );
+  it("silently activates a waiting SW without prompting when /api/version matches the loaded page", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ version: "0.1.68", buildId: "build-aaa111" }),
+    });
     vi.stubGlobal("fetch", fetchMock);
 
-    const waitingWorker = { postMessage: vi.fn() } as unknown as ServiceWorker;
+    const postMessage = vi.fn();
+    const waitingWorker = { postMessage } as unknown as ServiceWorker;
     reportServiceWorkerUpdate({ waiting: waitingWorker } as unknown as ServiceWorkerRegistration);
-    expect(getAppUpdateState()).toMatchObject({ available: true, dismissed: false, source: "sw" });
 
+    // Must not flash an unverified SW-only prompt while /api/version is in flight
+    expect(getAppUpdateState().available).toBe(false);
+
+    await vi.waitFor(() => {
+      expect(postMessage).toHaveBeenCalledWith({ type: "SKIP_WAITING" });
+    });
+    expect(postMessage).toHaveBeenCalledTimes(1);
+    expect(getAppUpdateState()).toMatchObject({
+      available: false,
+      dismissed: false,
+      source: null,
+      latestVersion: "",
+    });
+    expect(reloadSpy).not.toHaveBeenCalled();
+  });
+
+  it("verifies waiting SW against /api/version and surfaces versioned server update directly", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ version: "0.1.69", buildId: "build-bbb222" }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const postMessage = vi.fn();
+    const waitingWorker = { postMessage } as unknown as ServiceWorker;
+    reportServiceWorkerUpdate({ waiting: waitingWorker } as unknown as ServiceWorkerRegistration);
+    expect(getAppUpdateState().available).toBe(false);
+
+    await vi.waitFor(() => {
+      expect(getAppUpdateState()).toMatchObject({
+        available: true,
+        dismissed: false,
+        source: "server",
+        latestVersion: "0.1.69",
+        latestBuildId: "build-bbb222",
+      });
+    });
+    expect(postMessage).not.toHaveBeenCalled();
+  });
+
+  it("falls back to SW-only prompt when verification fails, clears it once current, and suppresses dismissal adoption", async () => {
+    const fetchMock = vi.fn().mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const postMessage = vi.fn();
+    const waitingWorker = { postMessage } as unknown as ServiceWorker;
+    reportServiceWorkerUpdate({ waiting: waitingWorker } as unknown as ServiceWorkerRegistration);
+
+    await vi.waitFor(() => {
+      expect(getAppUpdateState()).toMatchObject({ available: true, dismissed: false, source: "sw" });
+    });
+
+    // When /api/version later confirms the page is already current, clear stale SW prompt & silently activate
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ version: "0.1.68", buildId: "build-aaa111" }),
+    });
+    await expect(checkForAppUpdate({ force: true })).resolves.toBe(false);
+    expect(getAppUpdateState()).toMatchObject({ available: false, source: null });
+    expect(postMessage).toHaveBeenCalledWith({ type: "SKIP_WAITING" });
+
+    // If an offline SW-only prompt is dismissed while a subsequent /api/version check is in flight,
+    // adopting that version stays dismissed.
+    __resetAppUpdateForTests({ version: "0.1.68", buildId: "build-aaa111" });
+    let resolveFetch!: (value: unknown) => void;
+    const secondFetch = vi.fn()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveFetch = resolve; }));
+    vi.stubGlobal("fetch", secondFetch);
+
+    const waitingWorker2 = { postMessage: vi.fn() } as unknown as ServiceWorker;
+    reportServiceWorkerUpdate({ waiting: waitingWorker2 } as unknown as ServiceWorkerRegistration);
+    await vi.waitFor(() => {
+      expect(getAppUpdateState()).toMatchObject({ available: true, dismissed: false, source: "sw" });
+    });
+
+    const pendingCheck = checkForAppUpdate({ force: true });
     dismissAppUpdate();
     expect(getAppUpdateState().dismissed).toBe(true);
 
@@ -186,9 +263,8 @@ describe("platform/app-update", () => {
       ok: true,
       json: async () => ({ version: "0.1.69", buildId: "build-bbb222" }),
     });
-    await vi.waitFor(() => {
-      expect(getAppUpdateState().latestVersion).toBe("0.1.69");
-    });
+    await pendingCheck;
+    expect(getAppUpdateState().latestVersion).toBe("0.1.69");
     expect(getAppUpdateState().dismissed).toBe(true);
   });
 

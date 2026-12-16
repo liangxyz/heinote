@@ -75,6 +75,28 @@ test("WS 升级推送、同版本重启不误报、关闭后新版本再提醒�
     await sameBuildFrame;
     await expect(page.locator(".pwa-pill--update")).toHaveCount(0);
 
+    // 1b. Same-version rebuild (different buildId): update dialog must NOT fall back to full history.
+    const sameVersionRebuildFrame = waitNextServerVersion(page);
+    await server.close();
+    server = await startServer({
+      dataDir: directory,
+      port,
+      host: "127.0.0.1",
+      buildId: "build-same-version-rebuild",
+    });
+    await sameVersionRebuildFrame;
+    const rebuildPill = page.locator(".pwa-pill--update");
+    await expect(rebuildPill).toBeVisible();
+    await rebuildPill.getByRole("button", { name: "查看更新" }).click();
+    const rebuildModal = page.getByRole("dialog", { name: "发现新版本", exact: true });
+    await expect(rebuildModal).toBeVisible();
+    await expect(rebuildModal).toContainText("有新的构建");
+    await expect(rebuildModal).toContainText("新版本已准备就绪，刷新页面即可切换到最新版本。");
+    await expect(rebuildModal).not.toContainText("显示最新 40 个");
+    await rebuildModal.getByRole("button", { name: "稍后", exact: true }).click();
+    await expect(rebuildModal).toHaveCount(0);
+    await expect(rebuildPill).toHaveCount(0);
+
     // 2. Upgrade to v9.9.9: WebSocket push immediately surfaces the refresh prompt.
     const upgradeFrame = waitNextServerVersion(page);
     await server.close();

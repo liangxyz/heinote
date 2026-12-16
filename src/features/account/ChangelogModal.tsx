@@ -44,6 +44,70 @@ function cleanVer(raw: string | undefined | null): string {
   return String(raw ?? "").trim().replace(/^v/i, "");
 }
 
+export function buildChangelogRequestQuery(options: {
+  mode: "update" | "history";
+  currentVersion?: string;
+  targetVersion?: string;
+}): string {
+  const normCurrent = cleanVer(options.currentVersion);
+  const normTarget = cleanVer(options.targetVersion);
+  const params = new URLSearchParams();
+  if (options.mode === "update") {
+    if (normCurrent) {
+      params.set("from", normCurrent);
+    }
+    if (normTarget) {
+      params.set("to", normTarget);
+    }
+    params.set("limit", normCurrent ? "40" : "1");
+  } else {
+    params.set("limit", "40");
+  }
+  return params.toString();
+}
+
+export function formatChangelogMeta(options: {
+  mode: "update" | "history";
+  currentVersion?: string;
+  targetVersion?: string;
+  data: ChangelogPayload | null;
+}): { title: string; subtitle: string; summaryText: string } {
+  const normCurrent = cleanVer(options.currentVersion);
+  const normTarget = cleanVer(options.targetVersion);
+  const resolvedTarget = normTarget || cleanVer(options.data?.toVersion) || cleanVer(options.data?.currentVersion);
+  const resolvedCurrent = normCurrent || cleanVer(options.data?.currentVersion);
+  const isSameVersionBuild = options.mode === "update" && Boolean(normCurrent && resolvedTarget && normCurrent === resolvedTarget);
+
+  const title = options.mode === "update"
+    ? (isSameVersionBuild ? "发现新版本" : resolvedTarget ? `更新到 v${resolvedTarget}` : "发现新版本")
+    : "更新日志";
+  const subtitle = options.mode === "update"
+    ? (isSameVersionBuild
+      ? `当前版本 v${normCurrent} 有新的构建`
+      : normCurrent && resolvedTarget && normCurrent !== resolvedTarget
+        ? `自 v${normCurrent} 以来的更新内容`
+        : "新版本更新内容")
+    : (resolvedCurrent ? `当前版本 v${resolvedCurrent}` : "");
+
+  let summaryText = "";
+  if (options.data && options.data.displayedReleases > 0) {
+    const range = options.data.rangeStart && options.data.rangeEnd
+      ? (options.data.rangeStart === options.data.rangeEnd
+        ? `v${options.data.rangeEnd}`
+        : `v${options.data.rangeStart} – v${options.data.rangeEnd}`)
+      : "";
+    if (options.mode === "update" && !normCurrent) {
+      summaryText = range ? `最新版本 ${range}` : "";
+    } else if (options.data.totalReleases > options.data.displayedReleases) {
+      summaryText = `${options.data.totalReleases} 个版本 · 显示最新 ${options.data.displayedReleases} 个${range ? `，${range}` : ""}`;
+    } else {
+      summaryText = `${options.data.displayedReleases} 个版本${range ? ` · ${range}` : ""}`;
+    }
+  }
+
+  return { title, subtitle, summaryText };
+}
+
 export type ChangelogUpdateKind = "reload" | "desktop-hot-staged" | "desktop-hot" | "desktop-installer";
 
 export function ChangelogModal({
@@ -89,15 +153,11 @@ export function ChangelogModal({
     const controller = new AbortController();
     setLoading(true);
     setError("");
-    const params = new URLSearchParams();
-    if (mode === "update") {
-      if (normCurrent && normTarget && normCurrent !== normTarget) {
-        params.set("from", normCurrent);
-      }
-      if (normTarget) params.set("to", normTarget);
-    }
-    params.set("limit", "40");
-    const query = params.toString();
+    const query = buildChangelogRequestQuery({
+      mode,
+      currentVersion: normCurrent,
+      targetVersion: normTarget,
+    });
     void api<ChangelogPayload>(`/api/changelog${query ? `?${query}` : ""}`, { signal: controller.signal })
       .then((res) => {
         if (!controller.signal.aborted) setData(res);
@@ -130,26 +190,10 @@ export function ChangelogModal({
       .filter((entry) => entry.items.length > 0);
   }, [data]);
 
-  const resolvedTarget = normTarget || cleanVer(data?.toVersion) || cleanVer(data?.currentVersion);
-  const resolvedCurrent = normCurrent || cleanVer(data?.currentVersion);
-
-  const summaryText = useMemo(() => {
-    if (!data || data.displayedReleases === 0) return "";
-    const range = data.rangeStart && data.rangeEnd
-      ? (data.rangeStart === data.rangeEnd ? `v${data.rangeEnd}` : `v${data.rangeStart} – v${data.rangeEnd}`)
-      : "";
-    if (data.totalReleases > data.displayedReleases) {
-      return `${data.totalReleases} 个版本 · 显示最新 ${data.displayedReleases} 个${range ? `，${range}` : ""}`;
-    }
-    return `${data.displayedReleases} 个版本${range ? ` · ${range}` : ""}`;
-  }, [data]);
-
-  const title = mode === "update"
-    ? (resolvedTarget ? `更新到 v${resolvedTarget}` : "发现新版本")
-    : "更新日志";
-  const subtitle = mode === "update"
-    ? (normCurrent && normCurrent !== resolvedTarget ? `自 v${normCurrent} 以来的更新内容` : "新版本更新内容")
-    : (resolvedCurrent ? `当前版本 v${resolvedCurrent}` : "");
+  const { title, subtitle, summaryText } = useMemo(
+    () => formatChangelogMeta({ mode, currentVersion: normCurrent, targetVersion: normTarget, data }),
+    [mode, normCurrent, normTarget, data],
+  );
 
   const confirmLabel = updateKind === "desktop-hot-staged"
     ? "立即重启更新"
