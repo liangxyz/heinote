@@ -1,4 +1,4 @@
-import { AlertTriangle, Bell, ChevronDown, Copy, ImagePlus, Laptop, Pencil, Plus, RefreshCw, RotateCcw, Send, Terminal, Trash2 } from "lucide-react";
+import { AlertTriangle, Bell, ChevronDown, Copy, ImagePlus, Laptop, Pencil, Plus, RefreshCw, RotateCcw, Send, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { AVATAR_PRESETS, AgentMark, TokenAvatar } from "../../components/AgentMark";
 import { subscribeAuthRequests, subscribeChatEvents } from "../../collaboration/client";
@@ -230,6 +230,7 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
   const [runnerDevices, setRunnerDevices] = useState<RunnerDevice[]>([]);
   const [runnerAgents, setRunnerAgents] = useState<RunnerAgentItem[]>([]);
   const [runnerBusy, setRunnerBusy] = useState("");
+  const [selectedKey, setSelectedKey] = useState<string>("");
   const fileInput = useRef<HTMLInputElement>(null);
   const avatarInput = useRef<HTMLInputElement>(null);
 
@@ -395,15 +396,38 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
     }
   };
 
-  const toggle = (item: AgentToken) => {
-    const nextOpen = open === item.id ? "" : item.id;
-    setOpen(nextOpen);
+  const selectToken = (item: AgentToken) => {
+    setCreating(false);
+    setSelectedKey(`token:${item.id}`);
+    setOpen(item.id);
     setConfirming("");
     setEditing("");
     setDraft("");
-    if (nextOpen) {
-      setWebhookDrafts((current) => ({ ...current, [item.id]: draftFromToken(item) }));
-    }
+    setWebhookDrafts((current) => ({ ...current, [item.id]: draftFromToken(item) }));
+  };
+
+  const selectDevice = (deviceId: string) => {
+    setCreating(false);
+    setSelectedKey(`device:${deviceId}`);
+    setOpen("");
+    setConfirming("");
+    setEditing("");
+  };
+
+  const selectConnect = () => {
+    setCreating(false);
+    setSelectedKey("connect");
+    setOpen("");
+    setConfirming("");
+    setEditing("");
+  };
+
+  const startCreate = () => {
+    setCreating(true);
+    setSelectedKey("create");
+    setOpen("");
+    setConfirming("");
+    setEditing("");
   };
 
   const toggleCreateEvent = (evt: WebhookEventType) => {
@@ -457,6 +481,7 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
       setPreset("");
       setCustomFile(null);
       setCreating(false);
+      setSelectedKey(`token:${metadata.id}`);
     } catch (reason) {
       setError(errorMessage(reason));
       if (!(reason instanceof ApiError) || reason.status >= 500) {
@@ -672,134 +697,81 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
     });
   };
 
-  return <>
-    {agentOrigin && !creating ? (
-      <section className="agent-connect" aria-label="Agent 接入地址">
-        <div className="agent-connect__head">
-          <div className="agent-connect__title">
-            <Terminal size={15} aria-hidden="true" />
-            <strong>Agent 接入地址</strong>
-          </div>
-          {canToggleOrigin ? (
-            <div className="seg agent-connect__seg" role="radiogroup" aria-label="接入地址类型">
-              <button
-                type="button"
-                role="radio"
-                aria-checked={addressScope === "local"}
-                className={addressScope === "local" ? "is-on" : ""}
-                onClick={() => setAddressScope("local")}
-              >
-                本机
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={addressScope === "lan"}
-                className={addressScope === "lan" ? "is-on" : ""}
-                onClick={() => setAddressScope("lan")}
-              >
-                局域网
-              </button>
-            </div>
-          ) : null}
-        </div>
-        <div className="agent-connect__line">
-          <input
-            className="agent-connect__url"
-            aria-label="Agent 接入地址"
-            value={agentOrigin}
-            readOnly
-            spellCheck={false}
-            onFocus={(event) => event.target.select()}
-          />
-          <button type="button" className="btn" onClick={() => void copyValue(agentOrigin, "接入地址")}>
-            <Copy size={14} aria-hidden="true" />复制地址
-          </button>
-          <button type="button" className="btn btn--primary" onClick={() => void copyValue(buildAgentPrompt(agentOrigin), "接入指令")}>
-            复制接入指令
-          </button>
-        </div>
-        <p className="agent-connect__hint">
-          {primaryLocalOrigin && (!canToggleOrigin || addressScope === "local")
-            ? "把地址或指令直接发给本机 Agent（Claude Code / Codex / OpenClaw 等），它会自动读取说明并发起授权；本机回环地址切换 Wi-Fi 也不会掉线。"
-            : "把地址或指令发给 Agent，它会自动读取接入说明并发起授权，你在此页批准即可生效。"}
-        </p>
-      </section>
-    ) : null}
-    {!creating ? (
-      <section className="agent-connect agent-runners" aria-label="本机 Agent 中转">
-        <div className="agent-connect__head">
-          <div className="agent-connect__title">
-            <Laptop size={15} aria-hidden="true" />
-            <strong>本机 Agent 中转</strong>
-            <span className="tag">{runnerDevices.length > 0 ? `${runnerDevices.length} 台在线` : "免 Webhook"}</span>
-          </div>
-          <button type="button" className="btn" onClick={() => void copyValue("heinote agent serve", "启动命令")}>
-            <Copy size={13} aria-hidden="true" />复制启动命令
-          </button>
-        </div>
-        {runnerDevices.length > 0 ? (
-          <div className="agent-runners__devices">
-            {runnerDevices.map((dev) => (
-              <div key={dev.connectionId} className="agent-runners__device-row">
-                <span className="chat-agent-dot is-online" aria-hidden="true" />
-                <strong>{dev.deviceName}</strong>
-                {dev.platform ? <span className="account-muted">{dev.platform}</span> : null}
-                <span className="account-muted">已上报 {dev.agentCount} 个 Agent</span>
-                <button
-                  type="button"
-                  className="btn"
-                  style={{ marginLeft: "auto" }}
-                  disabled={runnerBusy === dev.deviceId}
-                  onClick={() => void rescanRunnerDevice(dev)}
-                >
-                  <RefreshCw size={12} aria-hidden="true" />重新扫描
-                </button>
-              </div>
-            ))}
-          </div>
-        ) : null}
-        {runnerAgents.length > 0 ? (
-          <ul className="agent-runners__list">
-            {runnerAgents.map((ra) => (
-              <li key={ra.id} className="agent-runners__item">
-                <TokenAvatar tokenId={ra.id} avatar={ra.avatar} name={ra.displayName} size={22} />
-                <span className={`chat-agent-dot ${ra.online ? "is-online" : "is-offline"}`} aria-hidden="true" />
-                <span className="agent-runners__name">{ra.displayName}</span>
-                <span className="tag">{ra.deviceName}</span>
-                <span className="tag">{ra.protocol}</span>
-                <label className="agent-runners__share">
-                  <input
-                    type="checkbox"
-                    checked={ra.sharedTrigger}
-                    disabled={runnerBusy === ra.id}
-                    onChange={(e) => void toggleRunnerShared(ra, e.target.checked)}
-                  />
-                  <span>允许同空间他人 @</span>
-                </label>
-                {!ra.online ? (
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    title="移除离线记录"
-                    disabled={runnerBusy === ra.id}
-                    onClick={() => void removeRunnerAgent(ra)}
-                  >
-                    <Trash2 size={13} />
-                  </button>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="agent-connect__hint">
-            在电脑终端运行 <code>heinote agent serve</code>，客户端会自动扫描本机已安装的 Claude Code、Codex、Gemini CLI 等并通过长连接上报；无需配置公网 Webhook，即可在任意页面聊天室直接 <code>@</code> 唤醒。
-          </p>
-        )}
-      </section>
-    ) : null}
-    {pendingRequests.length ? (
-      <section className="agent-pending" aria-label="待批准的 Agent 请求">
+  // Group online devices and offline historical runner agent records by deviceId.
+  const deviceGroups = (() => {
+    const map = new Map<string, {
+      deviceId: string;
+      deviceName: string;
+      platform: string;
+      cliVersion: string;
+      online: boolean;
+      agents: RunnerAgentItem[];
+    }>();
+    for (const dev of runnerDevices) {
+      map.set(dev.deviceId, {
+        deviceId: dev.deviceId,
+        deviceName: dev.deviceName,
+        platform: dev.platform,
+        cliVersion: dev.cliVersion,
+        online: true,
+        agents: [],
+      });
+    }
+    for (const ra of runnerAgents) {
+      let group = map.get(ra.deviceId);
+      if (!group) {
+        group = {
+          deviceId: ra.deviceId,
+          deviceName: ra.deviceName,
+          platform: "",
+          cliVersion: "",
+          online: ra.online,
+          agents: [],
+        };
+        map.set(ra.deviceId, group);
+      }
+      group.agents.push(ra);
+      if (ra.online) group.online = true;
+    }
+    return [...map.values()].sort((a, b) => {
+      if (a.online !== b.online) return a.online ? -1 : 1;
+      return a.deviceName.localeCompare(b.deviceName, "zh-CN");
+    });
+  })();
+
+  const effectiveKey = (() => {
+    if (creating) return "create";
+    if (selectedKey === "connect") return "connect";
+    if (selectedKey.startsWith("device:")) {
+      const did = selectedKey.slice("device:".length);
+      if (deviceGroups.some((g) => g.deviceId === did)) return selectedKey;
+    }
+    if (selectedKey.startsWith("token:")) {
+      const tid = selectedKey.slice("token:".length);
+      if (items.some((t) => t.id === tid)) return selectedKey;
+    }
+    if (deviceGroups.length > 0) return `device:${deviceGroups[0]!.deviceId}`;
+    if (items.length > 0) return `token:${items[0]!.id}`;
+    return "connect";
+  })();
+
+  const selectedDevice = effectiveKey.startsWith("device:")
+    ? deviceGroups.find((g) => g.deviceId === effectiveKey.slice("device:".length)) ?? null
+    : null;
+  const selectedToken = effectiveKey.startsWith("token:")
+    ? items.find((t) => t.id === effectiveKey.slice("token:".length)) ?? null
+    : null;
+
+  useEffect(() => {
+    if (selectedToken && open !== selectedToken.id) {
+      setOpen(selectedToken.id);
+      setWebhookDrafts((current) => current[selectedToken.id] ? current : ({ ...current, [selectedToken.id]: draftFromToken(selectedToken) }));
+    }
+  }, [selectedToken, open]);
+
+  const renderPendingBanner = () => (
+    pendingRequests.length ? (
+      <section className="agent-pending agent-wb-pending" aria-label="待批准的 Agent 请求">
         <div className="agent-pending__head">
           <strong>待批准的接入请求</strong>
           <span className="tag">{pendingRequests.length}</span>
@@ -846,404 +818,48 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
           })}
         </ul>
       </section>
-    ) : null}
-    <p className="account-muted">令牌供 Agent 调用 API。所有有空间权限的令牌均可直接在页面聊天室被 @（本机常驻中转或 SSE 实时监听无需配置 Webhook；Webhook 适合云端固定地址回调）。</p>
-    <ListStatus loading={loading} error={error} retry={retry} empty={false} emptyText="" />
-    {items.length ? <ul className="account-token-list" aria-label="Agent 令牌" aria-busy={loading || Boolean(pending)}>
-      {items.map((item) => {
-        const isOpen = open === item.id;
-        const wh = item.webhook;
-        const whDraft = webhookDrafts[item.id] ?? draftFromToken(item);
-        const whSecret = webhookSecrets[item.id];
-        const ping = pingResults[item.id];
-        const logsOpen = Boolean(deliveriesOpen[item.id]);
-        const logs = deliveriesMap[item.id] ?? [];
-        const isPaused = Boolean(wh && !wh.enabled && wh.pausedReason);
+    ) : null
+  );
 
-        return <li key={item.id}>
-          <button type="button" className={`token-row${isOpen ? " is-open" : ""}`} aria-expanded={isOpen} aria-label={`令牌「${item.name}」`} onClick={() => toggle(item)}>
-            <TokenAvatar tokenId={item.id} avatar={item.avatar} name={item.displayName || item.name} size={26} />
-            <span className="token-row__main">
-              <span className="token-row__name">{item.displayName || item.name}</span>
-              {item.allowedScopes != null ? <span className="tag">限 {item.allowedScopes.length} 空间</span> : null}
-              {item.adminRead ? <span className="tag">运维只读</span> : null}
-              {item.sseOnline ? <span className="tag token-row__wh-tag is-active">实时在线</span> : null}
-              {wh ? (
-                <span className={`tag token-row__wh-tag${isPaused ? " is-paused" : wh.enabled ? " is-active" : ""}`}>
-                  {isPaused ? "Webhook 已暂停" : wh.enabled ? "Webhook" : "Webhook 已关"}
-                </span>
-              ) : null}
-            </span>
-            <span className="token-row__tail">
-              <span className="tag">{item.access === "write" ? "读写" : "只读"}</span>
-              <span className="account-token__time">{item.lastUsedAt ? `最近使用 ${formatTime(item.lastUsedAt)}` : `创建于 ${formatDate(item.createdAt)}`}</span>
-              <ChevronDown size={14} className="token-row__chev" aria-hidden="true" />
-            </span>
-          </button>
-          {isOpen ? <div className="token-detail">
-            <label className="token-embed">
-              <input type="checkbox" aria-label={`嵌入工作台「${item.name}」`} checked={item.embed} disabled={Boolean(pending)} onChange={(event) => void saveEmbed(item, event.target.checked)} />
-              <span>允许嵌入工作台<span className="account-muted">（iframe 中打开小黑笔记；关闭后已有嵌入会话随即失效）</span></span>
-            </label>
-            {isSiteAdmin ? (
-              <label className="token-embed">
-                <input type="checkbox" aria-label={`只读运维数据「${item.name}」`} checked={Boolean(item.adminRead)} disabled={Boolean(pending)} onChange={(event) => void saveAdminRead(item, event.target.checked)} />
-                <span>允许只读访问站点运维数据<span className="account-muted">（供 Agent/CLI 读取概览、数据透视、用户与团队画像及审计日志，不含写入权限与私人正文）</span></span>
-              </label>
-            ) : null}
-
-            <div className="token-embed" style={{ flexDirection: "column", alignItems: "stretch", gap: 6 }}>
-              <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <input
-                  type="checkbox"
-                  aria-label={`限制可访问空间「${item.name}」`}
-                  checked={item.allowedScopes != null}
-                  disabled={Boolean(pending)}
-                  onChange={(event) => void saveAllowedScopes(item, event.target.checked ? ["personal"] : null)}
-                />
-                <span>限制可访问空间（空间白名单）<span className="account-muted">（未勾选时可访问账号全部空间）</span></span>
-              </label>
-              {item.allowedScopes != null ? (
-                <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 14px", paddingLeft: 24 }}>
-                  {[
-                    { id: "personal", name: "个人空间" },
-                    ...spaceOptions,
-                  ].map((sp) => {
-                    const checked = item.allowedScopes!.includes(sp.id);
-                    return (
-                      <label key={sp.id} style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12 }}>
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          disabled={Boolean(pending)}
-                          onChange={() => {
-                            const next = checked
-                              ? item.allowedScopes!.filter((id) => id !== sp.id)
-                              : [...item.allowedScopes!, sp.id];
-                            void saveAllowedScopes(item, next);
-                          }}
-                        />
-                        <span>{sp.name}</span>
-                      </label>
-                    );
-                  })}
-                </div>
-              ) : null}
+  const renderSecretCard = () => (
+    secret ? (
+      <section className="account-secret" aria-label="新令牌">
+        <div className="account-secret__head">
+          <strong>{secret.name}</strong>
+          <span className="account-muted">新令牌</span>
+        </div>
+        <div className="account-secret__line">
+          <input className="account-secret__value" aria-label="令牌" value={secret.value} readOnly spellCheck={false} onFocus={(event) => event.target.select()} />
+          <button type="button" className="account-icon-btn" aria-label="复制令牌" onClick={() => void copyValue(secret.value, "令牌")}><Copy size={14} aria-hidden="true" /></button>
+        </div>
+        {secret.webhookSecret ? (
+          <>
+            <div className="account-secret__head" style={{ marginTop: 10 }}>
+              <strong>Webhook 签名密钥</strong>
+              <span className="account-muted">HMAC-SHA256</span>
             </div>
-
-            <section className="token-webhook" aria-label={`Webhook 配置「${item.name}」`}>
-              <div className="token-webhook__head">
-                <span className="group-title">
-                  <Bell size={12} aria-hidden="true" /> Webhook 主动通知
-                </span>
-                {wh?.lastAt ? (
-                  <span className="account-muted">
-                    最近投递 {formatTime(wh.lastAt)}{wh.lastStatus ? ` · HTTP ${wh.lastStatus}` : ""}
-                  </span>
-                ) : null}
-              </div>
-
-              {isPaused ? (
-                <div className="token-webhook__alert" role="alert">
-                  <AlertTriangle size={14} aria-hidden="true" />
-                  <span>{wh?.pausedReason}</span>
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={Boolean(pending)}
-                    onClick={() => void saveWebhook(item, { webhookEnabled: true }, `已重新启用「${item.name}」的 Webhook`)}
-                  >
-                    重新启用
-                  </button>
-                </div>
-              ) : null}
-
-              <div className="token-webhook__form">
-                <label className="account-field">
-                  回调地址（POST JSON）
-                  <input
-                    type="url"
-                    name={`webhookUrl-${item.id}`}
-                    placeholder="https://agent.example.com/heinote/webhook"
-                    value={whDraft.url}
-                    disabled={Boolean(pending)}
-                    maxLength={2048}
-                    onChange={(event) => updateWebhookDraft(item.id, item, (prev) => ({ ...prev, url: event.target.value }))}
-                  />
-                </label>
-
-                <div className="token-webhook__checks">
-                  <label className="token-webhook__check">
-                    <input
-                      type="checkbox"
-                      checked={whDraft.events.includes("chat.mention")}
-                      disabled={Boolean(pending) || (whDraft.events.length === 1 && whDraft.events.includes("chat.mention"))}
-                      onChange={() => updateWebhookDraft(item.id, item, (prev) => ({
-                        ...prev,
-                        events: prev.events.includes("chat.mention")
-                          ? prev.events.filter((e) => e !== "chat.mention")
-                          : [...prev.events, "chat.mention"],
-                      }))}
-                    />
-                    <span>页面聊天室 @提及与回复（chat.mention）</span>
-                  </label>
-                  <label className="token-webhook__check">
-                    <input
-                      type="checkbox"
-                      checked={whDraft.events.includes("chat.message")}
-                      disabled={Boolean(pending) || (whDraft.events.length === 1 && whDraft.events.includes("chat.message"))}
-                      onChange={() => updateWebhookDraft(item.id, item, (prev) => ({
-                        ...prev,
-                        events: prev.events.includes("chat.message")
-                          ? prev.events.filter((e) => e !== "chat.message")
-                          : [...prev.events, "chat.message"],
-                      }))}
-                    />
-                    <span>页面聊天室全部新消息（chat.message）</span>
-                  </label>
-                  <label className="token-webhook__check">
-                    <input
-                      type="checkbox"
-                      aria-label={`允许同空间成员触发「${item.name}」`}
-                      checked={whDraft.sharedTrigger}
-                      disabled={Boolean(pending)}
-                      onChange={(event) => updateWebhookDraft(item.id, item, (prev) => ({ ...prev, sharedTrigger: event.target.checked }))}
-                    />
-                    <span>允许同空间成员在聊天室 @ 唤醒</span>
-                  </label>
-                  {wh ? (
-                    <label className="token-webhook__check">
-                      <input
-                        type="checkbox"
-                        aria-label={`启用 Webhook「${item.name}」`}
-                        checked={whDraft.enabled}
-                        disabled={Boolean(pending)}
-                        onChange={(event) => updateWebhookDraft(item.id, item, (prev) => ({ ...prev, enabled: event.target.checked }))}
-                      />
-                      <span>启用 Webhook 推送</span>
-                    </label>
-                  ) : null}
-                </div>
-
-                <div className="token-webhook__actions">
-                  <button
-                    type="button"
-                    className="btn btn--primary"
-                    disabled={Boolean(pending) || !whDraft.url.trim()}
-                    onClick={() => void saveWebhook(
-                      item,
-                      {
-                        webhookUrl: whDraft.url.trim(),
-                        webhookEvents: whDraft.events,
-                        webhookEnabled: wh ? whDraft.enabled : true,
-                        webhookSharedTrigger: whDraft.sharedTrigger,
-                      },
-                      `已保存「${item.name}」的 Webhook 配置`,
-                    )}
-                  >
-                    {pending === `wh:${item.id}` ? "保存中…" : "保存 Webhook"}
-                  </button>
-                  {wh ? (
-                    <>
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={Boolean(pending)}
-                        onClick={() => void sendWebhookPing(item)}
-                      >
-                        <Send size={12} aria-hidden="true" />
-                        {pending === `ping:${item.id}` ? "发送中…" : "发送测试通知"}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={Boolean(pending)}
-                        onClick={() => void saveWebhook(item, { rotateWebhookSecret: true }, `已为「${item.name}」轮换签名密钥`)}
-                      >
-                        <RefreshCw size={12} aria-hidden="true" />
-                        轮换密钥
-                      </button>
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={Boolean(pending)}
-                        onClick={() => void saveWebhook(item, { webhookUrl: null }, `已清空「${item.name}」的 Webhook 配置`)}
-                      >
-                        清空
-                      </button>
-                    </>
-                  ) : null}
-                </div>
-              </div>
-
-              {whSecret ? (
-                <div className="token-webhook__secret" role="region" aria-label="Webhook 签名密钥">
-                  <div className="account-secret__head">
-                    <strong>Webhook 签名密钥（HMAC-SHA256）</strong>
-                    <span className="account-muted">仅显示这一次</span>
-                  </div>
-                  <div className="account-secret__line">
-                    <input className="account-secret__value" aria-label="Webhook 签名密钥值" value={whSecret} readOnly spellCheck={false} onFocus={(e) => e.target.select()} />
-                    <button type="button" className="account-icon-btn" aria-label="复制 Webhook 密钥" onClick={() => void copyValue(whSecret, "Webhook 密钥")}>
-                      <Copy size={14} aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
-              ) : null}
-
-              {ping ? (
-                <div className={`token-webhook__ping ${ping.ok ? "is-ok" : "is-fail"}`} role="status">
-                  <span>
-                    {ping.ok
-                      ? `测试通过 · HTTP ${ping.httpStatus} · ${ping.durationMs}ms`
-                      : `测试失败 · ${ping.error || `HTTP ${ping.httpStatus}`} · ${ping.durationMs}ms`}
-                  </span>
-                </div>
-              ) : null}
-
-              {wh ? (
-                <div className="token-webhook__logs">
-                  <button
-                    type="button"
-                    className="token-webhook__logs-toggle"
-                    aria-expanded={logsOpen}
-                    onClick={() => {
-                      const next = !logsOpen;
-                      setDeliveriesOpen((current) => ({ ...current, [item.id]: next }));
-                      if (next) void loadDeliveries(item.id);
-                    }}
-                  >
-                    <span>最近投递记录</span>
-                    <ChevronDown size={13} className={logsOpen ? "is-open" : ""} aria-hidden="true" />
-                  </button>
-                  {logsOpen ? (
-                    deliveriesLoading === item.id ? <p className="feed__empty">读取中…</p>
-                      : logs.length ? (
-                        <ul className="webhook-log-list" aria-label={`投递记录「${item.name}」`}>
-                          {logs.map((dlv) => (
-                            <li key={dlv.id} className={`webhook-log webhook-log--${dlv.status}`}>
-                              <span className="webhook-log__status">{DELIVERY_STATUS_LABEL[dlv.status] ?? dlv.status}</span>
-                              <span className="webhook-log__event">{dlv.event}</span>
-                              <span className="webhook-log__meta">
-                                {dlv.httpStatus ? `HTTP ${dlv.httpStatus}` : ""}
-                                {dlv.durationMs != null ? ` · ${dlv.durationMs}ms` : ""}
-                                {dlv.attempts > 1 ? ` · 第 ${dlv.attempts} 次` : ""}
-                              </span>
-                              <time className="feed__time" dateTime={dlv.createdAt}>{formatTime(dlv.createdAt)}</time>
-                              {(dlv.status === "failed" || dlv.status === "cancelled") ? (
-                                <button
-                                  type="button"
-                                  className="webhook-log__retry"
-                                  disabled={Boolean(pending)}
-                                  title="重试此投递"
-                                  onClick={() => void retryDelivery(item, dlv.id)}
-                                >
-                                  <RotateCcw size={11} aria-hidden="true" />
-                                  重试
-                                </button>
-                              ) : null}
-                              {dlv.errorMessage ? (
-                                <div className="webhook-log__err">{dlv.errorMessage}</div>
-                              ) : null}
-                            </li>
-                          ))}
-                        </ul>
-                      ) : <p className="feed__empty">还没有投递记录。</p>
-                  ) : null}
-                </div>
-              ) : null}
-            </section>
-
-            <div className="token-detail__feed">
-              <div className="group-title">最近写操作与审计 <span className="account-muted">创建于 {formatDate(item.createdAt)}</span></div>
-              {activityLoading === item.id ? <p className="feed__empty">读取中…</p>
-                : (activities[item.id]?.length ? <ul className="feed">
-                  {activities[item.id].slice(0, 8).map((event) => <li className="feed__item" key={event.id}>
-                    <span className={`feed__dot feed__dot--${event.action}`} aria-hidden="true" />
-                    <span className="feed__act">{activityLabel(event)}</span>
-                    {onOpenPage && event.pageId ? <button type="button" className="feed__page" onClick={() => onOpenPage(event.pageId)}>{event.pageTitle || "未命名"}</button>
-                      : <span className="feed__page">{event.pageTitle || "未命名"}</span>}
-                    <time className="feed__time" dateTime={event.createdAt}>{formatTime(event.createdAt)}</time>
-                  </li>)}
-                  {(activities[item.id].length > 8) ? <li className="feed__more">共 {activities[item.id].length} 条，显示最近 8 条</li> : null}
-                </ul> : <p className="feed__empty">还没有写操作。Agent 使用令牌写入后，这里记录时间、动作与页面。</p>)}
+            <div className="account-secret__line">
+              <input className="account-secret__value" aria-label="Webhook 签名密钥" value={secret.webhookSecret} readOnly spellCheck={false} onFocus={(event) => event.target.select()} />
+              <button type="button" className="account-icon-btn" aria-label="复制 Webhook 密钥" onClick={() => void copyValue(secret.webhookSecret!, "Webhook 密钥")}><Copy size={14} aria-hidden="true" /></button>
             </div>
-            {confirming === item.id ? <div className="confirm-strip">
-              <span>撤销「{item.name}」？该令牌及关联 Webhook 将立即失效，页面历史中的署名保留。</span>
-              <button type="button" className="btn" disabled={Boolean(pending)} onClick={() => setConfirming("")}>取消</button>
-              <button type="button" className="btn btn--danger" aria-label={`确认撤销令牌「${item.name}」`} disabled={Boolean(pending)} onClick={() => void revoke(item)}>
-                {pending === item.id ? "撤销中…" : `确认撤销`}
-              </button>
-            </div> : null}
-            {editing === item.id ? <div className="token-edit">
-              <label className="account-field">显示名
-                <input name="tokenDisplayName" value={draft} maxLength={100} disabled={Boolean(pending)}
-                  onChange={(event) => setDraft(event.target.value)}
-                  onKeyDown={(event) => { if (event.key === "Enter" && draft.trim()) void saveIdentity(item, { displayName: draft.trim() }); }}
-                  onBlur={() => { if (draft.trim() && draft !== (item.displayName || item.name)) void saveIdentity(item, { displayName: draft.trim() }); }}
-                />
-              </label>
-              <div className="account-field">
-                <span className="account-field__label">头像</span>
-                <div className="presets" role="radiogroup" aria-label="头像预设">
-                  {AVATAR_PRESETS.map((item_) => <button type="button" key={item_.id}
-                    className={`preset${item.avatar === `preset:${item_.id}` ? " is-on" : ""}`}
-                    disabled={Boolean(pending)} title={item_.name}
-                    onClick={() => void saveIdentity(item, { avatar: `preset:${item_.id}` })}>
-                    <AgentMark id={item_.id} name={item_.name} size={34} />
-                    <span>{item_.name}</span>
-                  </button>)}
-                  <button type="button" className="preset preset--custom" disabled={Boolean(pending)} title="上传图片"
-                    onClick={() => { setAvatarFor(item.id); avatarInput.current?.click(); }}>
-                    <span className="agent-mark agent-mark--upload"><ImagePlus size={16} aria-hidden="true" /></span>
-                    <span>上传</span>
-                  </button>
-                </div>
-              </div>
-            </div> : null}
-            <div className="token-detail__foot">
-              <button type="button" className="account-icon-btn" title={editing === item.id ? `完成编辑「${item.name}」` : `编辑身份「${item.name}」`} aria-label={editing === item.id ? `完成编辑「${item.name}」` : `编辑身份「${item.name}」`} disabled={Boolean(pending)}
-                onClick={() => { setEditing(editing === item.id ? "" : item.id); setDraft(item.displayName || item.name); }}>
-                <Pencil size={14} aria-hidden="true" />
-              </button>
-              <button type="button" className="account-icon-btn" title={`撤销令牌「${item.name}」`} aria-label={`撤销令牌「${item.name}」`} disabled={Boolean(pending)} onClick={() => setConfirming(item.id)}>
-                <Trash2 size={14} aria-hidden="true" />
-              </button>
-            </div>
-          </div> : null}
-        </li>;
-      })}
-    </ul> : null}
-    {!loading && !error && !items.length && !secret && !creating ? <div className="account-token-empty">
-      <p>还没有令牌</p>
-      <button type="button" className="btn btn--primary" disabled={Boolean(pending)} onClick={() => setCreating(true)}>新建令牌</button>
-    </div> : null}
-    {secret ? <section className="account-secret" aria-label="新令牌">
-      <div className="account-secret__head">
-        <strong>{secret.name}</strong>
-        <span className="account-muted">新令牌</span>
+          </>
+        ) : null}
+        <div className="account-secret__foot">
+          <span className="account-muted">密钥只显示这一次，请妥善保存。</span>
+          <button type="button" className="btn" onClick={() => { setSecret(null); setNotice(""); }}>已保存</button>
+        </div>
+      </section>
+    ) : null
+  );
+
+  const renderCreateForm = () => (
+    <form className="create-block agent-wb-form" onSubmit={(event) => void create(event)}>
+      <div className="agent-wb-head">
+        <div>
+          <h2 className="agent-wb-head__title">新建长期令牌</h2>
+          <p className="agent-wb-head__sub">适合云端服务、脚本自动化或配置 Webhook 驻场 Bot；所有令牌均可在聊天室直接被 @。</p>
+        </div>
       </div>
-      <div className="account-secret__line">
-        <input className="account-secret__value" aria-label="令牌" value={secret.value} readOnly spellCheck={false} onFocus={(event) => event.target.select()} />
-        <button type="button" className="account-icon-btn" aria-label="复制令牌" onClick={() => void copyValue(secret.value, "令牌")}><Copy size={14} aria-hidden="true" /></button>
-      </div>
-      {secret.webhookSecret ? (
-        <>
-          <div className="account-secret__head" style={{ marginTop: 10 }}>
-            <strong>Webhook 签名密钥</strong>
-            <span className="account-muted">HMAC-SHA256</span>
-          </div>
-          <div className="account-secret__line">
-            <input className="account-secret__value" aria-label="Webhook 签名密钥" value={secret.webhookSecret} readOnly spellCheck={false} onFocus={(event) => event.target.select()} />
-            <button type="button" className="account-icon-btn" aria-label="复制 Webhook 密钥" onClick={() => void copyValue(secret.webhookSecret!, "Webhook 密钥")}><Copy size={14} aria-hidden="true" /></button>
-          </div>
-        </>
-      ) : null}
-      <div className="account-secret__foot">
-        <span className="account-muted">密钥只显示这一次，请妥善保存。</span>
-        <button type="button" className="btn" onClick={() => { setSecret(null); setNotice(""); }}>已保存</button>
-      </div>
-    </section> : creating ? <form className="create-block" onSubmit={(event) => void create(event)}>
       <div className="account-field">
         <span className="account-field__label">Agent 头像</span>
         <div className="presets" role="radiogroup" aria-label="头像预设">
@@ -1294,7 +910,7 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
       ) : null}
       <div className="create-block__webhook">
         <label className="account-field">
-          Webhook 地址（可选，用于页面聊天室 @ 唤醒）
+          Webhook 地址（可选，适合云端固定地址回调）
           <input
             type="url"
             name="tokenWebhookUrl"
@@ -1341,11 +957,634 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
         <button type="button" className="btn" disabled={Boolean(pending)} onClick={() => setCreating(false)}>取消</button>
         <button type="submit" className="btn btn--primary" disabled={Boolean(pending) || !name.trim()}>{pending === "create" ? "创建中…" : "创建"}</button>
       </div>
-    </form> : items.length ? <button type="button" className="account-token-new" disabled={Boolean(pending)} onClick={() => { setCreating(true); setOpen(""); }}>
-      <Plus size={15} aria-hidden="true" />新建令牌
-    </button> : null}
-    <input ref={avatarInput} type="file" accept="image/jpeg,image/png,image/webp" hidden
-      onChange={(event) => { const file = event.target.files?.[0]; const item = items.find((t) => t.id === avatarFor); if (file && item) void uploadAvatar(item, file); event.target.value = ""; }} />
-    {notice ? <p className="account-muted" role="status">{notice}</p> : null}
-  </>;
+    </form>
+  );
+
+  const renderConnectView = () => (
+    <div className="agent-wb-section">
+      <div className="agent-wb-head">
+        <div>
+          <h2 className="agent-wb-head__title">接入设备与 Agent</h2>
+          <p className="agent-wb-head__sub">推荐在电脑跑本机中转，自动发现已安装的 CLI 并在聊天室直接 @ 唤醒，无需配置 Webhook。</p>
+        </div>
+      </div>
+
+      <div className="agent-wb-inset">
+        <div className="agent-wb-inset__row">
+          <div className="agent-wb-inset__text">
+            <strong>1. 连接我的电脑（推荐 · 免 Webhook）</strong>
+            <p>在装有 Claude Code、Codex、Gemini CLI 等工具的电脑运行下方命令，自动扫描并上报全部本机 Agent。</p>
+          </div>
+          <div className="agent-wb-cmd">
+            <code>heinote agent serve</code>
+            <button type="button" className="account-icon-btn" aria-label="复制启动命令" title="复制启动命令" onClick={() => void copyValue("heinote agent serve", "启动命令")}>
+              <Copy size={14} aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+
+        {agentOrigin ? (
+          <div className="agent-wb-inset__row agent-wb-inset__row--col">
+            <div className="agent-wb-inset__top">
+              <div className="agent-wb-inset__text">
+                <strong>2. 外部 / 远程 Agent 授权接入</strong>
+                <p>
+                  {primaryLocalOrigin && (!canToggleOrigin || addressScope === "local")
+                    ? "把地址或指令发给本机 Agent，它会自动读取说明并发起授权；本机回环地址切换 Wi-Fi 也不会掉线。"
+                    : "把地址或指令发给远程 Agent，它会自动读取说明并发起授权，你在此页批准即可生效。"}
+                </p>
+              </div>
+              {canToggleOrigin ? (
+                <div className="seg agent-connect__seg" role="radiogroup" aria-label="接入地址类型">
+                  <button type="button" role="radio" aria-checked={addressScope === "local"} className={addressScope === "local" ? "is-on" : ""} onClick={() => setAddressScope("local")}>本机</button>
+                  <button type="button" role="radio" aria-checked={addressScope === "lan"} className={addressScope === "lan" ? "is-on" : ""} onClick={() => setAddressScope("lan")}>局域网</button>
+                </div>
+              ) : null}
+            </div>
+            <div className="agent-connect__line">
+              <input
+                className="agent-connect__url"
+                aria-label="Agent 接入地址"
+                value={agentOrigin}
+                readOnly
+                spellCheck={false}
+                onFocus={(event) => event.target.select()}
+              />
+              <button type="button" className="btn" onClick={() => void copyValue(agentOrigin, "接入地址")}>
+                <Copy size={14} aria-hidden="true" />复制地址
+              </button>
+              <button type="button" className="btn btn--primary" onClick={() => void copyValue(buildAgentPrompt(agentOrigin), "接入指令")}>
+                复制接入指令
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+
+  const renderDeviceDetail = (dev: (typeof deviceGroups)[number]) => {
+    const liveDev = runnerDevices.find((d) => d.deviceId === dev.deviceId);
+    return (
+      <div className="agent-wb-section">
+        <div className="agent-wb-entity">
+          <span className="agent-wb-entity__icon" aria-hidden="true"><Laptop size={18} /></span>
+          <div className="agent-wb-entity__meta">
+            <h2 className="agent-wb-head__title">{dev.deviceName}</h2>
+            <p className="agent-wb-head__sub">
+              <span className={`chat-agent-dot ${dev.online ? "is-online" : "is-offline"}`} style={{ display: "inline-block", marginRight: 6, verticalAlign: "1px" }} />
+              {dev.online ? "长连接在线" : "当前离线"}
+              {dev.platform ? ` · ${dev.platform}` : ""}
+              {dev.cliVersion ? ` · v${dev.cliVersion.replace(/^v/i, "")}` : ""}
+            </p>
+          </div>
+          <div className="agent-wb-entity__actions">
+            {liveDev ? (
+              <button
+                type="button"
+                className="btn"
+                disabled={runnerBusy === dev.deviceId}
+                onClick={() => void rescanRunnerDevice(liveDev)}
+              >
+                <RefreshCw size={13} aria-hidden="true" />重新扫描
+              </button>
+            ) : (
+              <button type="button" className="btn" onClick={() => void copyValue("heinote agent serve", "启动命令")}>
+                <Copy size={13} aria-hidden="true" />复制启动命令
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="agent-wb-inset">
+          <div className="agent-wb-inset__row">
+            <div className="agent-wb-inset__text">
+              <strong>隔离与安全策略</strong>
+              <p>每次 @ 唤起仅签发单空间短时凭证（结束即吊销）；默认仅放行小黑笔记操作，拦截本机写盘与 Shell。</p>
+            </div>
+            <span className="tag">{dev.online ? "ACP / 原生双向" : "离线缓存"}</span>
+          </div>
+        </div>
+
+        <div className="agent-wb-subhead">
+          <span>已自动上报的 Agent</span>
+          <span className="account-muted">{dev.agents.length} 个 · {dev.online ? "聊天室可直接 @" : "设备上线后恢复"}</span>
+        </div>
+
+        {dev.agents.length > 0 ? (
+          <ul className="agent-wb-list">
+            {dev.agents.map((ra) => (
+              <li key={ra.id} className="agent-wb-row">
+                <TokenAvatar tokenId={ra.id} avatar={ra.avatar} name={ra.displayName} size={26} />
+                <span className={`chat-agent-dot ${ra.online ? "is-online" : "is-offline"}`} aria-hidden="true" />
+                <div className="agent-wb-row__main">
+                  <span className="agent-wb-row__name">{ra.displayName}</span>
+                  <span className="tag">{ra.protocol}</span>
+                </div>
+                <label className="agent-runners__share">
+                  <input
+                    type="checkbox"
+                    checked={ra.sharedTrigger}
+                    disabled={runnerBusy === ra.id}
+                    onChange={(e) => void toggleRunnerShared(ra, e.target.checked)}
+                  />
+                  <span>同空间可 @</span>
+                </label>
+                {!ra.online ? (
+                  <button
+                    type="button"
+                    className="account-icon-btn"
+                    title="移除离线记录"
+                    aria-label={`移除离线记录「${ra.displayName}」`}
+                    disabled={runnerBusy === ra.id}
+                    onClick={() => void removeRunnerAgent(ra)}
+                  >
+                    <Trash2 size={13} aria-hidden="true" />
+                  </button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="account-muted">该设备暂未扫描到受支持的 CLI Agent。可运行 <code>heinote agent scan</code> 排查，或在 <code>~/.config/heinote/agents.json</code> 中添加自定义 ACP 命令。</p>
+        )}
+      </div>
+    );
+  };
+
+  const renderTokenDetail = (item: AgentToken) => {
+    const wh = item.webhook;
+    const whDraft = webhookDrafts[item.id] ?? draftFromToken(item);
+    const whSecret = webhookSecrets[item.id];
+    const ping = pingResults[item.id];
+    const logsOpen = Boolean(deliveriesOpen[item.id]);
+    const logs = deliveriesMap[item.id] ?? [];
+    const isPaused = Boolean(wh && !wh.enabled && wh.pausedReason);
+
+    return (
+      <div className="agent-wb-section">
+        <div className="agent-wb-entity">
+          <TokenAvatar tokenId={item.id} avatar={item.avatar} name={item.displayName || item.name} size={36} />
+          <div className="agent-wb-entity__meta">
+            <div className="agent-wb-entity__title-row">
+              <h2 className="agent-wb-head__title">{item.displayName || item.name}</h2>
+              <span className="tag">{item.access === "write" ? "读写" : "只读"}</span>
+              {item.sseOnline ? <span className="tag token-row__wh-tag is-active">实时在线</span> : null}
+              {wh ? (
+                <span className={`tag token-row__wh-tag${isPaused ? " is-paused" : wh.enabled ? " is-active" : ""}`}>
+                  {isPaused ? "Webhook 已暂停" : wh.enabled ? "Webhook" : "Webhook 已关"}
+                </span>
+              ) : null}
+            </div>
+            <p className="agent-wb-head__sub">
+              API 令牌 · {item.lastUsedAt ? `最近使用 ${formatTime(item.lastUsedAt)}` : `创建于 ${formatDate(item.createdAt)}`}
+            </p>
+          </div>
+          <div className="agent-wb-entity__actions">
+            <button
+              type="button"
+              className="account-icon-btn"
+              title={editing === item.id ? `完成编辑「${item.name}」` : `编辑身份「${item.name}」`}
+              aria-label={editing === item.id ? `完成编辑「${item.name}」` : `编辑身份「${item.name}」`}
+              disabled={Boolean(pending)}
+              onClick={() => { setEditing(editing === item.id ? "" : item.id); setDraft(item.displayName || item.name); }}
+            >
+              <Pencil size={14} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="account-icon-btn"
+              title={`撤销令牌「${item.name}」`}
+              aria-label={`撤销令牌「${item.name}」`}
+              disabled={Boolean(pending)}
+              onClick={() => setConfirming(item.id)}
+            >
+              <Trash2 size={14} aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+
+        {confirming === item.id ? (
+          <div className="confirm-strip">
+            <span>撤销「{item.name}」？该令牌及关联 Webhook 将立即失效，页面历史中的署名保留。</span>
+            <button type="button" className="btn" disabled={Boolean(pending)} onClick={() => setConfirming("")}>取消</button>
+            <button type="button" className="btn btn--danger" aria-label={`确认撤销令牌「${item.name}」`} disabled={Boolean(pending)} onClick={() => void revoke(item)}>
+              {pending === item.id ? "撤销中…" : "确认撤销"}
+            </button>
+          </div>
+        ) : null}
+
+        {editing === item.id ? (
+          <div className="token-edit">
+            <label className="account-field">显示名
+              <input name="tokenDisplayName" value={draft} maxLength={100} disabled={Boolean(pending)}
+                onChange={(event) => setDraft(event.target.value)}
+                onKeyDown={(event) => { if (event.key === "Enter" && draft.trim()) void saveIdentity(item, { displayName: draft.trim() }); }}
+                onBlur={() => { if (draft.trim() && draft !== (item.displayName || item.name)) void saveIdentity(item, { displayName: draft.trim() }); }}
+              />
+            </label>
+            <div className="account-field">
+              <span className="account-field__label">头像</span>
+              <div className="presets" role="radiogroup" aria-label="头像预设">
+                {AVATAR_PRESETS.map((item_) => <button type="button" key={item_.id}
+                  className={`preset${item.avatar === `preset:${item_.id}` ? " is-on" : ""}`}
+                  disabled={Boolean(pending)} title={item_.name}
+                  onClick={() => void saveIdentity(item, { avatar: `preset:${item_.id}` })}>
+                  <AgentMark id={item_.id} name={item_.name} size={34} />
+                  <span>{item_.name}</span>
+                </button>)}
+                <button type="button" className="preset preset--custom" disabled={Boolean(pending)} title="上传图片"
+                  onClick={() => { setAvatarFor(item.id); avatarInput.current?.click(); }}>
+                  <span className="agent-mark agent-mark--upload"><ImagePlus size={16} aria-hidden="true" /></span>
+                  <span>上传</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        <div className="agent-wb-inset">
+          <div className="agent-wb-inset__row">
+            <label className="token-embed" style={{ margin: 0 }}>
+              <input type="checkbox" aria-label={`嵌入工作台「${item.name}」`} checked={item.embed} disabled={Boolean(pending)} onChange={(event) => void saveEmbed(item, event.target.checked)} />
+              <span>允许嵌入工作台<span className="account-muted">（iframe 中打开小黑笔记；关闭后已有嵌入会话随即失效）</span></span>
+            </label>
+          </div>
+          {isSiteAdmin ? (
+            <div className="agent-wb-inset__row">
+              <label className="token-embed" style={{ margin: 0 }}>
+                <input type="checkbox" aria-label={`只读运维数据「${item.name}」`} checked={Boolean(item.adminRead)} disabled={Boolean(pending)} onChange={(event) => void saveAdminRead(item, event.target.checked)} />
+                <span>允许只读访问站点运维数据<span className="account-muted">（供 Agent/CLI 读取概览、数据透视、用户画像与审计日志）</span></span>
+              </label>
+            </div>
+          ) : null}
+          <div className="agent-wb-inset__row agent-wb-inset__row--col">
+            <label className="token-embed" style={{ margin: 0 }}>
+              <input
+                type="checkbox"
+                aria-label={`限制可访问空间「${item.name}」`}
+                checked={item.allowedScopes != null}
+                disabled={Boolean(pending)}
+                onChange={(event) => void saveAllowedScopes(item, event.target.checked ? ["personal"] : null)}
+              />
+              <span>限制可访问空间（空间白名单）<span className="account-muted">（未勾选时可访问账号全部空间）</span></span>
+            </label>
+            {item.allowedScopes != null ? (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 14px", paddingLeft: 24 }}>
+                {[{ id: "personal", name: "个人空间" }, ...spaceOptions].map((sp) => {
+                  const checked = item.allowedScopes!.includes(sp.id);
+                  return (
+                    <label key={sp.id} style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12 }}>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={Boolean(pending)}
+                        onChange={() => {
+                          const next = checked
+                            ? item.allowedScopes!.filter((id) => id !== sp.id)
+                            : [...item.allowedScopes!, sp.id];
+                          void saveAllowedScopes(item, next);
+                        }}
+                      />
+                      <span>{sp.name}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            ) : null}
+          </div>
+        </div>
+
+        <section className="token-webhook" aria-label={`Webhook 配置「${item.name}」`}>
+          <div className="token-webhook__head">
+            <span className="group-title">
+              <Bell size={12} aria-hidden="true" /> Webhook 主动通知
+            </span>
+            {wh?.lastAt ? (
+              <span className="account-muted">
+                最近投递 {formatTime(wh.lastAt)}{wh.lastStatus ? ` · HTTP ${wh.lastStatus}` : ""}
+              </span>
+            ) : (
+              <span className="account-muted">可选 · 未配置也可直接被 @ 或用 heinote listen 接收</span>
+            )}
+          </div>
+
+          {isPaused ? (
+            <div className="token-webhook__alert" role="alert">
+              <AlertTriangle size={14} aria-hidden="true" />
+              <span>{wh?.pausedReason}</span>
+              <button
+                type="button"
+                className="btn"
+                disabled={Boolean(pending)}
+                onClick={() => void saveWebhook(item, { webhookEnabled: true }, `已重新启用「${item.name}」的 Webhook`)}
+              >
+                重新启用
+              </button>
+            </div>
+          ) : null}
+
+          <div className="token-webhook__form">
+            <label className="account-field">
+              回调地址（POST JSON）
+              <input
+                type="url"
+                name={`webhookUrl-${item.id}`}
+                placeholder="https://agent.example.com/heinote/webhook"
+                value={whDraft.url}
+                disabled={Boolean(pending)}
+                maxLength={2048}
+                onChange={(event) => updateWebhookDraft(item.id, item, (prev) => ({ ...prev, url: event.target.value }))}
+              />
+            </label>
+
+            <div className="token-webhook__checks">
+              <label className="token-webhook__check">
+                <input
+                  type="checkbox"
+                  checked={whDraft.events.includes("chat.mention")}
+                  disabled={Boolean(pending) || (whDraft.events.length === 1 && whDraft.events.includes("chat.mention"))}
+                  onChange={() => updateWebhookDraft(item.id, item, (prev) => ({
+                    ...prev,
+                    events: prev.events.includes("chat.mention")
+                      ? prev.events.filter((e) => e !== "chat.mention")
+                      : [...prev.events, "chat.mention"],
+                  }))}
+                />
+                <span>页面聊天室 @提及与回复（chat.mention）</span>
+              </label>
+              <label className="token-webhook__check">
+                <input
+                  type="checkbox"
+                  checked={whDraft.events.includes("chat.message")}
+                  disabled={Boolean(pending) || (whDraft.events.length === 1 && whDraft.events.includes("chat.message"))}
+                  onChange={() => updateWebhookDraft(item.id, item, (prev) => ({
+                    ...prev,
+                    events: prev.events.includes("chat.message")
+                      ? prev.events.filter((e) => e !== "chat.message")
+                      : [...prev.events, "chat.message"],
+                  }))}
+                />
+                <span>页面聊天室全部新消息（chat.message）</span>
+              </label>
+              <label className="token-webhook__check">
+                <input
+                  type="checkbox"
+                  aria-label={`允许同空间成员触发「${item.name}」`}
+                  checked={whDraft.sharedTrigger}
+                  disabled={Boolean(pending)}
+                  onChange={(event) => updateWebhookDraft(item.id, item, (prev) => ({ ...prev, sharedTrigger: event.target.checked }))}
+                />
+                <span>允许同空间成员在聊天室 @ 唤醒</span>
+              </label>
+              {wh ? (
+                <label className="token-webhook__check">
+                  <input
+                    type="checkbox"
+                    aria-label={`启用 Webhook「${item.name}」`}
+                    checked={whDraft.enabled}
+                    disabled={Boolean(pending)}
+                    onChange={(event) => updateWebhookDraft(item.id, item, (prev) => ({ ...prev, enabled: event.target.checked }))}
+                  />
+                  <span>启用 Webhook 推送</span>
+                </label>
+              ) : null}
+            </div>
+
+            <div className="token-webhook__actions">
+              <button
+                type="button"
+                className="btn btn--primary"
+                disabled={Boolean(pending) || !whDraft.url.trim()}
+                onClick={() => void saveWebhook(
+                  item,
+                  {
+                    webhookUrl: whDraft.url.trim(),
+                    webhookEvents: whDraft.events,
+                    webhookEnabled: wh ? whDraft.enabled : true,
+                    webhookSharedTrigger: whDraft.sharedTrigger,
+                  },
+                  `已保存「${item.name}」的 Webhook 配置`,
+                )}
+              >
+                {pending === `wh:${item.id}` ? "保存中…" : "保存 Webhook"}
+              </button>
+              {wh ? (
+                <>
+                  <button type="button" className="btn" disabled={Boolean(pending)} onClick={() => void sendWebhookPing(item)}>
+                    <Send size={12} aria-hidden="true" />
+                    {pending === `ping:${item.id}` ? "发送中…" : "发送测试通知"}
+                  </button>
+                  <button type="button" className="btn" disabled={Boolean(pending)} onClick={() => void saveWebhook(item, { rotateWebhookSecret: true }, `已为「${item.name}」轮换签名密钥`)}>
+                    <RefreshCw size={12} aria-hidden="true" />
+                    轮换密钥
+                  </button>
+                  <button type="button" className="btn" disabled={Boolean(pending)} onClick={() => void saveWebhook(item, { webhookUrl: null }, `已清空「${item.name}」的 Webhook 配置`)}>
+                    清空
+                  </button>
+                </>
+              ) : null}
+            </div>
+          </div>
+
+          {whSecret ? (
+            <div className="token-webhook__secret" role="region" aria-label="Webhook 签名密钥">
+              <div className="account-secret__head">
+                <strong>Webhook 签名密钥（HMAC-SHA256）</strong>
+                <span className="account-muted">仅显示这一次</span>
+              </div>
+              <div className="account-secret__line">
+                <input className="account-secret__value" aria-label="Webhook 签名密钥值" value={whSecret} readOnly spellCheck={false} onFocus={(e) => e.target.select()} />
+                <button type="button" className="account-icon-btn" aria-label="复制 Webhook 密钥" onClick={() => void copyValue(whSecret, "Webhook 密钥")}>
+                  <Copy size={14} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {ping ? (
+            <div className={`token-webhook__ping ${ping.ok ? "is-ok" : "is-fail"}`} role="status">
+              <span>
+                {ping.ok
+                  ? `测试通过 · HTTP ${ping.httpStatus} · ${ping.durationMs}ms`
+                  : `测试失败 · ${ping.error || `HTTP ${ping.httpStatus}`} · ${ping.durationMs}ms`}
+              </span>
+            </div>
+          ) : null}
+
+          {wh ? (
+            <div className="token-webhook__logs">
+              <button
+                type="button"
+                className="token-webhook__logs-toggle"
+                aria-expanded={logsOpen}
+                onClick={() => {
+                  const next = !logsOpen;
+                  setDeliveriesOpen((current) => ({ ...current, [item.id]: next }));
+                  if (next) void loadDeliveries(item.id);
+                }}
+              >
+                <span>最近投递记录</span>
+                <ChevronDown size={13} className={logsOpen ? "is-open" : ""} aria-hidden="true" />
+              </button>
+              {logsOpen ? (
+                deliveriesLoading === item.id ? <p className="feed__empty">读取中…</p>
+                  : logs.length ? (
+                    <ul className="webhook-log-list" aria-label={`投递记录「${item.name}」`}>
+                      {logs.map((dlv) => (
+                        <li key={dlv.id} className={`webhook-log webhook-log--${dlv.status}`}>
+                          <span className="webhook-log__status">{DELIVERY_STATUS_LABEL[dlv.status] ?? dlv.status}</span>
+                          <span className="webhook-log__event">{dlv.event}</span>
+                          <span className="webhook-log__meta">
+                            {dlv.httpStatus ? `HTTP ${dlv.httpStatus}` : ""}
+                            {dlv.durationMs != null ? ` · ${dlv.durationMs}ms` : ""}
+                            {dlv.attempts > 1 ? ` · 第 ${dlv.attempts} 次` : ""}
+                          </span>
+                          <time className="feed__time" dateTime={dlv.createdAt}>{formatTime(dlv.createdAt)}</time>
+                          {(dlv.status === "failed" || dlv.status === "cancelled") ? (
+                            <button
+                              type="button"
+                              className="webhook-log__retry"
+                              disabled={Boolean(pending)}
+                              title="重试此投递"
+                              onClick={() => void retryDelivery(item, dlv.id)}
+                            >
+                              <RotateCcw size={11} aria-hidden="true" />
+                              重试
+                            </button>
+                          ) : null}
+                          {dlv.errorMessage ? (
+                            <div className="webhook-log__err">{dlv.errorMessage}</div>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : <p className="feed__empty">还没有投递记录。</p>
+              ) : null}
+            </div>
+          ) : null}
+        </section>
+
+        <div className="token-detail__feed">
+          <div className="group-title">最近写操作与审计 <span className="account-muted">创建于 {formatDate(item.createdAt)}</span></div>
+          {activityLoading === item.id ? <p className="feed__empty">读取中…</p>
+            : (activities[item.id]?.length ? <ul className="feed">
+              {activities[item.id].slice(0, 8).map((event) => <li className="feed__item" key={event.id}>
+                <span className={`feed__dot feed__dot--${event.action}`} aria-hidden="true" />
+                <span className="feed__act">{activityLabel(event)}</span>
+                {onOpenPage && event.pageId ? <button type="button" className="feed__page" onClick={() => onOpenPage(event.pageId)}>{event.pageTitle || "未命名"}</button>
+                  : <span className="feed__page">{event.pageTitle || "未命名"}</span>}
+                <time className="feed__time" dateTime={event.createdAt}>{formatTime(event.createdAt)}</time>
+              </li>)}
+              {(activities[item.id].length > 8) ? <li className="feed__more">共 {activities[item.id].length} 条，显示最近 8 条</li> : null}
+            </ul> : <p className="feed__empty">还没有写操作。Agent 使用令牌写入后，这里记录时间、动作与页面。</p>)}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className={`agent-workbench${creating || secret ? " is-creating" : ""}`}>
+      <aside className="agent-wb-index" aria-label="设备与 Agent 索引">
+        <div className="agent-wb-index__head">
+          <h2>Agent</h2>
+          <button
+            type="button"
+            className="account-icon-btn"
+            title="接入新设备或 Agent"
+            aria-label="接入新设备或 Agent"
+            onClick={selectConnect}
+          >
+            <Plus size={15} aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className="agent-wb-index__body">
+          <div className="agent-wb-group">
+            <div className="agent-wb-group__title">
+              <span>我的电脑</span>
+              <span>{deviceGroups.length}</span>
+            </div>
+            {deviceGroups.length > 0 ? (
+              deviceGroups.map((dev) => (
+                <button
+                  key={dev.deviceId}
+                  type="button"
+                  className={`agent-wb-item${effectiveKey === `device:${dev.deviceId}` ? " is-selected" : ""}`}
+                  onClick={() => selectDevice(dev.deviceId)}
+                >
+                  <span className={`chat-agent-dot ${dev.online ? "is-online" : "is-offline"}`} aria-hidden="true" />
+                  <span className="agent-wb-item__name">{dev.deviceName}</span>
+                  <span className="agent-wb-item__count">{dev.agents.length}</span>
+                </button>
+              ))
+            ) : (
+              <button
+                type="button"
+                className={`agent-wb-item${effectiveKey === "connect" ? " is-selected" : ""}`}
+                onClick={selectConnect}
+              >
+                <Laptop size={14} aria-hidden="true" />
+                <span className="agent-wb-item__name">连接电脑…</span>
+              </button>
+            )}
+          </div>
+
+          <div className="agent-wb-group">
+            <div className="agent-wb-group__title">
+              <span>API 令牌</span>
+              <span>{items.length}</span>
+            </div>
+            {items.length > 0 ? (
+              <ul className="agent-wb-tokens" aria-label="Agent 令牌" aria-busy={loading || Boolean(pending)}>
+                {items.map((item) => {
+                  const activeConn = Boolean(item.sseOnline) || Boolean(item.webhook?.enabled);
+                  return (
+                    <li key={item.id}>
+                      <button
+                        type="button"
+                        className={`agent-wb-item${effectiveKey === `token:${item.id}` ? " is-selected" : ""}`}
+                        aria-label={`令牌「${item.name}」`}
+                        aria-current={effectiveKey === `token:${item.id}` ? "true" : undefined}
+                        onClick={() => selectToken(item)}
+                      >
+                        <TokenAvatar tokenId={item.id} avatar={item.avatar} name={item.displayName || item.name} size={20} />
+                        <span className="agent-wb-item__name">{item.displayName || item.name}</span>
+                        {activeConn ? <span className="chat-agent-dot is-online" aria-hidden="true" /> : null}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : null}
+            <button
+              type="button"
+              className={`agent-wb-item agent-wb-item--add${effectiveKey === "create" ? " is-selected" : ""}`}
+              disabled={Boolean(pending) || Boolean(secret)}
+              onClick={startCreate}
+            >
+              <Plus size={14} aria-hidden="true" />
+              <span className="agent-wb-item__name">新建令牌</span>
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      <div className="agent-wb-detail">
+        <ListStatus loading={loading} error={error} retry={retry} empty={false} emptyText="" />
+        {renderPendingBanner()}
+        {renderSecretCard()}
+        {!secret ? (
+          effectiveKey === "create" ? renderCreateForm()
+            : selectedDevice ? renderDeviceDetail(selectedDevice)
+              : selectedToken ? renderTokenDetail(selectedToken)
+                : renderConnectView()
+        ) : null}
+        {notice ? <p className="account-muted agent-wb-notice" role="status">{notice}</p> : null}
+      </div>
+
+      <input ref={avatarInput} type="file" accept="image/jpeg,image/png,image/webp" hidden
+        onChange={(event) => { const file = event.target.files?.[0]; const item = items.find((t) => t.id === avatarFor); if (file && item) void uploadAvatar(item, file); event.target.value = ""; }} />
+    </div>
+  );
 }

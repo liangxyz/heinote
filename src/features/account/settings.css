@@ -45,7 +45,11 @@
 .settings-search__empty { padding: 12px 8px; color: var(--ink-2); font-size: 13px; }
 .settings-search__empty .btn { padding: 0; color: var(--blue); }
 .settings-main { min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.settings-main.is-split-host { overflow: hidden; display: flex; flex-direction: column; }
 .settings-main__content { width: 100%; max-width: 820px; margin: 0 auto; padding: 44px 48px 48px; }
+.settings-main__content.is-split-host { max-width: none; margin: 0; padding: 0; height: 100%; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.settings-main__content.is-split-host > .settings-panel:not([hidden]) { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.settings-main__content.is-split-host > .settings-panel:not([hidden]) > [data-setting="tokens"] { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .settings-heading { margin-bottom: 36px; }
 .settings-heading h1 { margin: 0 0 9px; color: var(--ink); font-size: 23px; line-height: 1.35; font-weight: 650; letter-spacing: -.025em; outline: none; }
 .settings-heading p { margin: 0; color: var(--ink-2); font-size: 13px; line-height: 1.6; }
@@ -131,7 +135,9 @@
   .settings-layout:not([data-detail="true"]) .settings-main { display: none; }
   .settings-layout[data-detail="true"] .settings-nav { display: none; }
   .settings-main { height: 100%; }
+  .settings-main.is-split-host { overflow-y: auto; display: block; }
   .settings-main__content { padding: 24px 24px 40px; }
+  .settings-main__content.is-split-host { padding: 20px 16px 36px; height: auto; display: block; }
   .settings-close { top: 15px; right: 14px; width: 44px; height: 44px; }
   .settings-back { min-height: 44px; margin: -8px 40px 22px -8px; }
   .settings-heading { margin-bottom: 30px; }

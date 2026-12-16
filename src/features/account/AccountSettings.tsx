@@ -1,4 +1,4 @@
-import { Archive, ChevronLeft, Inbox, KeyRound, LogOut, Search, Settings2, ShieldCheck, X } from "lucide-react";
+import { Archive, Bot, ChevronLeft, Inbox, LogOut, Search, Settings2, ShieldCheck, X } from "lucide-react";
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { Modal } from "../../components/Modal";
 import { personName, ProfileAvatar } from "../../components/ProfileAvatar";
@@ -35,8 +35,8 @@ const sections = [
     ] },
   { id: "invitations", label: "邀请", title: "邀请", group: "功能", description: "查看和处理空间邀请。", icon: Inbox,
     fields: [{ name: "邀请 空间 接受 拒绝", target: "invitations" }] },
-  { id: "tokens", label: "Agent 令牌", title: "Agent 令牌", group: "功能", description: "管理 Agent 调用小黑笔记 API 的访问凭据。", icon: KeyRound,
-    fields: [{ name: "令牌 token API 权限 名称 接入 地址 URL 批准", target: "tokens" }] },
+  { id: "tokens", label: "Agent 令牌", title: "Agent", group: "功能", description: "管理你的本机 Agent 中转与 API 令牌。", icon: Bot,
+    fields: [{ name: "令牌 token API 权限 名称 接入 地址 URL 批准 本机 中转 ACP CLI Agent", target: "tokens" }] },
   { id: "data", label: "数据", title: "数据", group: "功能", description: "导入导出笔记，并查看各空间附件占用。", icon: Archive,
     fields: [
       { name: "导出 备份 zip Markdown 数据 下载 export backup 导入 Obsidian Notion 迁移 import", target: "export-download" },
@@ -232,10 +232,10 @@ export function AccountSettings({ onClose, notice, initialSection }: { onClose()
             <button type="button" className="settings-nav__changelog" disabled={busy} onClick={() => setChangelogOpen(true)}>更新日志</button>
           </div>
         </aside>
-        <div className="settings-main" ref={content}>
-          <div className="settings-main__content">
+        <div className={`settings-main${current === "tokens" ? " is-split-host" : ""}`} ref={content}>
+          <div className={`settings-main__content${current === "tokens" ? " is-split-host" : ""}`}>
             {narrow ? <button type="button" className="settings-back" disabled={busy} onClick={() => request({ type: "back" })}><ChevronLeft size={17} />返回设置</button> : null}
-            <header className="settings-heading"><h1 tabIndex={-1}>{selected.title}</h1><p>{selected.description}</p></header>
+            {current !== "tokens" || narrow ? <header className="settings-heading"><h1 tabIndex={-1}>{selected.title}</h1><p>{selected.description}</p></header> : null}
             {available.map(({ id: key, title }) => {
               const active = key === current && (!narrow || mobileDetail);
               return <section key={key} id={`${id}-panel-${key}`} role={narrow ? "region" : "tabpanel"}
