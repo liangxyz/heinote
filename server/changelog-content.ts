@@ -15,6 +15,24 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.126",
+    "date": "2026-12-16",
+    "items": [
+      {
+        "category": "feature",
+        "text": "桌面客户端与桌面 PWA 升级为无顶栏融轨窗口：Windows 去掉原生标题栏并保留 Win11 圆角、阴影与边缘缩放，将三键无缝融入暖灰页签托盘并随浅/深色主题同步边框；macOS 采用沉浸隐藏标题栏，红绿灯自然落入左上角托盘；同步支持桌面浏览器 PWA 的 `window-controls-overlay` 标题栏融合，并提高最低启动器版本要求以引导存量桌面端平滑升级。"
+      },
+      {
+        "category": "improvement",
+        "text": "优化桌面端新建笔记入口：左侧目录顶部升级为全宽分体式「+ 新建笔记」按钮（支持下拉选择页面、数据库、画布与导入），顶部页签栏 `+` 按钮紧跟末页签并支持右键选类型。"
+      },
+      {
+        "category": "fix",
+        "text": "加固浏览器导入文件扫描、压缩包检测与后台导入任务 IPC 落盘稳定性。"
+      }
+    ]
+  },
+  {
     "version": "0.1.125",
     "date": "2026-12-16",
     "items": [

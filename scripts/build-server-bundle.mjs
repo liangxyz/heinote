@@ -19,7 +19,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { rolldown } from "rolldown";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const DEFAULT_MIN_LAUNCHER_VERSION = "0.1.121";
+const DEFAULT_MIN_LAUNCHER_VERSION = "0.1.126";
 
 function parseArgs(argv) {
   let outDir = join(ROOT, "release", "desktop-app-bundle");
