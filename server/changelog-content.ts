@@ -15,6 +15,20 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.125",
+    "date": "2026-12-16",
+    "items": [
+      {
+        "category": "fix",
+        "text": "修复已加载新版页面时旧 Service Worker 滞留误报「发现新版本」的问题：检测到待激活 Service Worker 时先核验 `/api/version`，确认页面已最新则静默接管缓存不再误弹窗；同时修复更新弹窗缺少版本差时退化拉取全量历史并截断为最近 40 个版本（如 `v0.1.85 – v0.1.124`）的问题。"
+      },
+      {
+        "category": "fix",
+        "text": "修复桌面客户端检测到需要升级启动器安装包时，后台定时巡检仍重复下载热更新包的问题。"
+      }
+    ]
+  },
+  {
     "version": "0.1.124",
     "date": "2026-12-15",
     "items": [
