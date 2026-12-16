@@ -38,6 +38,8 @@ export interface ChatResolvedAgent {
   active: boolean;
 }
 
+export type ChatAgentChannel = "runner" | "sse" | "webhook" | "offline";
+
 export interface ChatAgentCandidate {
   tokenId: string;
   name: string;
@@ -46,6 +48,40 @@ export interface ChatAgentCandidate {
   ownerName: string;
   isOwn: boolean;
   sharedTrigger: boolean;
+  kind?: "token" | "runner";
+  online?: boolean;
+  channel?: ChatAgentChannel;
+  deviceId?: string;
+  deviceName?: string;
+  adapter?: string;
+  protocol?: string;
+}
+
+export type ChatAgentRunPhase =
+  | "starting"
+  | "thinking"
+  | "tool"
+  | "streaming"
+  | "done"
+  | "error"
+  | "cancelled";
+
+export interface ChatAgentRunStatus {
+  runId: string;
+  pageId: string;
+  scope: string;
+  agentId: string;
+  agentName: string;
+  agentAvatar: string;
+  deviceName?: string;
+  phase: ChatAgentRunPhase;
+  detail?: string;
+  toolName?: string;
+  text?: string;
+  error?: string;
+  replyToId?: string | null;
+  startedAt: string;
+  updatedAt: string;
 }
 
 export interface ChatReplyPreview {
@@ -138,6 +174,7 @@ export interface ChatPageListResponse {
   canMentionMembers: boolean;
   publicChatOpen: boolean;
   agents: ChatAgentCandidate[];
+  activeRuns?: ChatAgentRunStatus[];
 }
 
 export interface PublicChatListResponse {
@@ -180,7 +217,7 @@ export interface ChatUnreadSummary {
 
 export interface ChatRealtimeEvent {
   type: "chat_event";
-  action: "created" | "updated" | "deleted" | "reaction" | "read";
+  action: "created" | "updated" | "deleted" | "reaction" | "read" | "agent_run" | "agents_changed";
   scope: string;
   pageId: string;
   messageId?: string;
@@ -192,6 +229,7 @@ export interface ChatRealtimeEvent {
   mentionedUserIds?: string[];
   mentionedAgentTokenIds?: string[];
   replyToAuthorId?: string | null;
+  run?: ChatAgentRunStatus;
 }
 
 export const CHAT_SUPPORTED_KINDS = new Set<NotePage["kind"]>(["document", "database", "app", "canvas"]);

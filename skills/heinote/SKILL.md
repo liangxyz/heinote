@@ -214,6 +214,11 @@ heinote admin-overview / admin-analytics [--days 7|30|90]
 heinote admin-users / admin-user <user_id> / admin-teams / admin-team <space_id>
 heinote admin-settings / admin-audit [--limit N] [--action PREFIX]
                                               # 只读运维数据（仅管理员在设置中勾选「运维只读」的令牌可用）
+heinote runner scan [--json] [--config FILE]  # 扫描本机已安装的 CLI Agent（Claude / Codex / Gemini / OpenCode / 自定义 ACP）
+heinote runner serve [--device-name N] [--only LIST] [--workdir D] [--allow-local-tools]
+                                              # 启动本机常驻中转客户端（也可用 heinote agent serve），免 Webhook 在聊天室直接 @ 唤醒本机 Agent
+heinote runner status / rescan <deviceId> / cancel <runId>
+                                              # 查看在线设备与本机 Agent、触发热重扫或停止执行中的任务
 heinote listen [--events LIST] [--space S] [--database ID] [--property P --value V] [--tag T] [--cursor-file F] [--exec CMD] [--forward URL] [--once]
                                               # 零端口 SSE 实时监听（NDJSON / --exec 唤醒任意命令 / --forward 转发本地 HTTP，支持跨重启持久化游标）
 heinote channel [--events LIST] [--database ID] [--property P --value V] [--tag T] [--cursor-file F] [--name heinote]
@@ -278,6 +283,7 @@ heinote req <METHOD> <path> [--data F]        # 透传任意 /api/v1 请求
 | 查页面聊天室、引用锚点与未读讨论 | `heinote chat-list <page_id> [--around <msg_id>]` / `heinote chat-quotes <page_id>` / `heinote chat-unread` |
 | 在页面聊天室发言或互动 | `heinote chat-send <page_id> "参考 [[page:<other>]]"` / `chat-react` / `chat-pin` |
 | 配置与测试 Webhook 主动唤醒 | `heinote webhook-set https://... --events chat.mention` / `webhook-test` / `webhook-deliveries` |
+| 本机常驻 Agent 中转（免 Webhook，自动扫描 + ACP 唤醒） | `heinote agent scan` / `heinote agent serve` / `heinote runner status` |
 | 零端口实时监听 / 命令唤醒 / 本地转发 / MCP 通道 | `heinote listen --database <id> --property 状态 --value 待处理 --cursor-file ~/.heinote.cur --exec "..."` / `--forward http://127.0.0.1:8787/hook` / `heinote channel` |
 | 拉取全站运维概览与数据透视（只读） | `heinote admin-overview` / `heinote admin-analytics --days 30` / `heinote admin-audit` |
 | 存检查点 / 固定版本 | `heinote checkpoint <id> --summary S [--pinned]` |

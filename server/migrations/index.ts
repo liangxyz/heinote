@@ -21,6 +21,7 @@ import migration018 from "./018-multi-instance-agent.ts";
 import migration019 from "./019-public-share-site.ts";
 import migration020 from "./020-remote-mounts.ts";
 import migration021 from "./021-app-connections.ts";
+import migration022 from "./022-agent-runners.ts";
 
 /** A migration mutates the open database inside the runner's transaction. */
 export interface Migration {
@@ -33,7 +34,7 @@ export interface Migration {
  * The ordered migration chain. Versions must be contiguous starting at 2;
  * version 1 is the baseline every pre-migration database already carries.
  */
-export const MIGRATIONS: Migration[] = [migration002, migration003, migration004, migration005, migration006, migration007, migration008, migration009, migration010, migration011, migration012, migration013, migration014, migration015, migration016, migration017, migration018, migration019, migration020, migration021];
+export const MIGRATIONS: Migration[] = [migration002, migration003, migration004, migration005, migration006, migration007, migration008, migration009, migration010, migration011, migration012, migration013, migration014, migration015, migration016, migration017, migration018, migration019, migration020, migration021, migration022];
 export const LATEST_VERSION = MIGRATIONS.length ? Math.max(...MIGRATIONS.map((m) => m.version)) : 1;
 
 const SNAPSHOTS_KEPT = 3;

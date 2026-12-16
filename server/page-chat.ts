@@ -32,6 +32,7 @@ import type { NotePage, StoredFile } from "../src/core/types.ts";
 import { asAuthor, fail, id, type Actor, type Row, type Store, type User } from "./store.ts";
 import { parseAllowedScopes } from "./token-identity.ts";
 import type { ChatWebhookEventInput } from "./webhooks.ts";
+import type { AgentRunnerHub } from "./agent-runners.ts";
 
 const MAX_WORKSPACE_BODY = 8000;
 const MAX_PUBLIC_BODY = 2000;
@@ -386,6 +387,8 @@ function hydrateMessages(
     canEditOwn: boolean;
     publicMode: boolean;
     publicAllowedPages?: Map<string, NotePage>;
+    isTokenSseOnline?: (tokenId: string) => boolean;
+    runners?: AgentRunnerHub;
   },
 ): ChatMessageDto[] {
   if (!rows.length) return [];
@@ -501,6 +504,20 @@ function hydrateMessages(
     }
     const row = agentCache.get(tokenId);
     if (!row) {
+      if (tokenId.startsWith("ra_")) {
+        const live = context.runners?.resolveAgentMeta(tokenId);
+        if (live) return live;
+        const rrow = store.one("SELECT id, user_id, display_name, avatar FROM runner_agents WHERE id=?", tokenId);
+        if (rrow) {
+          return {
+            tokenId: String(rrow.id),
+            name: String(rrow.display_name || fallbackName || "Agent"),
+            avatar: rrow.avatar == null ? "initial" : String(rrow.avatar),
+            ownerUserId: String(rrow.user_id),
+            active: false,
+          };
+        }
+      }
       return {
         tokenId,
         name: fallbackName || "Agent",
@@ -514,7 +531,8 @@ function hydrateMessages(
       name: String(row.display_name || row.name),
       avatar: row.avatar == null ? "initial" : String(row.avatar),
       ownerUserId: String(row.user_id),
-      active: Number(row.webhook_enabled ?? 0) === 1 && Boolean(row.webhook_url),
+      active: (Number(row.webhook_enabled ?? 0) === 1 && Boolean(row.webhook_url))
+        || Boolean(context.isTokenSseOnline?.(tokenId)),
     };
   };
 
@@ -940,6 +958,11 @@ function tokenMatchesScope(ownerUserId: string, canonicalScope: string, rawAllow
   return allowed.includes(external);
 }
 
+export interface ChatAgentRuntimeDeps {
+  isTokenSseOnline?: (tokenId: string) => boolean;
+  runners?: AgentRunnerHub;
+}
+
 export interface DiscoverableAgentDto {
   tokenId: string;
   name: string;
@@ -953,9 +976,19 @@ export interface DiscoverableAgentDto {
   webhookEnabled: boolean;
   canMention: boolean;
   scopes: string[];
+  kind?: "token" | "runner";
+  online?: boolean;
+  channel?: "runner" | "sse" | "webhook" | "offline";
+  deviceName?: string;
+  adapter?: string;
 }
 
-export function listDiscoverableAgents(store: Store, who: Actor, requestedSpace?: string): { scope: string; agents: DiscoverableAgentDto[] } {
+export function listDiscoverableAgents(
+  store: Store,
+  who: Actor,
+  requestedSpace?: string,
+  runtime?: ChatAgentRuntimeDeps,
+): { scope: string; agents: DiscoverableAgentDto[] } {
   const targetScopes: string[] = [];
   if (requestedSpace !== undefined && requestedSpace.trim() !== "") {
     const reqScope = requestedSpace.trim();
@@ -1012,6 +1045,8 @@ export function listDiscoverableAgents(store: Store, who: Actor, requestedSpace?
       const webhookEnabled = Number(row.webhook_enabled ?? 0) === 1
         && Boolean(row.webhook_url)
         && Boolean(row.webhook_secret);
+      const sseOnline = Boolean(runtime?.isTokenSseOnline?.(tokenId));
+      const channel = sseOnline ? "sse" : webhookEnabled ? "webhook" : "offline";
       const canMention = !isSelf && (isOwn || sharedTrigger);
 
       const existing = byToken.get(tokenId);
@@ -1031,7 +1066,39 @@ export function listDiscoverableAgents(store: Store, who: Actor, requestedSpace?
           webhookEnabled,
           canMention,
           scopes: [extScope],
+          kind: "token",
+          online: sseOnline || webhookEnabled,
+          channel,
         });
+      }
+    }
+
+    if (runtime?.runners) {
+      for (const candidate of runtime.runners.listMentionableForScope(who, canonicalScope)) {
+        const existing = byToken.get(candidate.tokenId);
+        if (existing) {
+          if (!existing.scopes.includes(extScope)) existing.scopes.push(extScope);
+        } else {
+          byToken.set(candidate.tokenId, {
+            tokenId: candidate.tokenId,
+            name: candidate.name,
+            displayName: candidate.name,
+            avatar: candidate.avatar,
+            ownerUserId: candidate.ownerUserId,
+            ownerName: candidate.ownerName,
+            isOwn: candidate.isOwn,
+            isSelf: Boolean(who.tokenId && who.tokenId === candidate.tokenId),
+            sharedTrigger: candidate.sharedTrigger,
+            webhookEnabled: false,
+            canMention: !who.tokenId || who.tokenId !== candidate.tokenId,
+            scopes: [extScope],
+            kind: "runner",
+            online: true,
+            channel: "runner",
+            deviceName: candidate.deviceName,
+            adapter: candidate.adapter,
+          });
+        }
       }
     }
   }
@@ -1047,6 +1114,7 @@ export function listMentionableAgentsForScope(
   who: Actor,
   scope: string,
   canMentionMembers: boolean,
+  runtime?: ChatAgentRuntimeDeps,
 ): ChatAgentCandidate[] {
   if (!canMentionMembers) return [];
   let rows: Row[];
@@ -1054,25 +1122,27 @@ export function listMentionableAgentsForScope(
     const ownerId = scope.slice("user:".length);
     if (ownerId !== who.user.id) return [];
     rows = store.all(
-      `SELECT t.id, t.user_id, t.name, t.display_name, t.avatar, t.allowed_scopes, t.webhook_shared_trigger, u.display_name AS owner_name
+      `SELECT t.id, t.user_id, t.name, t.display_name, t.avatar, t.allowed_scopes,
+              t.webhook_enabled, t.webhook_url, t.webhook_secret, t.webhook_shared_trigger,
+              u.display_name AS owner_name
        FROM tokens t
        JOIN users u ON u.id = t.user_id
        WHERE t.user_id = ?
-         AND t.webhook_enabled = 1
-         AND t.webhook_url IS NOT NULL AND t.webhook_url != ''
-         AND t.webhook_secret IS NOT NULL AND t.webhook_secret != ''
+         AND COALESCE(t.embed, 0) = 0
+         AND NOT EXISTS (SELECT 1 FROM oauth_grants g WHERE g.token_id = t.id)
        ORDER BY t.created_at ASC`,
       ownerId,
     );
   } else {
     rows = store.all(
-      `SELECT t.id, t.user_id, t.name, t.display_name, t.avatar, t.allowed_scopes, t.webhook_shared_trigger, u.display_name AS owner_name
+      `SELECT t.id, t.user_id, t.name, t.display_name, t.avatar, t.allowed_scopes,
+              t.webhook_enabled, t.webhook_url, t.webhook_secret, t.webhook_shared_trigger,
+              u.display_name AS owner_name
        FROM tokens t
        JOIN members m ON m.user_id = t.user_id AND m.space_id = ?
        JOIN users u ON u.id = t.user_id
-       WHERE t.webhook_enabled = 1
-         AND t.webhook_url IS NOT NULL AND t.webhook_url != ''
-         AND t.webhook_secret IS NOT NULL AND t.webhook_secret != ''
+       WHERE COALESCE(t.embed, 0) = 0
+         AND NOT EXISTS (SELECT 1 FROM oauth_grants g WHERE g.token_id = t.id)
          AND (t.user_id = ? OR t.webhook_shared_trigger = 1)
        ORDER BY CASE WHEN t.user_id = ? THEN 0 ELSE 1 END, t.created_at ASC`,
       scope,
@@ -1080,17 +1150,48 @@ export function listMentionableAgentsForScope(
       who.user.id,
     );
   }
-  return rows
+
+  const tokenCandidates: ChatAgentCandidate[] = rows
     .filter((row) => tokenMatchesScope(String(row.user_id), scope, row.allowed_scopes))
-    .map((row) => ({
-    tokenId: String(row.id),
-    name: String(row.display_name || row.name),
-    avatar: row.avatar == null ? "initial" : String(row.avatar),
-    ownerUserId: String(row.user_id),
-    ownerName: String(row.owner_name || ""),
-    isOwn: String(row.user_id) === who.user.id,
-    sharedTrigger: Number(row.webhook_shared_trigger ?? 1) === 1,
-  }));
+    .filter((row) => !(who.tokenId && who.tokenId === String(row.id)))
+    .map((row) => {
+      const tokenId = String(row.id);
+      const webhookReady = Number(row.webhook_enabled ?? 0) === 1
+        && Boolean(row.webhook_url)
+        && Boolean(row.webhook_secret);
+      const sseOnline = Boolean(runtime?.isTokenSseOnline?.(tokenId));
+      const channel: ChatAgentCandidate["channel"] = sseOnline ? "sse" : webhookReady ? "webhook" : "offline";
+      return {
+        tokenId,
+        name: String(row.display_name || row.name),
+        avatar: row.avatar == null ? "initial" : String(row.avatar),
+        ownerUserId: String(row.user_id),
+        ownerName: String(row.owner_name || ""),
+        isOwn: String(row.user_id) === who.user.id,
+        sharedTrigger: Number(row.webhook_shared_trigger ?? 1) === 1,
+        kind: "token" as const,
+        online: sseOnline || webhookReady,
+        channel,
+      };
+    });
+
+  const runnerCandidates = runtime?.runners
+    ? runtime.runners.listMentionableForScope(who, scope)
+    : [];
+
+  const rank = (c: ChatAgentCandidate): number => {
+    if (c.channel === "runner") return 0;
+    if (c.channel === "sse") return 1;
+    if (c.channel === "webhook") return 2;
+    return 3;
+  };
+
+  return [...runnerCandidates, ...tokenCandidates].sort((a, b) => {
+    const r = rank(a) - rank(b);
+    if (r !== 0) return r;
+    if (a.isOwn !== b.isOwn) return a.isOwn ? -1 : 1;
+    return a.name.localeCompare(b.name, "zh-CN");
+  });
 }
 
 /** Core service functions usable both by HTTP routes and MCP tools. */
@@ -1142,6 +1243,7 @@ export function listPageMessages(
   who: Actor,
   pageId: string,
   options: { limit?: number; before?: string; after?: string; around?: string; q?: string; pinnedOnly?: boolean } = {},
+  runtime?: ChatAgentRuntimeDeps,
 ): ChatPageListResponse {
   const { scope, page } = store.page(who, pageId);
   if (!supportsPageChat(page.kind)) fail(400, "该类型页面不支持聊天室。", "chat_unsupported");
@@ -1315,6 +1417,8 @@ export function listPageMessages(
     canPin: perms.canPin,
     canEditOwn: perms.canPost,
     publicMode: false,
+    isTokenSseOnline: runtime?.isTokenSseOnline,
+    runners: runtime?.runners,
   };
 
   return {
@@ -1333,7 +1437,8 @@ export function listPageMessages(
     canManage: perms.canManage,
     canMentionMembers: perms.canMentionMembers,
     publicChatOpen: perms.publicChatOpen,
-    agents: listMentionableAgentsForScope(store, who, scope, perms.canMentionMembers),
+    agents: listMentionableAgentsForScope(store, who, scope, perms.canMentionMembers, runtime),
+    activeRuns: runtime?.runners?.listActiveRuns(scope, pageId) ?? [],
   };
 }
 
@@ -1344,6 +1449,7 @@ export function postWorkspaceMessage(
   rawInput: unknown,
   emit?: (canonicalScope: string, event: ChatRealtimeEvent) => void,
   onWebhookEvent?: (event: ChatWebhookEventInput) => void,
+  runtime?: ChatAgentRuntimeDeps,
 ): ChatMessageDto {
   const input = parse(createMessageSchema, rawInput ?? {});
   const { scope, page } = store.page(who, pageId);
@@ -1453,7 +1559,10 @@ export function postWorkspaceMessage(
     canPin: perms.canPin,
     canEditOwn: perms.canPost,
     publicMode: false,
+    isTokenSseOnline: runtime?.isTokenSseOnline,
+    runners: runtime?.runners,
   });
+  runtime?.runners?.markTokenReplied(who.tokenId, pageId);
 
   emit?.(scope, {
     type: "chat_event",
@@ -1689,14 +1798,19 @@ export function attachPageChat(
     sessionUser,
     notifyChat,
     onWebhookEvent,
+    isTokenSseOnline,
+    runners,
   }: {
     store: Store;
     actor: (req: Request) => Actor;
     sessionUser: (req: Request) => User | undefined;
     notifyChat?: (canonicalScope: string, event: ChatRealtimeEvent, ownerUserId?: string) => void;
     onWebhookEvent?: (event: ChatWebhookEventInput, req?: Request) => void;
+    isTokenSseOnline?: (tokenId: string) => boolean;
+    runners?: AgentRunnerHub;
   },
 ): void {
+  const runtime: ChatAgentRuntimeDeps = { isTokenSseOnline, runners };
   const postRateLog = new Map<string, number[]>();
   const reactionRateLog = new Map<string, number[]>();
 
@@ -1719,7 +1833,7 @@ export function attachPageChat(
   app.get("/api/v1/agents", (req, res) => {
     const who = actor(req);
     const space = typeof req.query.space === "string" ? req.query.space : undefined;
-    res.json(listDiscoverableAgents(store, who, space));
+    res.json(listDiscoverableAgents(store, who, space, runtime));
   });
 
   app.get("/api/v1/chat/unread", (req, res) => {
@@ -1741,14 +1855,14 @@ export function attachPageChat(
     const around = typeof req.query.around === "string" ? req.query.around : undefined;
     const q = typeof req.query.q === "string" ? req.query.q : undefined;
     const pinnedOnly = req.query.pinned === "1" || req.query.pinned === "true";
-    res.json(listPageMessages(store, who, pageId, { limit, before, after, around, q, pinnedOnly }));
+    res.json(listPageMessages(store, who, pageId, { limit, before, after, around, q, pinnedOnly }, runtime));
   });
 
   app.post("/api/v1/pages/:id/messages", (req, res) => {
     const who = actor(req);
     const pageId = String(req.params.id ?? "");
     res.status(201).json(
-      postWorkspaceMessage(store, who, pageId, req.body, emitWorkspace, (evt) => onWebhookEvent?.(evt, req)),
+      postWorkspaceMessage(store, who, pageId, req.body, emitWorkspace, (evt) => onWebhookEvent?.(evt, req), runtime),
     );
   });
 

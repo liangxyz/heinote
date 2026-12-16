@@ -864,6 +864,11 @@ Agent 可以向站点申请一次授权。未持凭据的 Agent 也能发起，�
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
 | GET | `/events` | 建立令牌级 SSE 实时事件流（支持 `events`、`space`、`database`、`property`、`value`、`tag`、`sharedTrigger`、`once`、`after` 与 `Last-Event-ID` 跨重启持久化重放，无需回调地址与公网端口） |
+| GET | `/runners` | 查看当前账号在线的本机中转设备（`heinote runner serve` / `heinote agent serve`）与自动扫描上报的本机 CLI Agent 清单 |
+| PATCH | `/runners/agents/:agentId` | 更新本机上报 Agent 的展示名、头像或同空间共享触发开关（`sharedTrigger`，仅登录用户本人） |
+| DELETE | `/runners/agents/:agentId` | 移除不再使用的本机 Agent 离线记录（仅登录用户本人） |
+| POST | `/runners/runs/:runId/cancel` | 停止正在执行的本机 Agent 任务并立即吊销其短时委派凭证 |
+| POST | `/runners/devices/:deviceId/rescan` | 通知指定在线设备重新扫描本机已安装的 CLI Agent 并刷新上报列表 |
 | GET | `/webhook` | 读取当前令牌的 Webhook 配置摘要（不回显密钥明文） |
 | PUT | `/webhook` | 注册或更新当前令牌的 Webhook（`{ url, events?, enabled?, sharedTrigger?, rotateSecret? }`；首次配置或轮换时一次性返回 `webhookSecret`） |
 | DELETE | `/webhook` | 清空当前令牌的 Webhook 配置、密钥并取消待投递任务 |

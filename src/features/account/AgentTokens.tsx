@@ -1,7 +1,7 @@
-import { AlertTriangle, Bell, ChevronDown, Copy, ImagePlus, Pencil, Plus, RefreshCw, RotateCcw, Send, Terminal, Trash2 } from "lucide-react";
+import { AlertTriangle, Bell, ChevronDown, Copy, ImagePlus, Laptop, Pencil, Plus, RefreshCw, RotateCcw, Send, Terminal, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { AVATAR_PRESETS, AgentMark, TokenAvatar } from "../../components/AgentMark";
-import { subscribeAuthRequests } from "../../collaboration/client";
+import { subscribeAuthRequests, subscribeChatEvents } from "../../collaboration/client";
 import { copyText } from "../../core/clipboard";
 import { getShareOriginInfo, isLoopbackOrigin } from "../../core/share-origin";
 import type { AccountPanelProps, TokenSecret } from "./account-panel";
@@ -44,6 +44,34 @@ interface AgentToken {
   createdAt: string;
   lastUsedAt: string | null;
   webhook: WebhookConfig | null;
+  sseOnline?: boolean;
+}
+
+interface RunnerDevice {
+  connectionId: string;
+  deviceId: string;
+  deviceName: string;
+  platform: string;
+  cliVersion: string;
+  connectedAt: string;
+  agentCount: number;
+}
+
+interface RunnerAgentItem {
+  id: string;
+  deviceId: string;
+  deviceName: string;
+  key: string;
+  adapter: string;
+  displayName: string;
+  avatar: string;
+  protocol: string;
+  sharedTrigger: boolean;
+  online: boolean;
+  supportsSteer: boolean;
+  version: string | null;
+  createdAt: string;
+  lastSeenAt: string;
 }
 
 interface SpaceOption {
@@ -199,6 +227,9 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
   const [deliveriesOpen, setDeliveriesOpen] = useState<Record<string, boolean>>({});
   const [deliveriesMap, setDeliveriesMap] = useState<Record<string, WebhookDelivery[]>>({});
   const [deliveriesLoading, setDeliveriesLoading] = useState("");
+  const [runnerDevices, setRunnerDevices] = useState<RunnerDevice[]>([]);
+  const [runnerAgents, setRunnerAgents] = useState<RunnerAgentItem[]>([]);
+  const [runnerBusy, setRunnerBusy] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
   const avatarInput = useRef<HTMLInputElement>(null);
 
@@ -223,6 +254,72 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
       /* Keep current pending requests if refresh fails transiently. */
     }
   }, []);
+
+  const fetchRunners = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const res = await api<{ devices?: RunnerDevice[]; agents?: RunnerAgentItem[] }>("/api/v1/runners", { signal });
+      if (!signal?.aborted) {
+        setRunnerDevices(Array.isArray(res.devices) ? res.devices : []);
+        setRunnerAgents(Array.isArray(res.agents) ? res.agents : []);
+      }
+    } catch {
+      /* Ignore transient refresh failures. */
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!active) return;
+    const controller = new AbortController();
+    void fetchRunners(controller.signal);
+    const stop = subscribeChatEvents((evt) => {
+      if (evt.action === "agents_changed") void fetchRunners();
+    });
+    return () => {
+      controller.abort();
+      stop();
+    };
+  }, [active, fetchRunners]);
+
+  const toggleRunnerShared = async (agent: RunnerAgentItem, sharedTrigger: boolean) => {
+    setRunnerBusy(agent.id);
+    try {
+      await api(`/api/v1/runners/agents/${encodeURIComponent(agent.id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ sharedTrigger }),
+      });
+      await fetchRunners();
+      setNotice(sharedTrigger ? `已允许同空间成员 @「${agent.displayName}」` : `已恢复仅本人可 @「${agent.displayName}」`);
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setRunnerBusy("");
+    }
+  };
+
+  const removeRunnerAgent = async (agent: RunnerAgentItem) => {
+    setRunnerBusy(agent.id);
+    try {
+      await api(`/api/v1/runners/agents/${encodeURIComponent(agent.id)}`, { method: "DELETE" });
+      await fetchRunners();
+      setNotice(`已移除本机 Agent 记录「${agent.displayName}」`);
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setRunnerBusy("");
+    }
+  };
+
+  const rescanRunnerDevice = async (device: RunnerDevice) => {
+    setRunnerBusy(device.deviceId);
+    try {
+      await api(`/api/v1/runners/devices/${encodeURIComponent(device.deviceId)}/rescan`, { method: "POST" });
+      setNotice(`已通知 ${device.deviceName} 重新扫描本机 CLI`);
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setRunnerBusy("");
+    }
+  };
 
   useEffect(() => {
     if (!active) return;
@@ -629,6 +726,78 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
         </p>
       </section>
     ) : null}
+    {!creating ? (
+      <section className="agent-connect agent-runners" aria-label="本机 Agent 中转">
+        <div className="agent-connect__head">
+          <div className="agent-connect__title">
+            <Laptop size={15} aria-hidden="true" />
+            <strong>本机 Agent 中转</strong>
+            <span className="tag">{runnerDevices.length > 0 ? `${runnerDevices.length} 台在线` : "免 Webhook"}</span>
+          </div>
+          <button type="button" className="btn" onClick={() => void copyValue("heinote agent serve", "启动命令")}>
+            <Copy size={13} aria-hidden="true" />复制启动命令
+          </button>
+        </div>
+        {runnerDevices.length > 0 ? (
+          <div className="agent-runners__devices">
+            {runnerDevices.map((dev) => (
+              <div key={dev.connectionId} className="agent-runners__device-row">
+                <span className="chat-agent-dot is-online" aria-hidden="true" />
+                <strong>{dev.deviceName}</strong>
+                {dev.platform ? <span className="account-muted">{dev.platform}</span> : null}
+                <span className="account-muted">已上报 {dev.agentCount} 个 Agent</span>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ marginLeft: "auto" }}
+                  disabled={runnerBusy === dev.deviceId}
+                  onClick={() => void rescanRunnerDevice(dev)}
+                >
+                  <RefreshCw size={12} aria-hidden="true" />重新扫描
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : null}
+        {runnerAgents.length > 0 ? (
+          <ul className="agent-runners__list">
+            {runnerAgents.map((ra) => (
+              <li key={ra.id} className="agent-runners__item">
+                <TokenAvatar tokenId={ra.id} avatar={ra.avatar} name={ra.displayName} size={22} />
+                <span className={`chat-agent-dot ${ra.online ? "is-online" : "is-offline"}`} aria-hidden="true" />
+                <span className="agent-runners__name">{ra.displayName}</span>
+                <span className="tag">{ra.deviceName}</span>
+                <span className="tag">{ra.protocol}</span>
+                <label className="agent-runners__share">
+                  <input
+                    type="checkbox"
+                    checked={ra.sharedTrigger}
+                    disabled={runnerBusy === ra.id}
+                    onChange={(e) => void toggleRunnerShared(ra, e.target.checked)}
+                  />
+                  <span>允许同空间他人 @</span>
+                </label>
+                {!ra.online ? (
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    title="移除离线记录"
+                    disabled={runnerBusy === ra.id}
+                    onClick={() => void removeRunnerAgent(ra)}
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="agent-connect__hint">
+            在电脑终端运行 <code>heinote agent serve</code>，客户端会自动扫描本机已安装的 Claude Code、Codex、Gemini CLI 等并通过长连接上报；无需配置公网 Webhook，即可在任意页面聊天室直接 <code>@</code> 唤醒。
+          </p>
+        )}
+      </section>
+    ) : null}
     {pendingRequests.length ? (
       <section className="agent-pending" aria-label="待批准的 Agent 请求">
         <div className="agent-pending__head">
@@ -678,7 +847,7 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
         </ul>
       </section>
     ) : null}
-    <p className="account-muted">令牌供 Agent 调用 API。每个令牌携带一个 Agent 身份，可配置 Webhook 在页面聊天室 @ 唤醒。</p>
+    <p className="account-muted">令牌供 Agent 调用 API。所有有空间权限的令牌均可直接在页面聊天室被 @（本机常驻中转或 SSE 实时监听无需配置 Webhook；Webhook 适合云端固定地址回调）。</p>
     <ListStatus loading={loading} error={error} retry={retry} empty={false} emptyText="" />
     {items.length ? <ul className="account-token-list" aria-label="Agent 令牌" aria-busy={loading || Boolean(pending)}>
       {items.map((item) => {
@@ -698,6 +867,7 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
               <span className="token-row__name">{item.displayName || item.name}</span>
               {item.allowedScopes != null ? <span className="tag">限 {item.allowedScopes.length} 空间</span> : null}
               {item.adminRead ? <span className="tag">运维只读</span> : null}
+              {item.sseOnline ? <span className="tag token-row__wh-tag is-active">实时在线</span> : null}
               {wh ? (
                 <span className={`tag token-row__wh-tag${isPaused ? " is-paused" : wh.enabled ? " is-active" : ""}`}>
                   {isPaused ? "Webhook 已暂停" : wh.enabled ? "Webhook" : "Webhook 已关"}

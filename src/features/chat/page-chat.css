@@ -1132,7 +1132,124 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 110px;
+  max-width: 140px;
+}
+
+.chat-mention-picker__item.is-offline {
+  opacity: 0.72;
+}
+
+.chat-agent-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.chat-agent-dot.is-online {
+  background: #16a34a;
+}
+
+.chat-agent-dot.is-offline {
+  background: var(--ink-4, #b0b5bd);
+}
+
+.chat-agent-runs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.chat-agent-run {
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-md);
+  background: var(--surface, #fafafa);
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.chat-agent-run.is-error {
+  border-color: rgba(220, 38, 38, 0.25);
+  background: rgba(220, 38, 38, 0.04);
+}
+
+.chat-agent-run__head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  min-width: 0;
+}
+
+.chat-agent-run__name {
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.chat-agent-run__device {
+  font-size: 11px;
+  color: var(--ink-3);
+  white-space: nowrap;
+}
+
+.chat-agent-run__status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ink-2);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-agent-run__status.is-error {
+  color: #dc2626;
+}
+
+.chat-agent-run__pulse {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #16a34a;
+  flex: none;
+  animation: chat-agent-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes chat-agent-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.85); }
+}
+
+.chat-agent-run__action {
+  margin-left: auto;
+  flex: none;
+  border: 1px solid var(--hairline);
+  background: var(--elevated, #fff);
+  color: var(--ink-2);
+  border-radius: var(--r-sm);
+  padding: 2px 8px;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.chat-agent-run__action:hover {
+  color: var(--ink);
+  background: var(--fill-hover);
+}
+
+.chat-agent-run__stream {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 220px;
+  overflow-y: auto;
 }
 
 .chat-emoji-grid {

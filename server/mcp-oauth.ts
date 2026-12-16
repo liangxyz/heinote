@@ -38,6 +38,7 @@ export interface McpOAuthOptions {
   publicUrl?: string;
   cimdFetcher?: CimdFetcher;
   onAgentActivity?: (userId: string) => void;
+  resolveDelegatedToken?: (rawToken: string) => Actor | null;
 }
 
 const isLoopbackHost = (hostname: string): boolean => {
@@ -720,6 +721,12 @@ export function attachMcpOAuth(app: Express, options: McpOAuthOptions) {
 
     const bearer = /^Bearer\s+(.+)$/i.exec(req.headers.authorization ?? "")?.[1]?.trim();
     if (!bearer) return deny();
+
+    const delegated = options.resolveDelegatedToken?.(bearer);
+    if (delegated) {
+      options.onAgentActivity?.(delegated.user.id);
+      return delegated;
+    }
 
     const row = store.one("SELECT * FROM tokens WHERE hash=?", hash(bearer)) as Row | undefined;
     if (!row) return deny("invalid_token", "Invalid or revoked token", "令牌无效或已撤销。");

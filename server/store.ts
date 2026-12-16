@@ -30,6 +30,7 @@ import { PEER_IDENTITY_DDL } from "./migrations/018-multi-instance-agent.ts";
 import { PUBLIC_SHARE_SITE_INDEX_DDL } from "./migrations/019-public-share-site.ts";
 import { REMOTE_MOUNTS_DDL } from "./migrations/020-remote-mounts.ts";
 import { APP_CONNECTIONS_DDL } from "./migrations/021-app-connections.ts";
+import { AGENT_RUNNERS_DDL } from "./migrations/022-agent-runners.ts";
 import { DELTA_DDL, DELTA_TRIGGERS } from "./record-delta.ts";
 import { rebuildScopeUsage, SCOPE_USAGE_DDL, SCOPE_USAGE_TRIGGERS } from "./scope-usage.ts";
 import { documentKey, pageRevision, type PageOpCommitResult, type PageOpSubmission } from "../src/collaboration/protocol.ts";
@@ -142,6 +143,7 @@ export class Store {
       ${PUBLIC_SHARE_SITE_INDEX_DDL}
       ${REMOTE_MOUNTS_DDL}
       ${APP_CONNECTIONS_DDL}
+      ${AGENT_RUNNERS_DDL}
       ${SCOPE_USAGE_DDL}
       ${SCOPE_USAGE_TRIGGERS}
     `);

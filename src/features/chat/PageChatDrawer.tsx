@@ -1218,6 +1218,53 @@ export function PageChatDrawer({
               );
             })
           )}
+          {controller.activeRuns && controller.activeRuns.length > 0 ? (
+            <div className="chat-agent-runs" aria-live="polite">
+              {controller.activeRuns.map((run) => {
+                const isError = run.phase === "error";
+                const phaseText = isError
+                  ? (run.error || "执行失败")
+                  : run.phase === "tool" && run.toolName
+                    ? `正在调用 ${run.toolName}…`
+                    : run.phase === "streaming"
+                      ? "正在生成回复…"
+                      : run.detail || "正在思考…";
+                return (
+                  <div key={run.runId} className={`chat-agent-run ${isError ? "is-error" : ""}`}>
+                    <div className="chat-agent-run__head">
+                      <TokenAvatar tokenId={run.agentId} avatar={run.agentAvatar} name={run.agentName} size={20} />
+                      <span className="chat-agent-run__name">{run.agentName}</span>
+                      {run.deviceName ? <span className="chat-agent-run__device">{run.deviceName}</span> : null}
+                      <span className={`chat-agent-run__status ${isError ? "is-error" : ""}`}>
+                        {!isError ? <span className="chat-agent-run__pulse" aria-hidden="true" /> : null}
+                        {phaseText}
+                      </span>
+                      {isError ? (
+                        <button
+                          type="button"
+                          className="chat-agent-run__action"
+                          onClick={() => controller.dismissAgentRun?.(run.runId)}
+                        >
+                          关闭
+                        </button>
+                      ) : controller.cancelAgentRun ? (
+                        <button
+                          type="button"
+                          className="chat-agent-run__action"
+                          onClick={() => void controller.cancelAgentRun?.(run.runId)}
+                        >
+                          停止
+                        </button>
+                      ) : null}
+                    </div>
+                    {run.text ? (
+                      <div className="chat-agent-run__stream">{run.text}</div>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
         </div>
 
         <footer className="page-chat__foot">
@@ -1300,21 +1347,32 @@ export function PageChatDrawer({
                   {filteredAgents.length > 0 ? (
                     <>
                       <div className="chat-mention-picker__group">Agent</div>
-                      {filteredAgents.map((a, idx) => (
-                        <button
-                          key={`agent-${a.tokenId}`}
-                          type="button"
-                          role="option"
-                          aria-selected={idx === mentionIndex}
-                          className={`chat-mention-picker__item ${idx === mentionIndex ? "is-active" : ""}`}
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => insertAgentMention(a)}
-                        >
-                          <TokenAvatar tokenId={a.tokenId} avatar={a.avatar} name={a.name} size={18} />
-                          <span className="chat-mention-picker__label">{a.name}</span>
-                          <span className="chat-mention-picker__sub">{a.isOwn ? "我的 Agent" : `${a.ownerName} 的 Agent`}</span>
-                        </button>
-                      ))}
+                      {filteredAgents.map((a, idx) => {
+                        const isOnline = a.online !== false && a.channel !== "offline";
+                        const subText = a.channel === "runner"
+                          ? (a.deviceName ? `本机在线 · ${a.deviceName}` : "本机在线")
+                          : a.channel === "sse"
+                            ? "实时在线"
+                            : a.channel === "webhook"
+                              ? (a.isOwn ? "Webhook" : `${a.ownerName} · Webhook`)
+                              : (a.isOwn ? "离线 · 上线后可收" : `${a.ownerName} · 离线`);
+                        return (
+                          <button
+                            key={`agent-${a.tokenId}`}
+                            type="button"
+                            role="option"
+                            aria-selected={idx === mentionIndex}
+                            className={`chat-mention-picker__item ${idx === mentionIndex ? "is-active" : ""} ${!isOnline ? "is-offline" : ""}`}
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => insertAgentMention(a)}
+                          >
+                            <TokenAvatar tokenId={a.tokenId} avatar={a.avatar} name={a.name} size={18} />
+                            <span className={`chat-agent-dot ${isOnline ? "is-online" : "is-offline"}`} aria-hidden="true" />
+                            <span className="chat-mention-picker__label">{a.name}</span>
+                            <span className="chat-mention-picker__sub">{subText}</span>
+                          </button>
+                        );
+                      })}
                     </>
                   ) : null}
                   {filteredMembers.length > 0 ? (

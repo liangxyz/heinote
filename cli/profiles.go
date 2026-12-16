@@ -605,6 +605,21 @@ func cmdAgent(_ *Client, rawArgs []string) {
 		die(err.Error(), 2)
 	}
 	switch action {
+	case "scan":
+		cmdAgentScan(rest)
+		return
+	case "serve", "start", "run":
+		cmdAgentServe(rest)
+		return
+	case "status":
+		cmdAgentStatus(rest)
+		return
+	case "rescan":
+		cmdAgentRescan(rest)
+		return
+	case "cancel":
+		cmdAgentCancel(rest)
+		return
 	case "list", "ls":
 		keys := make([]string, 0, len(pc.Agents))
 		for k := range pc.Agents {

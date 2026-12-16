@@ -6,6 +6,7 @@ import { createId } from "../../core/ids";
 import { formatFileSize, getFileUploadLimits } from "../../core/files";
 import type {
   ChatAgentCandidate,
+  ChatAgentRunStatus,
   ChatMessageDto,
   ChatMode,
   ChatPageListResponse,
@@ -352,6 +353,7 @@ export interface PageChatController {
   canManage: boolean;
   canMentionMembers: boolean;
   agents: ChatAgentCandidate[];
+  activeRuns?: ChatAgentRunStatus[];
   chatMode?: ChatMode;
   scope: string;
   searchQuery: string;
@@ -359,6 +361,8 @@ export interface PageChatController {
   reload(): Promise<void>;
   loadMore(): Promise<void>;
   loadAround?(messageId: string): Promise<boolean>;
+  cancelAgentRun?(runId: string): Promise<void>;
+  dismissAgentRun?(runId: string): void;
   send(input: {
     body: string;
     attachments?: StoredFile[];
@@ -386,6 +390,7 @@ function normalizeChatMessagesForScope(scope: string | undefined, list: ChatMess
 /** Workspace page chat hook backed by `/api/v1/pages/:id/messages*` + WS. */
 export function useWorkspacePageChat(pageId: string, open: boolean, scope?: string): PageChatController {
   const [data, setData] = useState<ChatPageListResponse | null>(null);
+  const [activeRuns, setActiveRuns] = useState<ChatAgentRunStatus[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
@@ -422,6 +427,7 @@ export function useWorkspacePageChat(pageId: string, open: boolean, scope?: stri
         pinnedMessages: normalizeChatMessagesForScope(scope, raw.pinnedMessages),
       };
       setData(res);
+      setActiveRuns(res.activeRuns ?? []);
       if (!query.trim()) {
         const lastId = res.messages[res.messages.length - 1]?.id;
         void markRead(pageId, lastId);
@@ -450,6 +456,7 @@ export function useWorkspacePageChat(pageId: string, open: boolean, scope?: stri
     if (prevPageIdRef.current !== pageId) {
       prevPageIdRef.current = pageId;
       setSearchQuery("");
+      setActiveRuns([]);
     }
   }, [pageId]);
 
@@ -457,7 +464,25 @@ export function useWorkspacePageChat(pageId: string, open: boolean, scope?: stri
   useEffect(() => {
     if (!open || !pageId) return;
     return subscribeChatEvents((event) => {
+      if (event.action === "agents_changed") {
+        void load(searchQuery);
+        return;
+      }
       if (event.pageId !== pageId) return;
+      if (event.action === "agent_run" && event.run) {
+        const incoming = event.run;
+        setActiveRuns((prev) => {
+          if (incoming.phase === "done" || incoming.phase === "cancelled") {
+            return prev.filter((r) => r.runId !== incoming.runId);
+          }
+          const idx = prev.findIndex((r) => r.runId === incoming.runId);
+          if (idx === -1) return [...prev, incoming];
+          const next = [...prev];
+          next[idx] = incoming;
+          return next;
+        });
+        return;
+      }
       if (event.action === "created" && event.message) {
         void load(searchQuery);
         void markRead(pageId, event.messageId);
@@ -603,6 +628,15 @@ export function useWorkspacePageChat(pageId: string, open: boolean, scope?: stri
     return updated;
   }, [pageId, scope]);
 
+  const cancelAgentRun = useCallback(async (runId: string) => {
+    await requestForScope(scope, `/api/v1/runners/runs/${encodeURIComponent(runId)}/cancel`, { method: "POST" });
+    setActiveRuns((prev) => prev.filter((r) => r.runId !== runId));
+  }, [scope]);
+
+  const dismissAgentRun = useCallback((runId: string) => {
+    setActiveRuns((prev) => prev.filter((r) => r.runId !== runId));
+  }, []);
+
   const initialPending = Boolean(open && pageId && !error && data?.pageId !== pageId);
 
   return {
@@ -619,12 +653,15 @@ export function useWorkspacePageChat(pageId: string, open: boolean, scope?: stri
     canManage: data?.canManage ?? false,
     canMentionMembers: data?.canMentionMembers ?? false,
     agents: data?.agents ?? [],
+    activeRuns,
     scope: data?.scope ?? "personal",
     searchQuery,
     setSearchQuery,
     reload: () => load(searchQuery),
     loadMore,
     loadAround,
+    cancelAgentRun,
+    dismissAgentRun,
     send,
     togglePin,
     remove,

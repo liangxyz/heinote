@@ -360,6 +360,33 @@ export const AGENT_API_ROUTES: Record<string, AgentRouteSpec> = {
     cli: null,
     cliExempt: "Browser iframe top-level navigation handshake endpoint (requires Sec-Fetch-Dest: iframe)",
   },
+
+  // ── Local CLI Agent Runners (WebSocket Relay + ACP/Native Dispatch) ─────
+  "GET /api/v1/runners": {
+    cli: "runner",
+    docPath: "/runners",
+    note: "List online local runner devices and reported CLI agents (`heinote runner status` / `heinote agent status`)",
+  },
+  "PATCH /api/v1/runners/agents/:agentId": {
+    cli: null,
+    cliExempt: "Human account UI setting toggling sharedTrigger/displayName on a locally reported agent",
+    docPath: "/runners/agents/:agentId",
+  },
+  "DELETE /api/v1/runners/agents/:agentId": {
+    cli: null,
+    cliExempt: "Human account UI cleanup for offline reported agent records",
+    docPath: "/runners/agents/:agentId",
+  },
+  "POST /api/v1/runners/runs/:runId/cancel": {
+    cli: "runner",
+    docPath: "/runners/runs/:runId/cancel",
+    note: "Cancel an in-flight local agent run (`heinote runner cancel <runId>`)",
+  },
+  "POST /api/v1/runners/devices/:deviceId/rescan": {
+    cli: "runner",
+    docPath: "/runners/devices/:deviceId/rescan",
+    note: "Request an online local runner client to rescan installed CLIs (`heinote runner rescan <deviceId>`)",
+  },
 };
 
 /** Non-infrastructure browser `/api/*` endpoints that operate on content/trees

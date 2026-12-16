@@ -131,7 +131,7 @@ export function recordTokenEvent(
   tokenId: string | undefined,
   event: TokenEvent,
 ): void {
-  if (!tokenId) return;
+  if (!tokenId || tokenId.startsWith("ra_")) return;
   db.prepare("INSERT INTO token_events(id,token_id,action,page_id,page_title,version_id,created_at) VALUES(?,?,?,?,?,?,?)")
     .run(randomUUID(), tokenId, event.action, event.pageId, event.pageTitle.slice(0, 500), event.versionId ?? null, new Date().toISOString());
 }

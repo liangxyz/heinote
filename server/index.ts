@@ -44,7 +44,8 @@ import {
 } from "./agent-pages.ts";
 import { attachMemos } from "./memos.ts";
 import { attachTodos } from "./todos.ts";
-import { attachPageChat, chatCountsForPages, publicChatFileRefs } from "./page-chat.ts";
+import { attachPageChat, chatCountsForPages, postWorkspaceMessage, publicChatFileRefs } from "./page-chat.ts";
+import { AgentRunnerHub, attachAgentRunnerRoutes } from "./agent-runners.ts";
 import { normalizeChatMode } from "../src/core/page-chat.ts";
 import { attachAgentAuthRequests, pendingAuthRequests } from "./agent-auth-requests.ts";
 import {
@@ -207,6 +208,31 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   const trustProxy = parseTrustProxy(options.trustProxy ?? process.env.TRUST_PROXY);
   if (trustProxy !== false) app.set("trust proxy", trustProxy);
   let collaborationSocket: ReturnType<typeof attachCollaborationSocket> | undefined;
+  const isTokenSseOnline = (tokenId: string) => webhooks.activeStreamCount(tokenId) > 0;
+  const runners = new AgentRunnerHub({
+    store,
+    defaultSiteUrl: publicUrl,
+    notifyChat: (scope, event, ownerUserId) => {
+      collaborationSocket?.notifyChat(scope, event, ownerUserId);
+    },
+    notifyUser: (userId, event) => {
+      collaborationSocket?.notifyUser(userId, event);
+    },
+    postFallbackReply: ({ actor: runActor, pageId, body, replyToId }) => {
+      postWorkspaceMessage(
+        store,
+        runActor,
+        pageId,
+        { body, replyToId },
+        (scope, event) => collaborationSocket?.notifyChat(scope, event, runActor.user.id),
+        (evt) => {
+          webhooks.enqueueChatMessageEvent(evt);
+          runners.handleChatMessage(evt);
+        },
+        { isTokenSseOnline, runners },
+      );
+    },
+  });
   // ISS-12: record payloads are tens of MB of JSON; gzip them in-app so
   // compression doesn't depend on the reverse proxy's gzip_types. Skip SSE
   // event streams so frames flush immediately without gzip buffering.
@@ -398,6 +424,11 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     if (req.headers.authorization) {
       if (!req.path.startsWith("/api/v1/")) fail(403, "Agent 令牌仅可调用内容 API。");
       const token = /^Bearer (.+)$/.exec(req.headers.authorization)?.[1];
+      const delegated = token ? runners.resolveDelegatedToken(token) : null;
+      if (delegated) {
+        tracker.touch(delegated.user.id, "agent");
+        return delegated;
+      }
       const row = token && store.one("SELECT * FROM tokens WHERE hash=?", hash(token));
       if (!row) fail(401, "令牌无效或已撤销。", "unauthorized");
       const tokenId = String(row.id);
@@ -1229,7 +1260,15 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     res.json({ ok: true });
   });
   app.get("/api/tokens/presets", (_req, res) => res.json(AVATAR_PRESETS.map((preset) => ({ id: preset }))));
-  app.get("/api/tokens", (req, res) => { const who = actor(req); res.json(store.all("SELECT * FROM tokens WHERE user_id=? ORDER BY created_at", who.user.id).map(tokenDto)); });
+  app.get("/api/tokens", (req, res) => {
+    const who = actor(req);
+    res.json(
+      store.all("SELECT * FROM tokens WHERE user_id=? ORDER BY created_at", who.user.id).map((row) => {
+        const dto = tokenDto(row);
+        return { ...dto, sseOnline: isTokenSseOnline(dto.id) };
+      }),
+    );
+  });
   app.post("/api/tokens", (req, res) => {
     const who = actor(req);
     const tokenCount = Number(store.one("SELECT COUNT(*) AS n FROM tokens WHERE user_id=?", who.user.id)?.n ?? 0);
@@ -1726,14 +1765,18 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     store,
     actor,
     sessionUser,
+    isTokenSseOnline,
+    runners,
     notifyChat: (scope, event, ownerUserId) => {
       collaborationSocket?.notifyChat(scope, event, ownerUserId);
     },
     onWebhookEvent: (event, req) => {
       const siteUrlOverride = publicUrl || (req?.get("host") ? `${req.protocol}://${req.get("host")}` : undefined);
       webhooks.enqueueChatMessageEvent({ ...event, siteUrlOverride });
+      runners.handleChatMessage({ ...event, siteUrlOverride });
     },
   });
+  attachAgentRunnerRoutes(app, { actor, runners });
   attachAgentSearch(app, store, actor);
   const desktopOwnerId = () => desktopAuth.ownerUserId();
   attachAgentAuthRequests(app, store, actor, (userId) => {
@@ -1772,6 +1815,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     publicUrl,
     cimdFetcher: options.cimdFetcher,
     onAgentActivity: (userId) => tracker.touch(userId, "agent"),
+    resolveDelegatedToken: (raw) => runners.resolveDelegatedToken(raw),
   });
   attachMcp(app, {
     store,
@@ -1782,6 +1826,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     },
     onWebhookEvent: (event) => {
       webhooks.enqueueChatMessageEvent(event);
+      runners.handleChatMessage(event);
     },
   });
   app.use("/api", (_req, _res, next) => next(new HttpError(404, "接口不存在。", "not_found")));
@@ -2075,6 +2120,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     presenceHub,
     currentServerVersion,
     publicUrl,
+    (req, sock, head) => runners.handleUpgrade(req, sock, head),
   );
   setImportUpdateListener((targetScope, userId) => {
     collaborationSocket?.notifyImportUpdate(targetScope, userId);
@@ -2086,8 +2132,9 @@ export async function startServer(options: { dataDir?: string; host?: string; po
   const url = `http://${boundHost && boundHost !== "0.0.0.0" ? boundHost : "127.0.0.1"}:${listenPort}`;
   const defaultShare = resolveShareOrigin({ publicUrl, listenPort, lanAddresses: resolvedLanAddresses });
   webhooks.setDefaultSiteUrl(defaultShare.shareOrigin ?? url);
+  runners.setDefaultSiteUrl(defaultShare.shareOrigin ?? url);
   webhooks.start();
-  return { url, port: listenPort, shareOrigin: defaultShare.shareOrigin, lanOrigins: defaultShare.lanOrigins, webhooks, async close() { webhooks.stop(); appConnections.stop(); publicApp.stop(); setImportUpdateListener(undefined); store.maintenance.stop(); store.purge.stop(); backups.stop(); collaborationSocket?.close(); await vite?.close(); await shutdownImports(); server.closeAllConnections(); await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); store.db.close(); } };
+  return { url, port: listenPort, shareOrigin: defaultShare.shareOrigin, lanOrigins: defaultShare.lanOrigins, webhooks, runners, async close() { runners.close(); webhooks.stop(); appConnections.stop(); publicApp.stop(); setImportUpdateListener(undefined); store.maintenance.stop(); store.purge.stop(); backups.stop(); collaborationSocket?.close(); await vite?.close(); await shutdownImports(); server.closeAllConnections(); await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); store.db.close(); } };
 }
 
 const isDirectRun = (() => {

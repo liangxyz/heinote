@@ -1,4 +1,5 @@
 import type { IncomingMessage, Server } from "node:http";
+import type { Duplex } from "node:stream";
 import { randomUUID } from "node:crypto";
 import { networkInterfaces } from "node:os";
 import { WebSocketServer, WebSocket } from "ws";
@@ -210,6 +211,7 @@ export function attachCollaborationSocket(
   presenceHub: PresenceHub,
   getServerVersion?: () => { version: string; buildId: string },
   publicUrl?: string,
+  onUpgradeFallback?: (request: IncomingMessage, socket: Duplex, head: Buffer) => boolean,
 ) {
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 32_768 });
   const clients = new Set<Client>();
@@ -398,6 +400,7 @@ export function attachCollaborationSocket(
 
   server.on("upgrade", (request, socket, head) => {
     if (request.url?.split("?", 1)[0] !== "/api/collaboration") {
+      if (onUpgradeFallback?.(request, socket, head)) return;
       socket.destroy();
       return;
     }
@@ -535,6 +538,13 @@ export function attachCollaborationSocket(
     notifyAuthRequests(userId: string, pending: unknown[]) {
       for (const client of clients) {
         if (client.authRequestsUser === userId) send(client, { type: "auth_requests", pending });
+      }
+    },
+    notifyUser(userId: string, event: unknown) {
+      for (const client of clients) {
+        if (!client.creds.embedHash && !client.creds.mountGrantId && client.creds.userId === userId) {
+          send(client, event);
+        }
       }
     },
     notifyDesktopNavigate(userId: string, path: string): number {
