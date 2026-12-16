@@ -15,6 +15,20 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.128",
+    "date": "2026-12-16",
+    "items": [
+      {
+        "category": "improvement",
+        "text": "全面升级讨论区 `@Agent` 上下文传递与预算控制：支持文档、画布、数据库（含可读列名与前 25 条记录）和小应用页面摘要（上限 16,000 字并标注截断），聊天历史改为最多 30 条 / 16,000 字动态窗口并自动捞回置顶共识、划词引用原文快照与超窗被回复消息全文；支持自动附带同空间 `[[page:...]]` 提及页面摘要并严格隔离跨空间私密页。"
+      },
+      {
+        "category": "feature",
+        "text": "本机 CLI 中转新增图片附件多模态直传与同页续聊增量去重：自动下载 ≤ 4 MB 图片并按 ACP / Claude Code / Codex 原生图像块喂给模型；同页二次 `@` 唤醒时正文未变跳过重复灌入、仅发增量聊天记录；Webhook 与 SSE 的 `chat.mention` / `reply` 事件同步附带轻量最近讨论上下文 `chatContext`。"
+      }
+    ]
+  },
+  {
     "version": "0.1.127",
     "date": "2026-12-16",
     "items": [
