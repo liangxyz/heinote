@@ -294,8 +294,7 @@ test("UC-22: new property types, relation, views and linked view render and are 
   expect(gammaRow.body.page.properties[mirrorId]).toBe(JSON.stringify([third.id]));
 
   /* ── Linked view: /linked, the two-step picker, the rendered view ──── */
-  await page.getByRole("button", { name: "新建", exact: true }).click();
-  await page.getByRole("menuitem", { name: "页面", exact: true }).click();
+  await page.getByRole("button", { name: "新建笔记", exact: true }).click();
   const editable = page.locator(".block__editable[contenteditable='true']").first();
   await editable.click();
   await page.keyboard.type("/linked");

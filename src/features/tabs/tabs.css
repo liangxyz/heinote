@@ -200,6 +200,11 @@
   background: var(--hairline-strong);
 }
 
+.tabbar__add {
+  flex: none;
+  margin: 0 0 4px 2px;
+}
+
 .tabbar__tools {
   display: flex;
   flex: none;

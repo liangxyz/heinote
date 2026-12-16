@@ -32,7 +32,7 @@ function files(page: Page) { return page.getByRole("tree", { name: "Files", exac
 function sidebar(page: Page) {
   return page.getByRole("complementary", { name: "Pages", exact: true }).or(page.getByRole("dialog", { name: "Pages", exact: true }));
 }
-function newPageButton(page: Page) { return page.getByRole("button", { name: "新建", exact: true }); }
+function newPageButton(page: Page) { return page.getByRole("button", { name: "新建笔记", exact: true }); }
 function title(page: Page) { return page.getByRole("textbox", { name: "Page title", exact: true }); }
 function body(page: Page) { return page.getByRole("main").getByRole("textbox", { name: "Text", exact: true }).and(page.locator('[contenteditable="true"]')).first(); }
 async function api(page: Page, app: App, path: string, method = "GET", data?: unknown, status = 200): Promise<Json> {
@@ -105,7 +105,6 @@ async function createThroughUI(page: Page, app: App, name: string) {
 async function createPage(page: Page, app: App, scope: string, name: string, text = `正文 ${name}`) {
   const previous = new URL(page.url()).searchParams.get("page");
   await openDrawer(page); await newPageButton(page).click();
-  await page.locator('.menu[role="menu"][aria-label="新建"]').getByRole("menuitem", { name: "页面", exact: true }).click();
   await expect.poll(() => { const id = new URL(page.url()).searchParams.get("page"); return Boolean(id && id !== previous); }).toBe(true);
   const pageId = new URL(page.url()).searchParams.get("page")!;
   const document = page.locator(`article[data-page-id="${pageId}"]`);

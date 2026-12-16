@@ -54,8 +54,7 @@ test("WS 升级推送、同版本重启不误报、关闭后新版本再提醒�
   try {
     await register(page, server.url, "upd_ws");
 
-    await page.getByRole("button", { name: "新建", exact: true }).click();
-    await page.locator('.menu[role="menu"][aria-label="新建"]').getByRole("menuitem", { name: "页面", exact: true }).click();
+    await page.getByRole("button", { name: "新建笔记", exact: true }).click();
     await page.getByLabel("Page title", { exact: true }).fill("热更新测试页");
     const editable = page.locator('.block__editable[contenteditable="true"]').first();
     await editable.click();

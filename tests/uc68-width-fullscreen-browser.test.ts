@@ -87,8 +87,7 @@ async function createToken(page: Page): Promise<string> {
 }
 
 async function createRootDocument(page: Page, title: string, bodyText: string) {
-  await page.getByRole("button", { name: "新建", exact: true }).click();
-  await page.locator('.menu[role="menu"][aria-label="新建"]').getByRole("menuitem", { name: "页面", exact: true }).click();
+  await page.getByRole("button", { name: "新建笔记", exact: true }).click();
   const titleInput = page.getByRole("main").getByLabel("Page title", { exact: true });
   await expect(titleInput).toBeEmpty();
   await titleInput.fill(title);

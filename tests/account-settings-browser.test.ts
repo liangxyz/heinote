@@ -210,8 +210,7 @@ test("AC-01/02: save a trimmed display name with Enter, refresh identity and fut
   await expect(entry).toBeFocused();
   expect(page.url()).toBe(location);
   await expect(title).toHaveText("设置前的笔记");
-  await page.getByRole("button", { name: "新建", exact: true }).click();
-  await page.getByRole("menuitem", { name: "页面", exact: true }).click();
+  await page.getByRole("button", { name: "新建笔记", exact: true }).click();
   await title.fill("设置后的笔记");
   const newId = new URL(page.url()).searchParams.get("page")!;
   await expect.poll(async () => (await records(page, app, "pages")).find((row) => row.id === newId)?.value.created_by).toBe("新的显示名");

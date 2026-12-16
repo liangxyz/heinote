@@ -58,8 +58,7 @@ function mainBody(page: Page) {
 }
 
 async function createRootDocument(page: Page, title: string, body?: string) {
-  await page.getByRole("button", { name: "新建", exact: true }).click();
-  await page.locator('.menu[role="menu"][aria-label="新建"]').getByRole("menuitem", { name: "页面", exact: true }).click();
+  await page.getByRole("button", { name: "新建笔记", exact: true }).click();
   const titleInput = page.getByRole("main").getByLabel("Page title", { exact: true });
   await expect(titleInput).toBeEmpty();
   await titleInput.fill(title);
@@ -305,4 +304,39 @@ test("UC-67 AC-07: narrow desktop folds split without losing state and mobile ke
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator(".tabbar")).toHaveCount(0);
   await expect(page.locator(".topbar--mobile")).toBeVisible();
+});
+
+test("TabBar inline '+' sits right after the last tab and supports right-click page kind menu", async ({ page }) => {
+  await register(page, "uc67_inline_add");
+  await createRootDocument(page, "FirstTab", "Body");
+
+  const leftPane = paneLocator(page, "left");
+  const lastTab = leftPane.locator(".pane-tab").last();
+  const addBtn = leftPane.getByRole("button", { name: "新建标签页", exact: true });
+  const splitBtn = leftPane.getByRole("button", { name: "左右分屏", exact: true });
+
+  const tabBox = await lastTab.boundingBox();
+  const addBox = await addBtn.boundingBox();
+  const splitBox = await splitBtn.boundingBox();
+  expect(tabBox).not.toBeNull();
+  expect(addBox).not.toBeNull();
+  expect(splitBox).not.toBeNull();
+
+  // Inline '+' follows directly after the last tab (not stranded at far right next to split).
+  expect(addBox!.x - (tabBox!.x + tabBox!.width)).toBeGreaterThanOrEqual(0);
+  expect(addBox!.x - (tabBox!.x + tabBox!.width)).toBeLessThanOrEqual(16);
+  expect(splitBox!.x - (addBox!.x + addBox!.width)).toBeGreaterThan(200);
+
+  // Left-click creates a blank document in a new tab immediately.
+  await addBtn.click();
+  await expect(leftPane.locator(".pane-tab")).toHaveCount(2);
+
+  // Right-click opens type menu and creates a database in a new tab.
+  await addBtn.click({ button: "right" });
+  const typeMenu = page.locator('.menu[role="menu"][aria-label="新建标签页类型"]');
+  await expect(typeMenu).toBeVisible();
+  await expect(typeMenu.getByRole("menuitem")).toHaveText(["页面", "画布", "数据库", "小应用"]);
+  await typeMenu.getByRole("menuitem", { name: "数据库", exact: true }).click();
+  await expect(leftPane.locator(".pane-tab")).toHaveCount(3);
+  await expect(page.getByLabel("Database title", { exact: true })).toBeVisible();
 });

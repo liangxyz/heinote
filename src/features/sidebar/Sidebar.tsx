@@ -3,6 +3,7 @@ import {
   Archive,
   ArchiveRestore,
   ArrowUpNarrowWide,
+  ChevronDown,
   ChevronRight,
   ChevronsDownUp,
   Columns2,
@@ -63,7 +64,7 @@ import { pageName } from "../../core/block-tree";
 import { createId } from "../../core/ids";
 import { isMarkdownFileName, prepareMarkdownPage } from "../../core/markdown-import";
 import { readBlobText } from "../../core/file-read";
-import { imeComposing } from "../../core/keyboard";
+import { imeComposing, isApplePlatform } from "../../core/keyboard";
 import {
   canConvertDatabaseToDocument,
   canConvertDocumentToDatabase,
@@ -225,7 +226,7 @@ export function Sidebar() {
   useEffect(() => {
     if (copyPicker) void ensureAllSpaces();
   }, [copyPicker, ensureAllSpaces]);
-  const [newMenu, setNewMenu] = useState<AnchorRect | null>(null);
+  const [newMenu, setNewMenu] = useState<{ anchor: AnchorRect; includeDocument: boolean; placement: Placement } | null>(null);
   const [sortMenu, setSortMenu] = useState<AnchorRect | null>(null);
   const [emptyTrashConfirm, setEmptyTrashConfirm] = useState(false);
   const [convertDbTargetId, setConvertDbTargetId] = useState<string | null>(null);
@@ -851,10 +852,13 @@ export function Sidebar() {
     afterNavigate();
   };
 
-  const toggleNewMenu = (button: HTMLButtonElement) => {
+  const toggleNewMenu = (
+    button: HTMLButtonElement,
+    options: { includeDocument: boolean; placement: Placement } = { includeDocument: true, placement: mobile ? "bottom-start" : "right-start" },
+  ) => {
     if (!writable) return;
     newTriggerRef.current = button;
-    setNewMenu((current) => current ? null : rectOf(button));
+    setNewMenu((current) => (current ? null : { anchor: rectOf(button), ...options }));
   };
 
   const createIn = (parentId: string | null, kind: PageKind) => {
@@ -1563,6 +1567,9 @@ export function Sidebar() {
     if (railed) setPreference("sidebar_collapsed", false);
   };
 
+  const apple = isApplePlatform();
+  const newShortcut = apple ? "⌘⇧N" : "⌃⇧N";
+  const newShortcutTooltip = apple ? "⌘⇧N" : "Ctrl+Shift+N";
   const sectionCount = viewCounts[view];
 
   const list = (
@@ -1646,19 +1653,53 @@ export function Sidebar() {
           </div>
         </div>
       ) : (
-        <div className="sidebar__head sidebar__head--pane" data-window-drag="true">
-          <SpaceSwitcher header placement="bottom-start" onSwitch={afterNavigate} />
-          <Tooltip label="Collapse to rail" hint="⌘\">
-            <button
-              type="button"
-              className="icon-btn sidebar__collapse"
-              aria-label="Collapse to rail"
-              onClick={() => setPreference("sidebar_collapsed", true)}
-            >
-              <PanelLeft size={15} />
-            </button>
-          </Tooltip>
-        </div>
+        <>
+          <div className="sidebar__head sidebar__head--pane" data-window-drag="true">
+            <SpaceSwitcher header placement="bottom-start" onSwitch={afterNavigate} />
+            <Tooltip label="Collapse to rail" hint="⌘\">
+              <button
+                type="button"
+                className="icon-btn sidebar__collapse"
+                aria-label="Collapse to rail"
+                onClick={() => setPreference("sidebar_collapsed", true)}
+              >
+                <PanelLeft size={15} />
+              </button>
+            </Tooltip>
+          </div>
+          <div className={`sidebar__new-split ${!writable ? "is-disabled" : ""}`}>
+            <Tooltip label={writable ? "新建笔记" : "当前空间只读"} hint={newShortcutTooltip}>
+              <button
+                type="button"
+                className="sidebar__new-main"
+                aria-label="新建笔记"
+                disabled={!writable}
+                title={!writable ? "当前空间只读" : undefined}
+                onClick={() => createIn(null, "document")}
+              >
+                <Plus size={15} className="sidebar__new-icon" aria-hidden="true" />
+                <span className="sidebar__new-label">新建笔记</span>
+                <kbd className="sidebar__new-kbd" aria-hidden="true">{newShortcut}</kbd>
+              </button>
+            </Tooltip>
+            <span className="sidebar__new-sep" aria-hidden="true" />
+            <Tooltip label={writable ? "更多新建类型" : "当前空间只读"}>
+              <button
+                type="button"
+                className={`sidebar__new-more ${newMenu ? "is-active" : ""}`}
+                aria-label="更多新建类型"
+                disabled={!writable}
+                title={!writable ? "当前空间只读" : undefined}
+                aria-haspopup="menu"
+                aria-expanded={Boolean(newMenu)}
+                data-pop-group="sidebar-new"
+                onClick={(event) => toggleNewMenu(event.currentTarget, { includeDocument: false, placement: "bottom-start" })}
+              >
+                <ChevronDown size={13} aria-hidden="true" />
+              </button>
+            </Tooltip>
+          </div>
+        </>
       )}
 
       {inRemote && activeSpace?.remote ? (
@@ -2048,21 +2089,28 @@ export function Sidebar() {
       {!mobile ? (
         <nav className={`rail ${railed ? "rail--collapsed" : ""}`} aria-label="HeiNote navigation" data-window-drag="true">
           <div className="rail__group rail__group--verbs">
-            <Tooltip label={writable ? "新建页面或数据库" : "当前空间只读"} placement="right-start">
-              <button
-                type="button"
-                className={`sidebar__new rail__new ${newMenu ? "is-active" : ""}`}
-                aria-label="新建"
-                disabled={!writable}
-                title={!writable ? "当前空间只读" : undefined}
-                aria-haspopup="menu"
-                aria-expanded={Boolean(newMenu)}
-                data-pop-group="sidebar-new"
-                onClick={(event) => toggleNewMenu(event.currentTarget)}
-              >
-                <SquarePen size={15} aria-hidden="true" />
-              </button>
-            </Tooltip>
+            {railed || adminOpen ? (
+              <Tooltip label={writable ? "新建笔记（右键更多类型）" : "当前空间只读"} hint={newShortcutTooltip} placement="right-start">
+                <button
+                  type="button"
+                  className={`sidebar__new rail__new ${newMenu ? "is-active" : ""}`}
+                  aria-label="新建笔记"
+                  disabled={!writable}
+                  title={!writable ? "当前空间只读" : undefined}
+                  aria-haspopup="menu"
+                  aria-expanded={Boolean(newMenu)}
+                  data-pop-group="sidebar-new"
+                  onClick={() => createIn(null, "document")}
+                  onContextMenu={(event) => {
+                    if (!writable) return;
+                    event.preventDefault();
+                    toggleNewMenu(event.currentTarget, { includeDocument: true, placement: "right-start" });
+                  }}
+                >
+                  <Plus size={16} aria-hidden="true" />
+                </button>
+              </Tooltip>
+            ) : null}
             <Tooltip label="搜索或跳转…" hint="⌘K" placement="right-start">
               <button
                 type="button"
@@ -2214,8 +2262,8 @@ export function Sidebar() {
 
       <Popover
         open={Boolean(newMenu)}
-        anchor={newMenu}
-        placement={mobile ? "bottom-start" : "right-start"}
+        anchor={newMenu?.anchor ?? null}
+        placement={newMenu?.placement ?? (mobile ? "bottom-start" : "right-start")}
         role="presentation"
         group="sidebar-new"
         mobileSheet={{ title: "新建" }}
@@ -2225,7 +2273,9 @@ export function Sidebar() {
         }}
       >
         <MenuList label="新建" autoFocus>
-          <MenuItem icon={<FileText size={16} />} label="页面" disabled={!writable} onSelect={() => createIn(null, "document")} />
+          {newMenu?.includeDocument !== false ? (
+            <MenuItem icon={<FileText size={16} />} label="页面" hint={mobile ? undefined : newShortcut} disabled={!writable} onSelect={() => createIn(null, "document")} />
+          ) : null}
           <MenuItem icon={<Frame size={16} />} label="画布" disabled={!writable} onSelect={() => createIn(null, "canvas")} />
           <MenuItem icon={<Table2 size={16} />} label="数据库" disabled={!writable} onSelect={() => createIn(null, "database")} />
           <MenuItem icon={<AppWindow size={16} />} label="小应用" disabled={!writable} onSelect={() => createIn(null, "app")} />

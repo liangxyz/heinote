@@ -1,13 +1,14 @@
 import "./tabs.css";
-import { ArrowLeftRight, Columns2, Pin, PinOff, Plus, X } from "lucide-react";
-import { useEffect, useRef, useState, type DragEvent } from "react";
+import { AppWindow, ArrowLeftRight, Columns2, FileText, Frame, Pin, PinOff, Plus, Table2, X } from "lucide-react";
+import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { MenuDivider, MenuItem, MenuList } from "../../components/Menu";
 import { DesktopWindowControls } from "../../components/DesktopWindowControls";
 import { Popover } from "../../components/Popover";
 import { Tooltip } from "../../components/Tooltip";
-import { pointRect, type AnchorRect } from "../../hooks/useAnchoredPosition";
+import { pointRect, rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
 import { pageName } from "../../core/block-tree";
 import type { PaneId, PaneState, TabItem } from "../../core/tab-layout";
+import type { PageKind } from "../../core/types";
 import { useUi } from "../../app/ui-context";
 import { useWorkspace } from "../../app/workspace-context";
 import { usePages } from "../../app/workspace-store";
@@ -53,6 +54,7 @@ export function TabBar({
   onTabDragState?(dragging: DraggedTab | null): void;
 }) {
   const {
+    activeSpace,
     activateTab,
     openInNewTab,
     openInRightSplit,
@@ -70,6 +72,13 @@ export function TabBar({
   const draggingRef = useRef<DraggedTab | null>(null);
   const [dropIndicator, setDropIndicator] = useState<{ pageId: string; position: "before" | "after" } | null>(null);
   const [contextMenu, setContextMenu] = useState<{ tab: TabItem; anchor: AnchorRect } | null>(null);
+  const [addMenu, setAddMenu] = useState<AnchorRect | null>(null);
+  const writable = !activeSpace || Boolean(
+    (activeSpace.knowledgeBase || activeSpace.remote)
+    && !activeSpace.knowledgeBase?.archived
+    && activeSpace.remote?.status !== "revoked"
+    && activeSpace.role !== "viewer",
+  );
 
   // Keep active tab scrolled into view when switching tabs or panes.
   useEffect(() => {
@@ -283,19 +292,28 @@ export function TabBar({
         {normalTabs.map((tab, index) => renderTab(tab, pinnedTabs.length + index))}
       </div>
 
+      <Tooltip label={writable ? "新建标签页" : "当前空间只读"} hint={writable ? "右键选类型" : undefined}>
+        <button
+          type="button"
+          className={`tabbar__btn tabbar__add ${addMenu ? "is-active" : ""}`}
+          aria-label="新建标签页"
+          disabled={!writable}
+          title={!writable ? "当前空间只读" : undefined}
+          onClick={() => createPageInPane(paneId)}
+          onContextMenu={(event) => {
+            if (!writable) return;
+            event.preventDefault();
+            event.stopPropagation();
+            setAddMenu(rectOf(event.currentTarget));
+          }}
+        >
+          <Plus size={14} />
+        </button>
+      </Tooltip>
+
       <div className="tabbar__spacer" aria-hidden="true" />
 
       <div className="tabbar__tools">
-        <Tooltip label="新建标签页">
-          <button
-            type="button"
-            className="tabbar__btn"
-            aria-label="新建标签页"
-            onClick={() => createPageInPane(paneId)}
-          >
-            <Plus size={14} />
-          </button>
-        </Tooltip>
         <Tooltip label={splitActive ? "合并为单栏" : "左右分屏"}>
           <button
             type="button"
@@ -310,6 +328,34 @@ export function TabBar({
       </div>
 
       {showWindowControls ? <DesktopWindowControls /> : null}
+
+      <Popover
+        open={Boolean(addMenu)}
+        anchor={addMenu}
+        placement="bottom-start"
+        label="新建标签页类型"
+        onDismiss={() => setAddMenu(null)}
+      >
+        <MenuList label="新建标签页类型" autoFocus>
+          {([
+            ["document", "页面", <FileText key="doc" size={15} />],
+            ["canvas", "画布", <Frame key="canvas" size={15} />],
+            ["database", "数据库", <Table2 key="db" size={15} />],
+            ["app", "小应用", <AppWindow key="app" size={15} />],
+          ] as ReadonlyArray<readonly [PageKind, string, ReactNode]>).map(([kind, label, icon]) => (
+            <MenuItem
+              key={kind}
+              icon={icon}
+              label={label}
+              disabled={!writable}
+              onSelect={() => {
+                createPageInPane(paneId, kind);
+                setAddMenu(null);
+              }}
+            />
+          ))}
+        </MenuList>
+      </Popover>
 
       <Popover
         open={Boolean(contextMenu)}

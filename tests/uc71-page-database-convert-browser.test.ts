@@ -38,8 +38,7 @@ async function register(page: Page, handle: string) {
 }
 
 async function createDocument(page: Page, title: string, bodyText?: string) {
-  await page.getByRole("button", { name: "新建", exact: true }).click();
-  await page.locator('.menu[role="menu"][aria-label="新建"]').getByRole("menuitem", { name: "页面", exact: true }).click();
+  await page.getByRole("button", { name: "新建笔记", exact: true }).click();
   const titleInput = page.getByLabel("Page title", { exact: true });
   await expect(titleInput).toBeEmpty();
   await titleInput.fill(title);
@@ -57,7 +56,7 @@ async function createDocument(page: Page, title: string, bodyText?: string) {
 }
 
 async function createDatabase(page: Page, title: string) {
-  await page.getByRole("button", { name: "新建", exact: true }).click();
+  await page.getByRole("button", { name: "更多新建类型", exact: true }).click();
   await page.locator('.menu[role="menu"][aria-label="新建"]').getByRole("menuitem", { name: "数据库", exact: true }).click();
   const titleInput = page.getByLabel("Database title", { exact: true });
   await expect(titleInput).toBeEmpty();

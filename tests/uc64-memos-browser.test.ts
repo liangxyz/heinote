@@ -47,8 +47,7 @@ test("UC-64 desktop: memos capture, nested #tags, comment stability, promote, Qu
   await register(page, "uc64_desktop");
 
   // Create one normal document first so Files / Graph baseline exists.
-  await page.getByRole("button", { name: "新建", exact: true }).click();
-  await page.locator('.menu[role="menu"][aria-label="新建"]').getByRole("menuitem", { name: "页面", exact: true }).click();
+  await page.getByRole("button", { name: "新建笔记", exact: true }).click();
   const titleInput = page.getByLabel("Page title", { exact: true });
   await expect(titleInput).toBeEmpty();
   await titleInput.fill("基线普通页面");

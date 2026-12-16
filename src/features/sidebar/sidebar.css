@@ -278,6 +278,100 @@
   color: var(--blue);
 }
 
+/* Option A: Desktop primary split button for 1-click New Note + type menu. */
+.sidebar__new-split {
+  display: flex;
+  height: 32px;
+  flex: none;
+  align-items: stretch;
+  margin: 2px 8px 6px 6px;
+  border-radius: 7px;
+  background: var(--elevated);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  container-type: inline-size;
+  transition: box-shadow var(--t-fast) var(--e-out);
+}
+
+.sidebar__new-split:hover:not(.is-disabled) {
+  box-shadow: var(--shadow-card-hover);
+}
+
+.sidebar__new-split.is-disabled :is(.sidebar__new-main, .sidebar__new-more):disabled {
+  opacity: 1;
+}
+
+.sidebar__new-split.is-disabled {
+  opacity: 0.45;
+}
+
+.sidebar__new-main {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 7px;
+  padding: 0 9px;
+  color: var(--ink-strong);
+  font-size: 13px;
+  font-weight: 500;
+  transition: background var(--t-tap) var(--e-out), color var(--t-tap) var(--e-out);
+}
+
+.sidebar__new-main:hover:not(:disabled) {
+  background: var(--fill);
+  color: var(--blue);
+}
+
+.sidebar__new-icon {
+  flex: none;
+  color: var(--blue);
+}
+
+.sidebar__new-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar__new-kbd {
+  margin-left: auto;
+  flex: none;
+  color: var(--ink-4);
+  font-family: var(--heinote-font-code);
+  font-size: 10.5px;
+  font-weight: 400;
+}
+
+.sidebar__new-sep {
+  width: 1px;
+  flex: none;
+  margin: 6px 0;
+  background: var(--hairline);
+}
+
+.sidebar__new-more {
+  display: inline-grid;
+  width: 28px;
+  flex: none;
+  place-items: center;
+  color: var(--ink-3);
+  transition: background var(--t-tap) var(--e-out), color var(--t-tap) var(--e-out);
+}
+
+.sidebar__new-more:hover:not(:disabled),
+.sidebar__new-more.is-active {
+  background: var(--fill-hover);
+  color: var(--ink-strong);
+}
+
+@container (max-width: 184px) {
+  .sidebar__new-kbd {
+    display: none;
+  }
+}
+
 /* An empty section is the one place nothing can be hovered and no row can be
    acted on, so the create affordance becomes visible there and only there. */
 .rail-invite {

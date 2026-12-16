@@ -88,7 +88,13 @@ function newMenu(page: Page) {
 }
 
 function createButton(page: Page) {
-  return page.getByRole("button", { name: "新建", exact: true });
+  const mobile = (page.viewportSize()?.width ?? 1280) < 560;
+  return page.getByRole("button", { name: mobile ? "新建" : "新建笔记", exact: true });
+}
+
+function moreCreateButton(page: Page) {
+  const mobile = (page.viewportSize()?.width ?? 1280) < 560;
+  return page.getByRole("button", { name: mobile ? "新建" : "更多新建类型", exact: true });
 }
 
 const views = [
@@ -179,16 +185,17 @@ async function expectNavigationLayout(page: Page) {
     return;
   }
 
-  // Desktop B3-A dual-track floating island: stationary left verb rail + docked directory pane.
+  // Desktop dual-track floating island: stationary left verb rail + docked directory pane with split create button.
   const rail = page.getByRole("navigation", { name: "HeiNote navigation", exact: true });
   await expect(rail).toBeVisible();
   const tabs = rail.getByRole("tablist", { name: "Page list", exact: true });
   await expect(tabs).toHaveAttribute("aria-orientation", "vertical");
   await expect(tabs.getByRole("tab")).toHaveCount(7);
   await expect(rail.getByRole("button", { name: "Search", exact: true })).toBeVisible();
-  await expect(createButton(page)).toBeVisible();
-  await expect(createButton(page)).toHaveText("");
-  await expect(createButton(page).locator("svg")).toHaveCount(1);
+  await expect(rail.getByRole("button", { name: "新建笔记", exact: true })).toHaveCount(0);
+  await expect(sidebar.getByRole("button", { name: "新建笔记", exact: true })).toBeVisible();
+  await expect(sidebar.getByRole("button", { name: "更多新建类型", exact: true })).toBeVisible();
+  expect(await sidebar.locator(".sidebar__new-split").evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
 
   const railBox = await rail.boundingBox();
   const sidebarBox = await sidebar.boundingBox();
@@ -233,8 +240,11 @@ async function attachLayout(page: Page, testInfo: TestInfo, name: string) {
 }
 
 async function createDocument(page: Page, title: string) {
+  const mobile = (page.viewportSize()?.width ?? 1280) < 560;
   await createButton(page).click();
-  await newMenu(page).getByRole("menuitem", { name: "页面", exact: true }).click();
+  if (mobile) {
+    await newMenu(page).getByRole("menuitem", { name: "页面", exact: true }).click();
+  }
   const heading = page.getByLabel("Page title", { exact: true });
   await expect(heading).toBeEmpty();
   await heading.fill(title);
@@ -247,47 +257,47 @@ test("files toolbar opens one dark creation menu and dismisses without creating"
   await register(page, "sidebar_menu");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   const baseline = await savedPages(page);
-  const create = createButton(page);
+  const moreCreate = moreCreateButton(page);
   const menu = newMenu(page);
   await expectNavigationLayout(page);
-  await expect(create).toHaveAttribute("aria-haspopup", "menu");
-  await expect(create).toHaveAttribute("aria-expanded", "false");
+  await expect(moreCreate).toHaveAttribute("aria-haspopup", "menu");
+  await expect(moreCreate).toHaveAttribute("aria-expanded", "false");
   await attachLayout(page, testInfo, "dark-resting");
 
-  await create.click();
-  await expect(create).toHaveAttribute("aria-expanded", "true");
+  await moreCreate.click();
+  await expect(moreCreate).toHaveAttribute("aria-expanded", "true");
   await expect(menu).toBeVisible();
-  await expect(menu.getByRole("menuitem")).toHaveText(["页面", "画布", "数据库", "小应用", "导入 Markdown (.md)"]);
+  await expect(menu.getByRole("menuitem")).toHaveText(["画布", "数据库", "小应用", "导入 Markdown (.md)"]);
   expect(await savedPages(page)).toEqual(baseline);
   await attachLayout(page, testInfo, "dark-creation-menu");
 
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
-  await expect(create).toHaveAttribute("aria-expanded", "false");
-  await expect(create).toBeFocused();
+  await expect(moreCreate).toHaveAttribute("aria-expanded", "false");
+  await expect(moreCreate).toBeFocused();
   expect(await savedPages(page)).toEqual(baseline);
 
-  await create.press("Enter");
+  await moreCreate.press("Enter");
   await expect(menu).toBeVisible();
-  await expect(create).toHaveAttribute("aria-expanded", "true");
+  await expect(moreCreate).toHaveAttribute("aria-expanded", "true");
   await expect(menu).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
-  await expect(create).toBeFocused();
+  await expect(moreCreate).toBeFocused();
 
-  await create.click();
+  await moreCreate.click();
   await expect(menu).toBeVisible();
-  await create.click();
+  await moreCreate.click();
   await expect(menu).toBeHidden();
-  await expect(create).toHaveAttribute("aria-expanded", "false");
+  await expect(moreCreate).toHaveAttribute("aria-expanded", "false");
   expect(await savedPages(page)).toEqual(baseline);
 
-  await create.click();
+  await moreCreate.click();
   await expect(menu).toBeVisible();
   await expect(menu.locator("..")).toHaveClass(/\bis-shown\b/);
   await page.getByRole("main").click({ position: { x: 300, y: 300 } });
   await expect(menu).toBeHidden();
-  await expect(create).toHaveAttribute("aria-expanded", "false");
+  await expect(moreCreate).toHaveAttribute("aria-expanded", "false");
   expect(await savedPages(page)).toEqual(baseline);
   await page.reload();
   expect(await savedPages(page)).toEqual(baseline);
@@ -305,15 +315,15 @@ test("both creation choices save the correct page kind and title across reload",
   ] as const;
 
   for (const choice of choices) {
-    await createButton(page).click();
     if (choice.kind === "database") {
-      await newMenu(page).press("ArrowDown");
+      await moreCreateButton(page).click();
       await newMenu(page).press("ArrowDown");
       await newMenu(page).press("Enter");
+      await expect(newMenu(page)).toBeHidden();
     } else {
-      await newMenu(page).getByRole("menuitem", { name: choice.item, exact: true }).click();
+      // Primary split button creates a blank note in one click.
+      await createButton(page).click();
     }
-    await expect(newMenu(page)).toBeHidden();
     const title = page.getByLabel(choice.label, { exact: true });
     await expect(title).toBeVisible();
     await title.fill(choice.title);
@@ -342,7 +352,7 @@ test("toolbar fits a 168px sidebar and a 390px light mobile drawer", async ({ pa
   await expect.poll(async () => Math.round((await sidebar.boundingBox())!.width)).toBe(168);
   await expectNavigationLayout(page);
   await attachLayout(page, testInfo, "light-168px-resting");
-  await createButton(page).click();
+  await moreCreateButton(page).click();
   await expect(newMenu(page)).toBeVisible();
   await attachLayout(page, testInfo, "light-168px-menu");
   await page.keyboard.press("Escape");
@@ -455,11 +465,11 @@ test("topbar creation works from every view and from the desktop rail", async ({
     await expect(tab).toHaveAttribute("aria-selected", "true");
     await expect(createButton(page)).toBeVisible();
     const baseline = await savedPages(page);
-    await createButton(page).click();
+    await moreCreateButton(page).click();
     await expect(newMenu(page)).toBeVisible();
     await newMenu(page).press("Escape");
     await expect(newMenu(page)).toBeHidden();
-    await expect(createButton(page)).toBeFocused();
+    await expect(moreCreateButton(page)).toBeFocused();
     expect(await savedPages(page)).toEqual(baseline);
     await createDocument(page, `View ${index + 1} document`);
     await expect(page.getByRole("tab", { name: "Files", exact: true })).toHaveAttribute("aria-selected", "true");
@@ -471,14 +481,17 @@ test("topbar creation works from every view and from the desktop rail", async ({
   await expect(rail).toBeVisible();
   await expect(page.getByRole("complementary", { name: "Pages", exact: true })).toHaveCount(0);
   const baseline = await savedPages(page);
-  const create = rail.getByRole("button", { name: "新建", exact: true });
-  await create.press("Enter");
+  const create = rail.getByRole("button", { name: "新建笔记", exact: true });
+  await expect(create).toBeVisible();
+  // Right-click on railed create opens the full type menu and Escape restores focus without creating.
+  await create.click({ button: "right" });
   await expect(newMenu(page)).toBeFocused();
+  await expect(newMenu(page).getByRole("menuitem")).toHaveText([/^页面/, "画布", "数据库", "小应用", "导入 Markdown (.md)"]);
   await newMenu(page).press("Escape");
   await expect(create).toBeFocused();
   expect(await savedPages(page)).toEqual(baseline);
+  // Left-click on railed create directly creates a blank document in one step.
   await create.click();
-  await newMenu(page).getByRole("menuitem", { name: "页面", exact: true }).click();
   await page.getByLabel("Page title", { exact: true }).fill("Rail document");
   await expect.poll(async () => (await savedPages(page)).filter((row) => row.title === "Rail document")).toHaveLength(1);
   await page.reload();
@@ -487,6 +500,7 @@ test("topbar creation works from every view and from the desktop rail", async ({
   await rail.getByRole("button", { name: "All pages", exact: true }).click();
   await expect(page.getByRole("complementary", { name: "Pages", exact: true })).toBeVisible();
   await expect(createButton(page)).toBeVisible();
+  await expect(rail.getByRole("button", { name: "新建笔记", exact: true })).toHaveCount(0);
 
   // Collapsing again and clicking a rail view tab directly expands the docked pane to that view.
   await page.getByRole("button", { name: "Collapse to rail", exact: true }).click();
@@ -581,7 +595,6 @@ test("touch drawer keeps tools visible and saves a new page", async ({ browser }
 test("a collaborative startup snapshot preserves the initial workspace settings read", async ({ page }) => {
   await register(page, "sidebar_startup");
   await createButton(page).click();
-  await newMenu(page).getByRole("menuitem", { name: "页面", exact: true }).click();
   await page.getByLabel("Page title", { exact: true }).fill("启动前页面");
   await expect.poll(async () => (await savedPages(page)).map((row) => row.title)).toEqual(["启动前页面"]);
   await expect(page.getByRole("status", { name: "All changes saved", exact: true })).toHaveCount(1);
@@ -623,7 +636,7 @@ test("a collaborative startup snapshot preserves the initial workspace settings 
       const body = response.request().postDataJSON() as { writes: Array<{ value?: { kind?: string } }> };
       return body.writes.some((write) => write.value?.kind === "database");
     });
-    await createButton(page).click();
+    await moreCreateButton(page).click();
     await newMenu(page).getByRole("menuitem", { name: "数据库", exact: true }).click();
     const response = await creation;
     expect(response.status(), JSON.stringify(await response.json())).toBe(200);

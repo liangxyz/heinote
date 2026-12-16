@@ -95,7 +95,7 @@ export interface WorkspaceActionsValue {
   toggleSplit(): { split: boolean; merged?: boolean };
   focusPane(pane: PaneId): void;
   setSplitRatio(ratio: number): void;
-  createPageInPane(pane: PaneId): string | null;
+  createPageInPane(pane: PaneId, kind?: NotePage["kind"]): string | null;
   /** Pulls pages' bodies into the window (UC-48). Idempotent; safe to call
    *  from rendering code whenever a page is about to be shown or read. */
   loadPages(pageIds: readonly string[]): void;
@@ -973,8 +973,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setPreference,
   });
 
-  const createPageInPane = useCallback((pane: PaneId) => {
-    return pageOps.createPage(null, "document", { pane, openMode: "new-tab" });
+  const createPageInPane = useCallback((pane: PaneId, kind: NotePage["kind"] = "document") => {
+    return pageOps.createPage(null, kind, { pane, openMode: "new-tab" });
   }, [pageOps]);
 
   const historyOps = useWorkspaceHistory({

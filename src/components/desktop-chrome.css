@@ -140,6 +140,10 @@ html[data-desktop-shell="wails"][data-desktop-platform="windows"] .tabbar--has-w
   padding-top: 4px;
 }
 
+html[data-desktop-shell="wails"][data-desktop-platform="windows"] .tabbar--has-win-controls .tabbar__add {
+  align-self: flex-end;
+}
+
 html[data-desktop-shell="wails"][data-desktop-platform="windows"] .tabbar--has-win-controls .tabbar__tools {
   margin-bottom: 0;
 }

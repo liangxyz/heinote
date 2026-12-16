@@ -140,8 +140,7 @@ test("AC-01/AC-02/AC-04: manifest、SW 壳层缓存边界与动态 theme-color",
 test("AC-05: 断网冷启动进入离线工作区读写并联网同步，登出后断网不泄旧账号", async ({ page, context }) => {
   await register(page, "pwa_offline");
 
-  await page.getByRole("button", { name: "新建", exact: true }).click();
-  await page.locator('.menu[role="menu"][aria-label="新建"]').getByRole("menuitem", { name: "页面", exact: true }).click();
+  await page.getByRole("button", { name: "新建笔记", exact: true }).click();
   const titleInput = page.getByLabel("Page title", { exact: true });
   await titleInput.fill("离线测试笔记");
   const editable = page.locator('.block__editable[contenteditable="true"]').first();
