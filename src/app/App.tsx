@@ -844,6 +844,7 @@ export function App() {
               paneState={tabLayout.left}
               mobile={false}
               splitActive
+              showWindowControls={false}
               isFocused={tabLayout.activePane === "left"}
               fullscreen={fullscreenPane === "left"}
               onToggleFullscreen={() => togglePaneFullscreen("left")}
@@ -867,6 +868,7 @@ export function App() {
               paneState={tabLayout.right}
               mobile={false}
               splitActive
+              showWindowControls
               isFocused={tabLayout.activePane === "right"}
               fullscreen={fullscreenPane === "right"}
               onToggleFullscreen={() => togglePaneFullscreen("right")}
@@ -885,6 +887,7 @@ export function App() {
             paneState={tabLayout.split ? tabLayout[tabLayout.activePane] : tabLayout.left}
             mobile={mobile}
             splitActive={tabLayout.split}
+            showWindowControls
             isFocused
             fullscreen={!mobile && fullscreenPane === activePaneId}
             onToggleFullscreen={mobile ? undefined : () => togglePaneFullscreen(activePaneId)}

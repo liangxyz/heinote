@@ -116,6 +116,17 @@ function readSnapshot(): DesktopShellSnapshot {
     const maximized = state ? Boolean(state.maximized) : root?.dataset.desktopMaximized === "true";
     const fullscreen = state ? Boolean(state.fullscreen) : root?.dataset.desktopFullscreen === "true";
 
+    // WebView2's AddScriptToExecuteOnDocumentCreated runs before <html> exists,
+    // so ensure root dataset attributes stay synced once the document mounts.
+    if (root) {
+      if (root.dataset.desktopShell !== "wails") root.dataset.desktopShell = "wails";
+      if (root.dataset.desktopPlatform !== platform) root.dataset.desktopPlatform = platform;
+      const maxStr = maximized ? "true" : "false";
+      const fullStr = fullscreen ? "true" : "false";
+      if (root.dataset.desktopMaximized !== maxStr) root.dataset.desktopMaximized = maxStr;
+      if (root.dataset.desktopFullscreen !== fullStr) root.dataset.desktopFullscreen = fullStr;
+    }
+
     if (
       cachedSnapshot.active
       && cachedSnapshot.shell === "wails"

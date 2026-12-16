@@ -75,6 +75,7 @@ export function WorkspacePane({
   paneState,
   mobile,
   splitActive,
+  showWindowControls,
   isFocused,
   fullscreen = false,
   onToggleFullscreen,
@@ -91,6 +92,7 @@ export function WorkspacePane({
   paneState: PaneState;
   mobile: boolean;
   splitActive: boolean;
+  showWindowControls?: boolean;
   isFocused: boolean;
   fullscreen?: boolean;
   onToggleFullscreen?: () => void;
@@ -213,7 +215,7 @@ export function WorkspacePane({
           paneId={paneId}
           paneState={paneState}
           splitActive={splitActive}
-          showWindowControls={!splitActive || paneId === "right"}
+          showWindowControls={showWindowControls ?? (!splitActive || paneId === "right")}
           onTabDragState={(dragging) => { if (!dragging) setRightDropVisible(false); }}
         />
       ) : null}

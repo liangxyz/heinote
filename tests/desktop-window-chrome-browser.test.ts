@@ -314,3 +314,54 @@ test("macOS Desktop PWA Window Controls Overlay clears both left traffic lights 
   expect(toolsBox).not.toBeNull();
   expect(Math.round(toolsBox!.x + toolsBox!.width)).toBeLessThanOrEqual(78 + 1162);
 });
+
+test("Windows desktop controls recover from late bridge injection and stay visible when split collapses on narrow viewports", async ({ page }) => {
+  // Simulate WebView2 navigation completing before the bridge is injected
+  // (no data-desktop-shell attribute at initial paint).
+  await page.goto(server.url);
+  await register(page, "winlate");
+  await expect(page.locator(".desktop-win-controls")).toHaveCount(0);
+
+  // Inject the bridge late without pre-setting html dataset attrs (mirrors
+  // AddScriptToExecuteOnDocumentCreated running while documentElement === null
+  // or ExecJS re-injecting on WebViewNavigationCompleted).
+  await page.evaluate(() => {
+    (window as unknown as { __HEINOTE_DESKTOP_SHELL__: string }).__HEINOTE_DESKTOP_SHELL__ = "wails";
+    (window as unknown as { __HEINOTE_DESKTOP_PLATFORM__: string }).__HEINOTE_DESKTOP_PLATFORM__ = "windows";
+    (window as unknown as { __HEINOTE_DESKTOP__: unknown }).__HEINOTE_DESKTOP__ = {
+      shell: "wails",
+      platform: "windows",
+      getState: () => ({ maximized: false, fullscreen: false }),
+      setState: () => undefined,
+      subscribe: () => () => undefined,
+      minimize: () => true,
+      toggleMaximize: () => true,
+      close: () => true,
+      setTheme: () => true,
+      requestState: () => true,
+      startDrag: () => true,
+      toggleTitlebarDoubleClick: () => true,
+    };
+    window.dispatchEvent(new CustomEvent("heinote:desktop-bridge-ready"));
+  });
+
+  await expect(page.locator("html")).toHaveAttribute("data-desktop-shell", "wails");
+  await expect(page.locator("html")).toHaveAttribute("data-desktop-platform", "windows");
+  const controls = page.locator(".tabbar .desktop-win-controls");
+  await expect(controls).toHaveCount(1);
+  const closeBox = await controls.getByRole("button", { name: "关闭窗口" }).boundingBox();
+  expect(closeBox).not.toBeNull();
+  expect(Math.round(closeBox!.x + closeBox!.width)).toBe(1320);
+
+  // Enable split view, focus the left pane, then narrow the viewport below the
+  // two-pane threshold so splitVisible collapses while tabLayout.split stays true.
+  await page.locator(".tabbar").getByRole("button", { name: "新建标签页" }).click();
+  await page.locator(".tabbar").getByRole("button", { name: "左右分屏" }).click();
+  await expect(page.locator(".tabbar")).toHaveCount(2);
+  await page.locator('.workspace-pane[data-pane-id="left"] .tabbar').click({ position: { x: 12, y: 12 } });
+  await page.setViewportSize({ width: 760, height: 860 });
+
+  await expect(page.locator(".tabbar")).toHaveCount(1);
+  await expect(page.locator(".tabbar .desktop-win-controls")).toHaveCount(1);
+  await expect(page.locator(".tabbar .desktop-win-controls").getByRole("button", { name: "关闭窗口" })).toBeVisible();
+});

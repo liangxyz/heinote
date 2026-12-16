@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 func TestConfigRoundTripAndNormalize(t *testing.T) {
@@ -181,12 +183,135 @@ func TestParseWindowControlMessageAndBridgeJS(t *testing.T) {
 	}
 
 	winJS := desktopBridgeJS("windows")
-	if !containsSubstring(winJS, `var PLATFORM = "windows"`) || !containsSubstring(winJS, `wails:resize:`) {
-		t.Fatalf("expected windows platform and resize hook in desktopBridgeJS")
+	if !containsSubstring(winJS, `var PLATFORM = "windows"`) ||
+		!containsSubstring(winJS, `wails:resize:`) ||
+		!containsSubstring(winJS, `wails:runtime:ready`) ||
+		!containsSubstring(winJS, `DOMContentLoaded`) {
+		t.Fatalf("expected windows platform, resize hook, runtime-ready handshake, and DOMContentLoaded sync in desktopBridgeJS")
 	}
 	macJS := desktopBridgeJS("darwin")
-	if !containsSubstring(macJS, `var PLATFORM = "darwin"`) || !containsSubstring(macJS, `wails:drag:doubleclick`) {
-		t.Fatalf("expected darwin platform and doubleclick hook in desktopBridgeJS")
+	if !containsSubstring(macJS, `var PLATFORM = "darwin"`) ||
+		!containsSubstring(macJS, `wails:drag:doubleclick`) ||
+		!containsSubstring(macJS, `wails:runtime:ready`) {
+		t.Fatalf("expected darwin platform, doubleclick hook, and runtime-ready handshake in desktopBridgeJS")
+	}
+}
+
+func TestIsTrustedWindowControlOrigin(t *testing.T) {
+	isLocal := func(raw string) bool {
+		return originMatchesAny(raw, "http://127.0.0.1:41932", "http://10.0.0.5:41932")
+	}
+
+	cases := []struct {
+		name   string
+		goos   string
+		origin *application.OriginInfo
+		want   bool
+	}{
+		{
+			name:   "nil origin info allowed",
+			goos:   "windows",
+			origin: nil,
+			want:   true,
+		},
+		{
+			name: "windows webview2 main frame leaves IsMainFrame false",
+			goos: "windows",
+			origin: &application.OriginInfo{
+				Origin:      "http://127.0.0.1:41932/?page=abc",
+				TopOrigin:   "http://127.0.0.1:41932/?page=abc",
+				IsMainFrame: false,
+			},
+			want: true,
+		},
+		{
+			name: "windows main frame tolerates hash fragment difference",
+			goos: "windows",
+			origin: &application.OriginInfo{
+				Origin:      "http://127.0.0.1:41932/?page=abc#block-1",
+				TopOrigin:   "http://127.0.0.1:41932/?page=abc",
+				IsMainFrame: false,
+			},
+			want: true,
+		},
+		{
+			name: "windows cross-origin iframe rejected",
+			goos: "windows",
+			origin: &application.OriginInfo{
+				Origin:      "https://evil.example/embed",
+				TopOrigin:   "http://127.0.0.1:41932/?page=abc",
+				IsMainFrame: false,
+			},
+			want: false,
+		},
+		{
+			name: "windows about:blank or srcdoc iframe rejected",
+			goos: "windows",
+			origin: &application.OriginInfo{
+				Origin:      "about:blank",
+				TopOrigin:   "http://127.0.0.1:41932/?page=abc",
+				IsMainFrame: false,
+			},
+			want: false,
+		},
+		{
+			name: "windows same-origin different-path iframe rejected",
+			goos: "windows",
+			origin: &application.OriginInfo{
+				Origin:      "http://127.0.0.1:41932/s/public-page",
+				TopOrigin:   "http://127.0.0.1:41932/?page=abc",
+				IsMainFrame: false,
+			},
+			want: false,
+		},
+		{
+			name: "windows foreign top origin rejected even when matching",
+			goos: "windows",
+			origin: &application.OriginInfo{
+				Origin:      "https://evil.example/",
+				TopOrigin:   "https://evil.example/",
+				IsMainFrame: false,
+			},
+			want: false,
+		},
+		{
+			name: "macos main frame allowed",
+			goos: "darwin",
+			origin: &application.OriginInfo{
+				Origin:      "http://127.0.0.1:41932/",
+				TopOrigin:   "",
+				IsMainFrame: true,
+			},
+			want: true,
+		},
+		{
+			name: "macos child frame rejected",
+			goos: "darwin",
+			origin: &application.OriginInfo{
+				Origin:      "http://127.0.0.1:41932/",
+				TopOrigin:   "",
+				IsMainFrame: false,
+			},
+			want: false,
+		},
+		{
+			name: "macos foreign main frame rejected",
+			goos: "darwin",
+			origin: &application.OriginInfo{
+				Origin:      "https://evil.example/",
+				TopOrigin:   "",
+				IsMainFrame: true,
+			},
+			want: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isTrustedWindowControlOrigin(tc.origin, tc.goos, isLocal); got != tc.want {
+				t.Fatalf("isTrustedWindowControlOrigin(%+v, %q) = %v, want %v", tc.origin, tc.goos, got, tc.want)
+			}
+		})
 	}
 }
 

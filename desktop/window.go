@@ -95,9 +95,15 @@ func desktopBridgeJS(goos string) string {
   window.__HEINOTE_DESKTOP_PLATFORM__ = PLATFORM;
 
   if (window.__HEINOTE_WAILS_BRIDGE__) {
+    if (window.__HEINOTE_DESKTOP__ && typeof window.__HEINOTE_DESKTOP__.syncDom === "function") {
+      window.__HEINOTE_DESKTOP__.syncDom();
+    }
     if (window.__HEINOTE_DESKTOP__ && typeof window.__HEINOTE_DESKTOP__.requestState === "function") {
       window.__HEINOTE_DESKTOP__.requestState();
     }
+    try {
+      window.dispatchEvent(new CustomEvent("heinote:desktop-bridge-ready"));
+    } catch (_) {}
     return;
   }
   window.__HEINOTE_WAILS_BRIDGE__ = true;
@@ -156,11 +162,20 @@ func desktopBridgeJS(goos string) string {
 
   applyStateAttrs();
 
+  function syncDomAndTheme() {
+    applyStateAttrs();
+    var el = document.documentElement;
+    if (el && (el.dataset.theme === "light" || el.dataset.theme === "dark")) {
+      window.__HEINOTE_DESKTOP__.setTheme(el.dataset.theme);
+    }
+  }
+
   window.__HEINOTE_DESKTOP__ = {
     shell: "wails",
     platform: PLATFORM,
     getState: function () { return { maximized: state.maximized, fullscreen: state.fullscreen }; },
     setState: setState,
+    syncDom: syncDomAndTheme,
     subscribe: function (fn) {
       if (typeof fn !== "function") return function () {};
       listeners.push(fn);
@@ -181,9 +196,19 @@ func desktopBridgeJS(goos string) string {
     toggleTitlebarDoubleClick: function () { return postNative("wails:drag:doubleclick"); }
   };
 
-  // Sync current theme if already resolved before the bridge injected.
-  if (root && (root.dataset.theme === "light" || root.dataset.theme === "dark")) {
-    window.__HEINOTE_DESKTOP__.setTheme(root.dataset.theme);
+  // Unlock Wails v3 ExecJS queue even when the page does not bundle @wailsio/runtime.
+  postNative("wails:runtime:ready");
+
+  // WebView2 AddScriptToExecuteOnDocumentCreated runs before <html> exists, so
+  // re-apply root dataset attributes once the document element is parsed.
+  syncDomAndTheme();
+  if (!document.documentElement || document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", function () {
+      syncDomAndTheme();
+      try {
+        window.dispatchEvent(new CustomEvent("heinote:desktop-bridge-ready"));
+      } catch (_) {}
+    }, { once: true });
   }
   window.__HEINOTE_DESKTOP__.requestState();
   try {
@@ -397,6 +422,60 @@ func originMatchesAny(rawOrigin string, candidates ...string) bool {
 	return false
 }
 
+func normalizeFrameSource(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", false
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return "", false
+	}
+	parsed.Scheme = strings.ToLower(parsed.Scheme)
+	parsed.Host = strings.ToLower(parsed.Host)
+	parsed.Fragment = ""
+	if parsed.Path == "" {
+		parsed.Path = "/"
+	}
+	return parsed.String(), true
+}
+
+// isTrustedWindowControlOrigin validates that a native window-control message
+// came from the top-level local HeiNote document rather than a child iframe.
+//
+// Wails v3.1.0 populates OriginInfo differently per OS:
+//   - macOS sets Origin + IsMainFrame (TopOrigin is empty).
+//   - Windows WebView2 sets Origin (frame source URL) + TopOrigin (top-level
+//     document URL) and leaves IsMainFrame as false.
+func isTrustedWindowControlOrigin(originInfo *application.OriginInfo, goos string, isLocalOrigin func(string) bool) bool {
+	if originInfo == nil {
+		return true
+	}
+	if goos == "darwin" {
+		if !originInfo.IsMainFrame {
+			return false
+		}
+		return originInfo.Origin == "" || isLocalOrigin(originInfo.Origin)
+	}
+	if originInfo.IsMainFrame {
+		return originInfo.Origin == "" || isLocalOrigin(originInfo.Origin)
+	}
+	origin := strings.TrimSpace(originInfo.Origin)
+	top := strings.TrimSpace(originInfo.TopOrigin)
+	if origin == "" && top == "" {
+		return true
+	}
+	if origin == "" || top == "" {
+		return false
+	}
+	if !isLocalOrigin(origin) || !isLocalOrigin(top) {
+		return false
+	}
+	normOrigin, ok1 := normalizeFrameSource(origin)
+	normTop, ok2 := normalizeFrameSource(top)
+	return ok1 && ok2 && normOrigin == normTop
+}
+
 func (a *DesktopApp) handleWebviewRawMessage(win application.Window, message string, originInfo *application.OriginInfo) {
 	if originInfo != nil {
 		if !originInfo.IsMainFrame && originInfo.TopOrigin != "" {
@@ -413,8 +492,8 @@ func (a *DesktopApp) handleWebviewRawMessage(win application.Window, message str
 		return
 	}
 
-	// Only accept window control commands from the main frame.
-	if originInfo != nil && !originInfo.IsMainFrame {
+	// Only accept window control commands from the top-level local HeiNote frame.
+	if !isTrustedWindowControlOrigin(originInfo, runtime.GOOS, a.isLocalAppOrigin) {
 		return
 	}
 	action, ok := ParseWindowControlMessage(message)

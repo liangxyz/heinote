@@ -46,10 +46,11 @@ type DesktopApp struct {
 	tray           *application.SystemTray
 	trayMenu       *application.Menu
 	nicSubmenu     *application.Menu
-	windowLoaded   bool
-	loadedOrigin   string
-	readyOnce      sync.Once
-	quitting       atomic.Bool
+	windowLoaded     bool
+	loadedOrigin     string
+	readyOnce        sync.Once
+	runtimeReadyOnce sync.Once
+	quitting         atomic.Bool
 	stopCh         chan struct{}
 	stopOnce       sync.Once
 	pendingUpdate  *UpdateCheckResult
@@ -243,9 +244,16 @@ func (a *DesktopApp) setupWindowAndMenus() {
 		win.Hide()
 	})
 	// Re-inject the desktop bridge after every navigation on both macOS
-	// (WKWebView) and Windows (WebView2), since Windows only evaluates
-	// WebviewWindowOptions.JS for inline HTML and skips it on SetURL navigations.
+	// (WKWebView) and Windows (WebView2). On Windows, WebviewWindowOptions.JS
+	// is skipped if SetURL races ahead of initial inline HTML setup, and
+	// Wails v3's WebviewWindow.ExecJS queues scripts until "wails:runtime:ready"
+	// has been handled. Since HeiNote serves its own local Node HTTP app without
+	// bundling @wailsio/runtime, explicitly mark runtime ready on first completed
+	// navigation so ExecJS and window state pushes always execute immediately.
 	injectBridge := func(_ *application.WindowEvent) {
+		a.runtimeReadyOnce.Do(func() {
+			win.HandleMessage("wails:runtime:ready")
+		})
 		win.ExecJS(currentDesktopBridgeJS())
 		a.pushWindowStateUI(win)
 	}
