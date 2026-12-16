@@ -15,6 +15,24 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.127",
+    "date": "2026-12-16",
+    "items": [
+      {
+        "category": "fix",
+        "text": "修复 Windows 桌面客户端更新到无标题栏窗口后右上角最小化 / 最大化 / 关闭三键消失与点击无响应的问题：打通 Wails v3 `ExecJS` 就绪握手与导航后桥接补注、修正 Windows 主框架消息源校验、补齐首帧 DOM 壳层属性自愈与窄屏分屏折叠单栏下的窗口按钮显示，并提高最低启动器版本要求以引导 v0.1.126 桌面端通过安装器平滑升级。"
+      },
+      {
+        "category": "feature",
+        "text": "Agent `@` 唤醒与 Webhook 解绑并新增本机 CLI ACP 中转：支持通过 `heinote agent scan / serve` 将本机 Claude Code、Codex、Gemini 等 CLI 接入小黑笔记并在文档讨论中直接 `@` 唤醒。"
+      },
+      {
+        "category": "improvement",
+        "text": "重构「Agent」设置页为主从工作台，在同一视图中统一管理在线本机 Agent 设备、接入引导与 API 令牌。"
+      }
+    ]
+  },
+  {
     "version": "0.1.126",
     "date": "2026-12-16",
     "items": [
