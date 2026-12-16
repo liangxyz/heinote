@@ -468,3 +468,166 @@ func TestEnsureServeClientTokenAutoBootstrap(t *testing.T) {
 		t.Fatalf("expected saved credential in config.json")
 	}
 }
+
+func TestCodexMCPInjectionSandboxPolicyAndApprovals(t *testing.T) {
+	// 1. Codex CLI args inject scoped MCP server via env var (token never on argv).
+	safeArgs := buildCodexAppServerArgs(agentRunRequest{
+		MCPURL:          "https://notes.example.com/mcp",
+		DelegatedToken:  "hnd_secret_value",
+		AllowLocalTools: false,
+	})
+	joinedSafe := strings.Join(safeArgs, " ")
+	if !strings.Contains(joinedSafe, `mcp_servers.heinote_space={url="https://notes.example.com/mcp", bearer_token_env_var="HEINOTE_TOKEN", enabled=true}`) {
+		t.Fatalf("expected heinote_space MCP override in args, got: %v", safeArgs)
+	}
+	if strings.Contains(joinedSafe, "hnd_secret_value") {
+		t.Fatalf("delegated token must not appear in CLI argv: %v", safeArgs)
+	}
+	if strings.Contains(joinedSafe, "sandbox_workspace_write.network_access=true") {
+		t.Fatalf("workspace-write network override should only be set when AllowLocalTools=true: %v", safeArgs)
+	}
+
+	fullArgs := buildCodexAppServerArgs(agentRunRequest{
+		MCPURL:          "https://notes.example.com/mcp",
+		DelegatedToken:  "hnd_secret_value",
+		AllowLocalTools: true,
+	})
+	if !strings.Contains(strings.Join(fullArgs, " "), "sandbox_workspace_write.network_access=true") {
+		t.Fatalf("expected workspace-write network access override when AllowLocalTools=true, got: %v", fullArgs)
+	}
+
+	// 2. SandboxPolicy enables networkAccess in both safe (readOnly) and workspaceWrite modes.
+	ro := buildCodexSandboxPolicy(false)
+	if ro["type"] != "readOnly" || ro["networkAccess"] != true {
+		t.Fatalf("unexpected readOnly sandboxPolicy: %#v", ro)
+	}
+	ww := buildCodexSandboxPolicy(true)
+	if ww["type"] != "workspaceWrite" || ww["networkAccess"] != true {
+		t.Fatalf("unexpected workspaceWrite sandboxPolicy: %#v", ww)
+	}
+
+	// 3. Approval responses in safe mode allow HeiNote MCP & single heinote CLI commands, block shell chaining & arbitrary commands.
+	cases := []struct {
+		name      string
+		params    string
+		allowAll  bool
+		wantAllow bool
+	}{
+		{"heinote_space mcp", `{"serverName":"heinote_space"}`, false, true},
+		{"heinote cli append", `{"command":"heinote append pg_1 --markdown hello"}`, false, true},
+		{"heinote.exe cli", `{"command":"C:\\bin\\heinote.exe update-page pg_1 --text hi"}`, false, true},
+		{"shell chaining blocked", `{"command":"heinote markdown pg_1 && rm -rf /"}`, false, false},
+		{"arbitrary command blocked", `{"command":"rm -rf /tmp/x"}`, false, false},
+		{"allowLocalTools accepts all", `{"command":"rm -rf /tmp/x"}`, true, true},
+	}
+	for _, tc := range cases {
+		resp := buildCodexApprovalResponse("item/commandExecution/requestApproval", json.RawMessage(tc.params), tc.allowAll)
+		want := "decline"
+		if tc.wantAllow {
+			want = "accept"
+		}
+		if resp["decision"] != want {
+			t.Fatalf("case %q: want decision=%q, got %#v", tc.name, want, resp)
+		}
+	}
+}
+
+func TestClaudeMCPConfigInjectionAndCleanup(t *testing.T) {
+	cfgPath, cleanup, err := writeClaudeMCPConfigFile("https://notes.example.com/mcp", "hnd_claude_tok")
+	if err != nil {
+		t.Fatalf("writeClaudeMCPConfigFile failed: %v", err)
+	}
+	if cfgPath == "" {
+		t.Fatalf("expected non-empty MCP config file path")
+	}
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatalf("read mcp config file failed: %v", err)
+	}
+	var parsed struct {
+		MCPServers map[string]struct {
+			Type    string            `json:"type"`
+			URL     string            `json:"url"`
+			Headers map[string]string `json:"headers"`
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		t.Fatalf("unmarshal mcp config failed: %v", err)
+	}
+	srv, ok := parsed.MCPServers[injectedHeiNoteMCPServerName]
+	if !ok || srv.Type != "http" || srv.URL != "https://notes.example.com/mcp" || srv.Headers["Authorization"] != "Bearer hnd_claude_tok" {
+		t.Fatalf("unexpected Claude MCP config: %s", string(raw))
+	}
+
+	safeArgs := strings.Join(buildClaudeStreamArgs(agentRunRequest{AllowLocalTools: false}, cfgPath), " ")
+	if !strings.Contains(safeArgs, "--mcp-config "+cfgPath) || !strings.Contains(safeArgs, "--allowedTools mcp__heinote_space__*") {
+		t.Fatalf("expected --mcp-config and --allowedTools in safe mode, got: %s", safeArgs)
+	}
+	fullArgs := strings.Join(buildClaudeStreamArgs(agentRunRequest{AllowLocalTools: true}, cfgPath), " ")
+	if !strings.Contains(fullArgs, "--permission-mode bypassPermissions") || strings.Contains(fullArgs, "--allowedTools") {
+		t.Fatalf("expected bypassPermissions without redundant allowedTools, got: %s", fullArgs)
+	}
+
+	cleanup()
+	if _, err := os.Stat(cfgPath); !os.IsNotExist(err) {
+		t.Fatalf("expected cleanup to remove temp MCP config file %s", cfgPath)
+	}
+}
+
+func TestNormalizeRunEndpointsAndPromptAccess(t *testing.T) {
+	msg := runnerRunStartMsg{
+		SiteURL: "http://heinote.shrc.babelgo.cn/",
+		MCPURL:  "http://heinote.shrc.babelgo.cn/mcp",
+		Attachments: []runnerAttachmentContext{
+			{Name: "a.png", DownloadURL: "http://heinote.shrc.babelgo.cn/api/v1/files/personal?path=a.png"},
+			{Name: "b.png", DownloadURL: "/api/v1/files/personal?path=b.png"},
+		},
+	}
+	normalizeRunEndpoints("https://heinote.shrc.babelgo.cn", &msg)
+	if msg.SiteURL != "https://heinote.shrc.babelgo.cn" {
+		t.Fatalf("expected upgraded SiteURL, got %q", msg.SiteURL)
+	}
+	if msg.MCPURL != "https://heinote.shrc.babelgo.cn/mcp" {
+		t.Fatalf("expected upgraded MCPURL, got %q", msg.MCPURL)
+	}
+	if msg.Attachments[0].DownloadURL != "https://heinote.shrc.babelgo.cn/api/v1/files/personal?path=a.png" {
+		t.Fatalf("expected upgraded attachment URL, got %q", msg.Attachments[0].DownloadURL)
+	}
+	if msg.Attachments[1].DownloadURL != "https://heinote.shrc.babelgo.cn/api/v1/files/personal?path=b.png" {
+		t.Fatalf("expected resolved relative attachment URL, got %q", msg.Attachments[1].DownloadURL)
+	}
+
+	// Empty siteUrl and relative /mcp fall back to clientBaseURL.
+	rel := runnerRunStartMsg{MCPURL: "/mcp"}
+	normalizeRunEndpoints("https://notes.example.com/", &rel)
+	if rel.SiteURL != "https://notes.example.com" || rel.MCPURL != "https://notes.example.com/mcp" {
+		t.Fatalf("unexpected fallback normalization: site=%q mcp=%q", rel.SiteURL, rel.MCPURL)
+	}
+
+	// Write vs read-only system prompt + valid `heinote markdown` truncation command.
+	writeSys, truncUser := buildLocalAgentPrompts(runnerRunStartMsg{
+		AgentName:      "Codex",
+		PageID:         "pg_1",
+		PageTitle:      "测试",
+		PageKind:       "document",
+		Scope:          "personal",
+		TokenAccess:    "write",
+		PageExcerpt:    "body",
+		PageTotalChars: 20000,
+		PageTruncated:  true,
+	}, pageAgentSessionState{}, nil)
+	if !strings.Contains(writeSys, "edit_page") || !strings.Contains(writeSys, "heinote append") {
+		t.Fatalf("write system prompt should guide edit_page and heinote append: %s", writeSys)
+	}
+	if !strings.Contains(truncUser, "heinote markdown pg_1") {
+		t.Fatalf("truncation hint should reference `heinote markdown`, got: %s", truncUser)
+	}
+	readSys, _ := buildLocalAgentPrompts(runnerRunStartMsg{
+		AgentName:   "Codex",
+		PageID:      "pg_1",
+		TokenAccess: "read",
+	}, pageAgentSessionState{}, nil)
+	if !strings.Contains(readSys, "只读") || strings.Contains(readSys, "edit_page") {
+		t.Fatalf("read-only system prompt should not advertise write edits: %s", readSys)
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -63,7 +64,10 @@ type agentRunRequest struct {
 	Attachments     []agentAttachment
 }
 
-const maxInlineImageBytes = 4 * 1024 * 1024
+const (
+	maxInlineImageBytes          = 4 * 1024 * 1024
+	injectedHeiNoteMCPServerName = "heinote_space"
+)
 
 func isSupportedInlineImageMIME(mime string) bool {
 	switch strings.ToLower(strings.TrimSpace(mime)) {
@@ -575,10 +579,43 @@ func (h *claudeStreamHandle) closeStdin() {
 	h.mu.Unlock()
 }
 
-func runClaudeStreamJSON(ctx context.Context, req agentRunRequest) (agentRunHandle, error) {
-	cwd := ensureWorkDir(req.WorkDir)
-	env := sanitizeAgentEnv(req)
+func writeClaudeMCPConfigFile(mcpURL, token string) (string, func(), error) {
+	if mcpURL == "" || token == "" {
+		return "", func() {}, nil
+	}
+	payload, err := json.Marshal(map[string]any{
+		"mcpServers": map[string]any{
+			injectedHeiNoteMCPServerName: map[string]any{
+				"type": "http",
+				"url":  mcpURL,
+				"headers": map[string]string{
+					"Authorization": "Bearer " + token,
+				},
+			},
+		},
+	})
+	if err != nil {
+		return "", func() {}, err
+	}
+	f, err := os.CreateTemp("", "heinote-claude-mcp-*.json")
+	if err != nil {
+		return "", func() {}, err
+	}
+	path := f.Name()
+	_ = f.Chmod(0o600)
+	if _, err := f.Write(payload); err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return "", func() {}, err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(path)
+		return "", func() {}, err
+	}
+	return path, func() { _ = os.Remove(path) }, nil
+}
 
+func buildClaudeStreamArgs(req agentRunRequest, mcpConfigPath string) []string {
 	args := []string{
 		"-p",
 		"--input-format", "stream-json",
@@ -586,8 +623,13 @@ func runClaudeStreamJSON(ctx context.Context, req agentRunRequest) (agentRunHand
 		"--include-partial-messages",
 		"--verbose",
 	}
+	if mcpConfigPath != "" {
+		args = append(args, "--mcp-config", mcpConfigPath)
+	}
 	if req.AllowLocalTools {
 		args = append(args, "--permission-mode", "bypassPermissions")
+	} else if mcpConfigPath != "" {
+		args = append(args, "--allowedTools", "mcp__"+injectedHeiNoteMCPServerName+"__*")
 	}
 	if req.SessionID != "" {
 		args = append(args, "--resume", req.SessionID)
@@ -595,6 +637,20 @@ func runClaudeStreamJSON(ctx context.Context, req agentRunRequest) (agentRunHand
 	if strings.TrimSpace(req.SystemPrompt) != "" && req.SessionID == "" {
 		args = append(args, "--append-system-prompt", req.SystemPrompt)
 	}
+	return args
+}
+
+func runClaudeStreamJSON(ctx context.Context, req agentRunRequest) (agentRunHandle, error) {
+	cwd := ensureWorkDir(req.WorkDir)
+	env := sanitizeAgentEnv(req)
+
+	mcpConfigPath, cleanupMCP, err := writeClaudeMCPConfigFile(req.MCPURL, req.DelegatedToken)
+	if err != nil {
+		// Non-fatal: fall back to env vars if temp file creation fails.
+		mcpConfigPath = ""
+		cleanupMCP = func() {}
+	}
+	args := buildClaudeStreamArgs(req, mcpConfigPath)
 
 	cmd := exec.Command(req.Agent.BinaryPath, args...)
 	configureAgentCmd(cmd)
@@ -603,19 +659,23 @@ func runClaudeStreamJSON(ctx context.Context, req agentRunRequest) (agentRunHand
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
+		cleanupMCP()
 		return nil, err
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		_ = stdin.Close()
+		cleanupMCP()
 		return nil, err
 	}
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		_ = stdin.Close()
+		cleanupMCP()
 		return nil, err
 	}
 	if err := cmd.Start(); err != nil {
+		cleanupMCP()
 		return nil, err
 	}
 
@@ -626,6 +686,7 @@ func runClaudeStreamJSON(ctx context.Context, req agentRunRequest) (agentRunHand
 	if err := handle.steerWithAttachments(ctx, req.Prompt, req.Attachments); err != nil {
 		handle.closeStdin()
 		killAgentProcessTree(cmd)
+		cleanupMCP()
 		return nil, err
 	}
 
@@ -651,6 +712,7 @@ func runClaudeStreamJSON(ctx context.Context, req agentRunRequest) (agentRunHand
 	go func() {
 		defer close(eventsCh)
 		defer close(stopWatch)
+		defer cleanupMCP()
 
 		emit := func(ev agentEvent) {
 			select {
@@ -797,6 +859,74 @@ func (h *codexHandle) Steer(ctx context.Context, text string) error {
 	return err
 }
 
+func buildCodexAppServerArgs(req agentRunRequest) []string {
+	args := []string{"app-server", "--stdio"}
+	if req.MCPURL != "" && req.DelegatedToken != "" {
+		// Use a dedicated MCP server name (`heinote_space`) so we never collide with a user's
+		// pre-existing stdio `[mcp_servers.heinote]` entry in ~/.codex/config.toml.
+		// Token is sourced from HEINOTE_TOKEN env var (never leaked in CLI argv).
+		override := fmt.Sprintf(
+			"mcp_servers.%s={url=%s, bearer_token_env_var=\"HEINOTE_TOKEN\", enabled=true}",
+			injectedHeiNoteMCPServerName,
+			strconv.Quote(req.MCPURL),
+		)
+		args = append(args, "-c", override)
+	}
+	if req.AllowLocalTools {
+		args = append(args, "-c", "sandbox_workspace_write.network_access=true")
+	}
+	return args
+}
+
+func buildCodexSandboxPolicy(allowLocalTools bool) map[string]any {
+	if allowLocalTools {
+		return map[string]any{
+			"type":          "workspaceWrite",
+			"networkAccess": true,
+		}
+	}
+	return map[string]any{
+		"type":          "readOnly",
+		"networkAccess": true,
+	}
+}
+
+func isSafeHeiNoteCommand(cmd string) bool {
+	trimmed := strings.TrimSpace(cmd)
+	if trimmed == "" {
+		return false
+	}
+	if strings.ContainsAny(trimmed, ";&|`\n\r<>") {
+		return false
+	}
+	fields := strings.Fields(trimmed)
+	if len(fields) == 0 {
+		return false
+	}
+	base := strings.ToLower(filepath.Base(strings.Trim(fields[0], `"'`)))
+	return base == "heinote" || base == "heinote.exe"
+}
+
+func buildCodexApprovalResponse(_ string, params json.RawMessage, allowLocalTools bool) map[string]any {
+	if allowLocalTools {
+		return map[string]any{"decision": "accept"}
+	}
+	var p struct {
+		Command    string `json:"command"`
+		ServerName string `json:"serverName"`
+		Server     string `json:"server"`
+	}
+	_ = json.Unmarshal(params, &p)
+	srv := strings.ToLower(strings.TrimSpace(p.ServerName))
+	if srv == "" {
+		srv = strings.ToLower(strings.TrimSpace(p.Server))
+	}
+	if srv == injectedHeiNoteMCPServerName || srv == "heinote" || isSafeHeiNoteCommand(p.Command) {
+		return map[string]any{"decision": "accept"}
+	}
+	return map[string]any{"decision": "decline"}
+}
+
 func runCodexAppServer(ctx context.Context, req agentRunRequest) (agentRunHandle, error) {
 	cwd := ensureWorkDir(req.WorkDir)
 	env := sanitizeAgentEnv(req)
@@ -819,14 +949,11 @@ func runCodexAppServer(ctx context.Context, req agentRunRequest) (agentRunHandle
 		}
 	}
 
-	conn, err := startJSONRPCConn(ctx, req.Agent.BinaryPath, []string{"app-server", "--stdio"}, cwd, env, jsonrpcHandlers{
-		OnServerRequest: func(id json.RawMessage, _ string, _ json.RawMessage) {
+	codexArgs := buildCodexAppServerArgs(req)
+	conn, err := startJSONRPCConn(ctx, req.Agent.BinaryPath, codexArgs, cwd, env, jsonrpcHandlers{
+		OnServerRequest: func(id json.RawMessage, method string, params json.RawMessage) {
 			if c := connRef.Load(); c != nil {
-				decision := "decline"
-				if req.AllowLocalTools {
-					decision = "accept"
-				}
-				_ = c.ReplyResult(id, map[string]any{"decision": decision})
+				_ = c.ReplyResult(id, buildCodexApprovalResponse(method, params, req.AllowLocalTools))
 			}
 		},
 		OnNotification: func(method string, params json.RawMessage) bool {
@@ -938,12 +1065,20 @@ func runCodexAppServer(ctx context.Context, req agentRunRequest) (agentRunHandle
 	}
 	_ = conn.Notify("initialized", map[string]any{})
 
+	sandbox := "read-only"
+	approval := "never"
+	if req.AllowLocalTools {
+		sandbox = "workspace-write"
+	}
+
 	var threadID string
 	threadCtx, threadCancel := context.WithTimeout(ctx, 15*time.Second)
 	if req.SessionID != "" {
 		raw, rerr := conn.Call(threadCtx, "thread/resume", map[string]any{
-			"threadId": req.SessionID,
-			"cwd":      cwd,
+			"threadId":       req.SessionID,
+			"cwd":            cwd,
+			"sandbox":        sandbox,
+			"approvalPolicy": approval,
 		})
 		threadCancel()
 		if rerr != nil {
@@ -962,11 +1097,6 @@ func runCodexAppServer(ctx context.Context, req agentRunRequest) (agentRunHandle
 			threadID = req.SessionID
 		}
 	} else {
-		sandbox := "read-only"
-		approval := "never"
-		if req.AllowLocalTools {
-			sandbox = "workspace-write"
-		}
 		raw, serr := conn.Call(threadCtx, "thread/start", map[string]any{
 			"cwd":            cwd,
 			"sandbox":        sandbox,
@@ -1002,12 +1132,21 @@ func runCodexAppServer(ctx context.Context, req agentRunRequest) (agentRunHandle
 		fullPrompt = "<system>\n" + req.SystemPrompt + "\n</system>\n\n" + req.Prompt
 	}
 
+	turnParams := map[string]any{
+		"threadId":      threadID,
+		"input":         buildCodexUserInput(fullPrompt, req.Attachments),
+		"sandboxPolicy": buildCodexSandboxPolicy(req.AllowLocalTools),
+	}
 	turnCtx, turnCancel := context.WithTimeout(ctx, 15*time.Second)
-	_, err = conn.Call(turnCtx, "turn/start", map[string]any{
-		"threadId": threadID,
-		"input":    buildCodexUserInput(fullPrompt, req.Attachments),
-	})
+	_, err = conn.Call(turnCtx, "turn/start", turnParams)
 	turnCancel()
+	if err != nil && ctx.Err() == nil && strings.Contains(strings.ToLower(err.Error()), "sandbox") {
+		// Backward-compatibility fallback for older Codex CLI builds that reject readOnly.networkAccess.
+		delete(turnParams, "sandboxPolicy")
+		retryCtx, retryCancel := context.WithTimeout(ctx, 15*time.Second)
+		_, err = conn.Call(retryCtx, "turn/start", turnParams)
+		retryCancel()
+	}
 	if err != nil {
 		conn.Close()
 		conn.WaitReader()

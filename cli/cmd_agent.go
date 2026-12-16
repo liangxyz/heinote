@@ -545,7 +545,40 @@ func (r *localAgentRelay) serveConn(ctx context.Context, ws *wsConn, agents []Di
 	}
 }
 
+func normalizeRunEndpoints(clientBaseURL string, msg *runnerRunStartMsg) {
+	base := strings.TrimRight(strings.TrimSpace(clientBaseURL), "/")
+	site := strings.TrimRight(strings.TrimSpace(msg.SiteURL), "/")
+	if site == "" {
+		site = base
+	} else if base != "" {
+		site = strings.TrimRight(normalizeVerifyURL(base, site), "/")
+	}
+	msg.SiteURL = site
+
+	mcp := strings.TrimSpace(msg.MCPURL)
+	switch {
+	case mcp == "" && site != "":
+		mcp = site + "/mcp"
+	case strings.HasPrefix(mcp, "/") && site != "":
+		mcp = site + mcp
+	case mcp != "" && base != "":
+		mcp = normalizeVerifyURL(base, mcp)
+	}
+	msg.MCPURL = mcp
+
+	for i := range msg.Attachments {
+		dl := strings.TrimSpace(msg.Attachments[i].DownloadURL)
+		if strings.HasPrefix(dl, "/") && site != "" {
+			msg.Attachments[i].DownloadURL = site + dl
+		} else if dl != "" && base != "" {
+			msg.Attachments[i].DownloadURL = normalizeVerifyURL(base, dl)
+		}
+	}
+}
+
 func (r *localAgentRelay) executeRun(parentCtx context.Context, ws *wsConn, msg runnerRunStartMsg) {
+	normalizeRunEndpoints(r.client.URL, &msg)
+
 	r.agentsMu.RLock()
 	agent, ok := r.agents[msg.AgentKey]
 	r.agentsMu.RUnlock()
@@ -805,10 +838,15 @@ func buildLocalAgentPrompts(
 		crumb = strings.Join(msg.PageBreadcrumb, " / ")
 	}
 
+	accessInstruction := "你本次运行已自动注入当前空间的读写凭证（HeiNote MCP 工具与短时环境变量 HEINOTE_URL、HEINOTE_TOKEN）。当用户要求修改、追加或写入页面/数据库时，请直接调用已注入的 HeiNote MCP 工具（优先：read_page、edit_page、create_page、query_database、save_database_row）或运行 heinote CLI（如 heinote markdown <pageId>、heinote append <pageId> --markdown ...、heinote update-page <pageId> --markdown ...、heinote ops <pageId> --ops ...）完成实际写入，不要只口头承诺或让用户手动粘贴。"
+	if strings.EqualFold(strings.TrimSpace(msg.TokenAccess), "read") {
+		accessInstruction = "你本次运行已自动注入当前空间的只读凭证（HeiNote MCP 工具与短时环境变量 HEINOTE_URL、HEINOTE_TOKEN），可读取页面与数据库，但无权写入修改。"
+	}
+
 	sys := strings.Join([]string{
 		fmt.Sprintf("你是运行在用户本机的 AI 助手「%s」，刚刚在小黑笔记（HeiNote）的页面聊天室里被 @ 唤醒。", msg.AgentName),
 		fmt.Sprintf("当前位置：%s（pageId: %s，类型: %s，空间: %s）。", crumb, msg.PageID, msg.PageKind, msg.Scope),
-		"你本次运行已自动注入该空间的短时环境变量（HEINOTE_URL、HEINOTE_TOKEN）及 HeiNote MCP（若协议支持），可直接读取或按需编辑当前空间的笔记。",
+		accessInstruction,
 		"直接输出给用户的最终回复正文即可，小黑笔记会自动把你的回答发回该页面聊天室；若你已经通过工具主动发送过聊天室回复，则简洁总结即可。",
 	}, "\n")
 
@@ -827,7 +865,7 @@ func buildLocalAgentPrompts(
 			}
 			sb.WriteString(msg.PageExcerpt)
 			if msg.PageTruncated {
-				sb.WriteString(fmt.Sprintf("\n\n[已截断：全文共 %d 字符。如需查看完整内容，请调用 read_page / query_database 或运行 heinote read %s]", msg.PageTotalChars, msg.PageID))
+				sb.WriteString(fmt.Sprintf("\n\n[已截断：全文共 %d 字符。如需查看完整内容，请调用 read_page / query_database 或运行 heinote markdown %s]", msg.PageTotalChars, msg.PageID))
 			}
 			sb.WriteString("\n\n")
 		}
