@@ -89,6 +89,8 @@ function resolveDeployEnv() {
   const resolveKey = (key) => process.env[key] || fileEnv[key] || readMacKeychain(key) || "";
   return {
     HEINOTE_DEPLOY_URL: resolveKey("HEINOTE_DEPLOY_URL"),
+    HEINOTE_DEPLOY_SSH: resolveKey("HEINOTE_DEPLOY_SSH"),
+    HEINOTE_DEPLOY_CONTAINER: resolveKey("HEINOTE_DEPLOY_CONTAINER"),
     HEINOTE_DEPLOY_HANDLE: resolveKey("HEINOTE_DEPLOY_HANDLE"),
     HEINOTE_DEPLOY_PASSWORD: resolveKey("HEINOTE_DEPLOY_PASSWORD"),
   };
@@ -303,9 +305,11 @@ async function main() {
   if (!opts.skipDeploy) {
     console.log("\n[4/4] Deploying runtime directly to production server...");
     const deployEnv = resolveDeployEnv();
-    if (!deployEnv.HEINOTE_DEPLOY_URL || !deployEnv.HEINOTE_DEPLOY_HANDLE || !deployEnv.HEINOTE_DEPLOY_PASSWORD) {
+    const hasSsh = Boolean(deployEnv.HEINOTE_DEPLOY_URL && deployEnv.HEINOTE_DEPLOY_SSH);
+    const hasHttp = Boolean(deployEnv.HEINOTE_DEPLOY_URL && deployEnv.HEINOTE_DEPLOY_HANDLE && deployEnv.HEINOTE_DEPLOY_PASSWORD);
+    if (!hasSsh && !hasHttp) {
       console.warn(
-        "  ⚠ Skipping production deploy: set HEINOTE_DEPLOY_URL / HEINOTE_DEPLOY_HANDLE / HEINOTE_DEPLOY_PASSWORD in env, .env.release, or macOS Keychain.",
+        "  ⚠ Skipping production deploy: set HEINOTE_DEPLOY_URL + HEINOTE_DEPLOY_SSH (or HANDLE/PASSWORD) in env, .env.release, or macOS Keychain.",
       );
     } else {
       runSync("node", ["scripts/deploy-update.mjs"], {

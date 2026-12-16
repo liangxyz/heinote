@@ -12,6 +12,7 @@
  *   HEINOTE_EXPECTED_TAG      tag the deploy must land on, e.g. v1.2.0 (optional)
  *   HEINOTE_DEPLOY_TIMEOUT_MS poll budget, default 600000 — npm ci on the host
  */
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -20,6 +21,8 @@ const env = process.env;
 const BASE = (env.HEINOTE_DEPLOY_URL ?? "").replace(/\/+$/, "");
 const HANDLE = env.HEINOTE_DEPLOY_HANDLE ?? "";
 const PASSWORD = env.HEINOTE_DEPLOY_PASSWORD ?? "";
+const SSH_HOST = (env.HEINOTE_DEPLOY_SSH ?? "").trim();
+const CONTAINER = (env.HEINOTE_DEPLOY_CONTAINER ?? "heinote-heinote-1").trim();
 const EXPECTED = env.HEINOTE_EXPECTED_TAG ?? "";
 const ARCHIVE_PATH = env.HEINOTE_DEPLOY_ARCHIVE ? resolve(env.HEINOTE_DEPLOY_ARCHIVE) : "";
 const TIMEOUT = Number(env.HEINOTE_DEPLOY_TIMEOUT_MS ?? 600_000);
@@ -30,8 +33,9 @@ const STEP_LABEL = {
 };
 
 const fail = (message) => { console.error(`deploy: ${message}`); process.exit(1); };
-if (!BASE || !HANDLE || !PASSWORD)
-  fail("HEINOTE_DEPLOY_URL / HEINOTE_DEPLOY_HANDLE / HEINOTE_DEPLOY_PASSWORD are required.");
+const useSshMode = Boolean(SSH_HOST && ARCHIVE_PATH);
+if (!BASE || (!useSshMode && (!HANDLE || !PASSWORD)))
+  fail("Configure HEINOTE_DEPLOY_URL + (HEINOTE_DEPLOY_HANDLE & HEINOTE_DEPLOY_PASSWORD) or (HEINOTE_DEPLOY_SSH & HEINOTE_DEPLOY_ARCHIVE).");
 
 const log = (line) => console.log(`deploy: ${line}`);
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -150,7 +154,148 @@ const waitForPublishedRelease = async (deadline) => {
   fail(`timed out waiting for GitHub Release ${EXPECTED} to publish.`);
 };
 
+const readPublicVersion = async () => {
+  const response = await fetch(`${BASE}/api/version`, { signal: AbortSignal.timeout(15_000) });
+  if (!response.ok) {
+    const error = new Error(`GET /api/version → ${response.status}`);
+    if (response.status >= 502 && response.status <= 504) error.transient = true;
+    throw error;
+  }
+  return response.json();
+};
+
+const sshRun = (remoteCmd, opts = {}) => {
+  const res = spawnSync("ssh", ["-o", "ConnectTimeout=15", "-o", "BatchMode=yes", SSH_HOST, remoteCmd], {
+    encoding: "utf8",
+    ...opts,
+  });
+  if (res.error) throw res.error;
+  if (res.status !== 0) {
+    throw new Error(`ssh ${SSH_HOST} failed (exit ${res.status ?? 1}): ${(res.stderr || res.stdout || "").trim().slice(0, 400)}`);
+  }
+  return res.stdout ?? "";
+};
+
+const deployViaSsh = async () => {
+  if (!EXPECTED) fail("HEINOTE_EXPECTED_TAG is required for SSH deploy.");
+  if (!existsSync(ARCHIVE_PATH)) fail(`Archive not found: ${ARCHIVE_PATH}`);
+
+  const current = await readPublicVersion();
+  log(`server reports v${current.version} (via ${BASE}/api/version)`);
+  if (version(current.version) === version(EXPECTED)) {
+    log(`already running ${EXPECTED}; nothing to deploy`);
+    return;
+  }
+
+  const bytes = readFileSync(ARCHIVE_PATH);
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const sizeMb = (bytes.length / (1024 * 1024)).toFixed(2);
+  const uploadDir = `/app/data/versions/.upload-ssh-${Date.now()}`;
+  const remoteArchive = `${uploadDir}/runtime.tar.gz`;
+
+  log(`streaming ${EXPECTED} runtime (${sizeMb} MiB, sha256 ${sha256.slice(0, 12)}…) to ${SSH_HOST}:${CONTAINER}`);
+  const uploadRes = spawnSync(
+    "ssh",
+    [
+      "-o", "ConnectTimeout=15",
+      "-o", "BatchMode=yes",
+      SSH_HOST,
+      `docker exec -i ${CONTAINER} sh -c 'mkdir -p "${uploadDir}" && cat > "${remoteArchive}"'`,
+    ],
+    { input: bytes, maxBuffer: 10 * 1024 * 1024 },
+  );
+  if (uploadRes.error) throw uploadRes.error;
+  if (uploadRes.status !== 0) {
+    throw new Error(`SSH upload failed (exit ${uploadRes.status ?? 1}): ${(uploadRes.stderr?.toString() || "").trim().slice(0, 400)}`);
+  }
+
+  // Backup notes.sqlite and spawn the container's own detached update-runner.mjs.
+  const bootstrapJs = `
+    import { backup, DatabaseSync } from "node:sqlite";
+    import { spawn } from "node:child_process";
+    import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+    const dataDir = "/app/data";
+    const dbPath = dataDir + "/notes.sqlite";
+    const logDir = dataDir + "/update-log";
+    mkdirSync(logDir, { recursive: true, mode: 0o700 });
+    if (existsSync(dbPath)) {
+      const db = new DatabaseSync(dbPath, { readOnly: true });
+      try { await backup(db, logDir + "/notes-pre-update-" + new Date().toISOString().replace(/[:.]/g, "-") + ".sqlite"); }
+      finally { db.close(); }
+    }
+    let serverPid = 0;
+    for (const entry of readdirSync("/proc")) {
+      if (!/^\\d+$/.test(entry)) continue;
+      try {
+        const cmd = readFileSync("/proc/" + entry + "/cmdline", "utf8").replace(/\\0/g, " ");
+        if (cmd.includes("server/index.ts") && Number(entry) !== process.pid) { serverPid = Number(entry); break; }
+      } catch {}
+    }
+    const runner = existsSync(dataDir + "/current/scripts/update-runner.mjs")
+      ? dataDir + "/current/scripts/update-runner.mjs"
+      : "/app/scripts/update-runner.mjs";
+    const child = spawn(process.execPath, [runner], {
+      detached: true,
+      stdio: "ignore",
+      env: {
+        ...process.env,
+        HEINOTE_DATA_DIR: dataDir,
+        HEINOTE_UPDATE_LOCAL_ARCHIVE: ${JSON.stringify(remoteArchive)},
+        HEINOTE_UPDATE_SHA256: ${JSON.stringify(sha256)},
+        HEINOTE_UPDATE_TAG: ${JSON.stringify(EXPECTED)},
+        HEINOTE_UPDATE_PORT: "3000",
+        HEINOTE_UPDATE_IN_CONTAINER: "1",
+        HEINOTE_UPDATE_PPID: String(serverPid),
+      },
+    });
+    child.unref();
+    console.log(JSON.stringify({ pid: child.pid, serverPid, runner }));
+  `.trim();
+
+  const b64 = Buffer.from(bootstrapJs, "utf8").toString("base64");
+  const launched = sshRun(
+    `docker exec ${CONTAINER} node --input-type=module -e "$(printf '%s' '${b64}' | base64 -d)"`,
+  ).trim();
+  log(`update runner started on ${SSH_HOST}: ${launched}`);
+
+  const deadline = Date.now() + TIMEOUT;
+  let last = "";
+  while (Date.now() < deadline) {
+    try {
+      const live = await readPublicVersion();
+      if (version(live.version) === version(EXPECTED)) {
+        log(`deployed ${EXPECTED}; server now reports v${live.version}`);
+        return;
+      }
+    } catch {
+      // Container restarting or edge 502/503/504 — keep polling.
+    }
+    try {
+      const rawState = sshRun(`docker exec ${CONTAINER} cat /app/data/update-log/state.json 2>/dev/null || true`).trim();
+      if (rawState) {
+        const next = JSON.parse(rawState);
+        const line = `${next.status}${next.step ? `:${next.step}` : ""}${next.version ? ` ${next.version}` : ""}`;
+        if (line !== last) {
+          last = line;
+          log(`state → ${next.status}${next.step ? ` ${STEP_LABEL[next.step] ?? next.step}` : ""}`);
+        }
+        if (next.status === "failed" && version(next.version ?? "") === version(EXPECTED)) {
+          fail(`update failed at ${next.step ?? "unknown"}: ${next.error ?? "no detail"}`);
+        }
+      }
+    } catch {
+      // Container restarting — ignore transient docker exec error.
+    }
+    await sleep(2500);
+  }
+  fail(`timed out waiting for ${BASE}/api/version to report ${EXPECTED}`);
+};
+
 const main = async () => {
+  if (useSshMode) {
+    await deployViaSsh();
+    return;
+  }
   await login();
   log(`logged in as ${HANDLE}`);
 
