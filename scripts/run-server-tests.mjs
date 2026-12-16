@@ -59,6 +59,7 @@ export const SERVER_TEST_FILES = [
   "tests/public-share-site.test.ts",
   "tests/page-chat.test.ts",
   "tests/agent-webhooks.test.ts",
+  "tests/agent-runners.test.ts",
   "tests/cli-distribution-update.test.ts",
   "tests/pwa.test.ts",
   "tests/network.test.ts",

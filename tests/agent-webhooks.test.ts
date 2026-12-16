@@ -880,8 +880,25 @@ test("SSE GET /api/v1/events streams real-time chat events without webhook URL, 
   });
   assert.equal(replayRes.status, 200);
   const replayText = await replayRes.text();
-  assert.match(replayText, /第二条补发通知/);
-  assert.doesNotMatch(replayText, /第一条实时通知/);
+  const replayedMentions = replayText
+    .split("\n\n")
+    .filter((block) => block.includes("event: chat.mention"))
+    .map((block) => {
+      const dataLine = block.split("\n").find((l) => l.startsWith("data: "));
+      return dataLine ? JSON.parse(dataLine.slice(6)) : null;
+    })
+    .filter(Boolean);
+  assert.equal(replayedMentions.length, 1, "Last-Event-ID should replay only the unseen second event");
+  assert.equal(String(replayedMentions[0].eventId), String(secondEvt.id));
+  assert.match(replayedMentions[0].data.message.body, /第二条补发通知/);
+  assert.doesNotMatch(replayedMentions[0].data.message.body, /第一条实时通知/);
+  assert.ok(
+    Array.isArray(replayedMentions[0].data.chatContext?.recentMessages) &&
+      replayedMentions[0].data.chatContext.recentMessages.some((m: { text?: string }) =>
+        String(m.text || "").includes("第一条实时通知"),
+      ),
+    "second mention should include first message inside chatContext.recentMessages",
+  );
 
   // 5. Revoking the token closes active SSE streams immediately.
   expectStatus(await alice.request(`/api/tokens/${tokenId}`, { method: "DELETE" }), 200);

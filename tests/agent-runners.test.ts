@@ -298,3 +298,213 @@ test("ITEM-91: 解绑 Webhook @ 限制，支持普通令牌/SSE 在线状态，�
   assert.equal(((hydratedFirst.resolvedAgents as Json)[claudeAgentId] as Json).name, "Claude Code");
   assert.equal(((hydratedFirst.resolvedAgents as Json)[claudeAgentId] as Json).active, false);
 });
+
+test("ITEM-91: @ 提及上下文增强（引用快照、超窗回复、置顶共识、同空间提及页隔离、数据库摘要、超长截断标记与图片鉴权下载）", async (t) => {
+  const { server } = await setupServer(t);
+  const alice = new Browser(() => server.url);
+  expectStatus(await alice.request("/api/auth/register", {
+    method: "POST",
+    body: { handle: "ctx_alice", password: "password123", displayName: "Alice" },
+  }), 201);
+
+  const tokRes = expectStatus(await alice.request("/api/tokens", {
+    method: "POST",
+    body: { name: "CtxRunner", access: "write" },
+  }), 201);
+  const token = String(tokRes.token);
+
+  // Connect local runner
+  const runner = await openWs(server.url, token);
+  t.after(() => runner.ws.close());
+  runner.sendJson({
+    type: "hello",
+    deviceId: "dev_ctx_01",
+    deviceName: "Mac-Ctx",
+    platform: "darwin/arm64",
+    cliVersion: "0.1.126",
+    agents: [
+      { key: "claude", adapter: "claude", name: "Claude Code", avatar: "preset:claude", protocol: "claude-stream-json", supportsSteer: true },
+    ],
+  });
+  const welcome = await runner.nextMessage((m) => m.type === "welcome");
+  const claudeAgentId = String((welcome.agents as Json[])[0]!.id);
+
+  // Create a private personal page (MUST NOT leak when referenced from a shared space!)
+  const secretPersonalPage = expectStatus(await alice.request("/api/v1/pages", {
+    method: "POST",
+    body: { title: "私人机密页", markdown: "SECRET_PERSONAL_DO_NOT_LEAK" },
+  }), 201);
+  const secretPersonalPageId = String(secretPersonalPage.id);
+
+  // Create a shared space with a long parent doc, a same-space linked doc, and a database
+  const sharedSpace = expectStatus(await alice.request("/api/spaces", {
+    method: "POST",
+    body: { name: "上下文验证空间" },
+  }), 201);
+  const spaceId = String(sharedSpace.spaceId ?? sharedSpace.id);
+
+  const longParagraph = "这是一段用于测试页面截断标记与预算控制的长正文内容。".repeat(900); // > 16,000 chars
+  const discussionPage = expectStatus(await alice.request("/api/v1/pages", {
+    method: "POST",
+    body: { title: "超长讨论页", spaceId, markdown: longParagraph },
+  }), 201);
+  const discussionPageId = String(discussionPage.id);
+
+  const linkedSharedPage = expectStatus(await alice.request("/api/v1/pages", {
+    method: "POST",
+    body: { title: "同空间引用规范", spaceId, markdown: "LINKED_SHARED_SPEC_OK" },
+  }), 201);
+  const linkedSharedPageId = String(linkedSharedPage.id);
+
+  // Upload a tiny valid PNG attachment to the shared space
+  const pngBytes = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7+8pQAAAAASUVORK5CYII=",
+    "base64",
+  );
+  const uploadRes = await fetch(
+    `${server.url}/api/v1/files/${encodeURIComponent(spaceId)}?name=${encodeURIComponent("shot.png")}`,
+    {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "image/png",
+      },
+      body: pngBytes,
+    },
+  );
+  assert.equal(uploadRes.status, 201);
+  const uploadedFile = (await uploadRes.json()) as Json;
+
+  // Post 33 messages so msg #1 & msg #2 fall outside the 30-message recent window.
+  // Pin msg #2 so it MUST still arrive via pinnedMessages.
+  let firstMsgId = "";
+  let pinnedMsgId = "";
+  for (let i = 1; i <= 33; i++) {
+    const m = expectStatus(await alice.request(`/api/v1/pages/${discussionPageId}/messages`, {
+      method: "POST",
+      body: { body: `历史消息 #${i}${i === 1 ? "：这是最早的原始需求" : i === 2 ? "：已敲定架构共识" : ""}` },
+    }), 201);
+    if (i === 1) firstMsgId = String(m.id);
+    if (i === 2) pinnedMsgId = String(m.id);
+  }
+  expectStatus(await alice.request(`/api/v1/pages/${discussionPageId}/messages/${pinnedMsgId}`, {
+    method: "PATCH",
+    body: { pinned: true },
+  }), 200);
+
+  // Send @mention with:
+  // - replyToId pointing to msg #1 (outside 30-msg window)
+  // - quoteSnapshot
+  // - [[page:linkedSharedPageId]] (same-space -> MUST be included)
+  // - [[page:secretPersonalPageId]] (cross-space -> MUST NOT be leaked)
+  // - PNG attachment
+  expectStatus(await alice.request(`/api/v1/pages/${discussionPageId}/messages`, {
+    method: "POST",
+    body: {
+      body: `@[agent:${claudeAgentId}:Claude Code] 请结合 [[page:${linkedSharedPageId}]] 和 [[page:${secretPersonalPageId}]] 看看截图`,
+      replyToId: firstMsgId,
+      quoteBlockId: "blk_1",
+      quotePreview: "引用的一句关键话",
+      quoteSnapshot: {
+        sectionTitle: "核心设计",
+        selected: "引用的一句关键话",
+        blockText: "完整段落包含引用的一句关键话以及上下文。",
+        before: "前一段摘要",
+        after: "后一段摘要",
+      },
+      attachments: [uploadedFile],
+    },
+  }), 201);
+
+  const runStart = await runner.nextMessage((m) => m.type === "run_start");
+  assert.equal(runStart.spaceName, "上下文验证空间");
+  assert.deepEqual(runStart.pageBreadcrumb, ["上下文验证空间", "超长讨论页"]);
+  assert.equal(runStart.pageKind, "document");
+  assert.equal(runStart.pageTruncated, true);
+  assert.ok(Number(runStart.pageTotalChars) > 16000);
+  assert.ok(String(runStart.pageExcerpt).length <= 16000);
+
+  // Recent chat window capped at <= 30 messages, olderMessageCount > 0, pinned msg #2 rescued!
+  const recent = runStart.recentMessages as Json[];
+  assert.equal(recent.length, 30);
+  assert.equal(Number(runStart.totalMessages), 34);
+  assert.equal(Number(runStart.olderMessageCount), 3);
+  const pinned = runStart.pinnedMessages as Json[];
+  assert.equal(pinned.length, 1);
+  assert.equal(pinned[0]!.id, pinnedMsgId);
+  assert.match(String(pinned[0]!.text), /已敲定架构共识/);
+
+  // Reply target #1 rescued in full even though it aged out of the 30-message window
+  const replyTo = runStart.replyTo as Json;
+  assert.ok(replyTo);
+  assert.equal(replyTo.id, firstMsgId);
+  assert.match(String(replyTo.text), /最早的原始需求/);
+
+  // Quote snapshot delivered completely
+  const quote = runStart.quote as Json;
+  assert.ok(quote);
+  assert.equal(quote.sectionTitle, "核心设计");
+  assert.equal(quote.selected, "引用的一句关键话");
+  assert.equal(quote.before, "前一段摘要");
+
+  // Linked pages: same-space included, cross-space personal page strictly filtered out!
+  const mentionedPages = runStart.mentionedPages as Json[];
+  assert.equal(mentionedPages.length, 1);
+  assert.equal(mentionedPages[0]!.id, linkedSharedPageId);
+  assert.match(String(mentionedPages[0]!.excerpt), /LINKED_SHARED_SPEC_OK/);
+
+  // Attachment includes authenticated downloadUrl usable by delegatedToken
+  const attachments = runStart.attachments as Json[];
+  assert.equal(attachments.length, 1);
+  assert.equal(attachments[0]!.name, "shot.png");
+  const dlUrl = String(attachments[0]!.downloadUrl);
+  assert.ok(dlUrl.includes("/api/v1/files/"));
+  const dlRes = await fetch(dlUrl, {
+    headers: { Authorization: `Bearer ${String(runStart.delegatedToken)}` },
+  });
+  assert.equal(dlRes.status, 200);
+  const dlBuf = Buffer.from(await dlRes.arrayBuffer());
+  assert.deepEqual(dlBuf, pngBytes);
+
+  // Finish first run cleanly
+  runner.sendJson({ type: "run_done", runId: runStart.runId, finalText: "收到文档上下文" });
+  await new Promise((r) => setTimeout(r, 60));
+
+  // Database page context: create a database with a status property and a row, then @mention in its chat
+  const dbPage = expectStatus(await alice.request("/api/v1/databases", {
+    method: "POST",
+    body: {
+      requestId: "req-db-ctx-1",
+      title: "迭代追踪表",
+      spaceId,
+      database: {
+        properties: [
+          { id: "prop_status", name: "状态", type: "select", options: ["待办", "进行中", "已完成"] },
+        ],
+      },
+    },
+  }), 201);
+  const dbId = String(dbPage.id);
+  const dbRevision = String(dbPage.revision);
+  expectStatus(await alice.request(`/api/v1/databases/${dbId}/rows`, {
+    method: "POST",
+    body: {
+      requestId: "req-db-row-1",
+      baseRevision: dbRevision,
+      title: "上线本机 Agent 中转",
+      properties: { prop_status: "进行中" },
+    },
+  }), 201);
+
+  expectStatus(await alice.request(`/api/v1/pages/${dbId}/messages`, {
+    method: "POST",
+    body: { body: `@[agent:${claudeAgentId}:Claude Code] 统计一下当前数据库进度` },
+  }), 201);
+  const dbRun = await runner.nextMessage((m) => m.type === "run_start");
+  assert.equal(dbRun.pageKind, "database");
+  assert.match(String(dbRun.pageExcerpt), /迭代追踪表（数据库）/);
+  assert.match(String(dbRun.pageExcerpt), /状态\(select\)/);
+  assert.match(String(dbRun.pageExcerpt), /上线本机 Agent 中转/);
+  assert.match(String(dbRun.pageExcerpt), /状态=进行中/);
+  runner.sendJson({ type: "run_done", runId: dbRun.runId, finalText: "收到数据库摘要" });
+});

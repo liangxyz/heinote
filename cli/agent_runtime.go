@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,6 +43,13 @@ type agentEvent struct {
 	Err       string
 }
 
+type agentAttachment struct {
+	Name     string
+	MimeType string
+	Path     string
+	IsImage  bool
+}
+
 type agentRunRequest struct {
 	Agent           DiscoveredAgent
 	Prompt          string
@@ -52,6 +60,100 @@ type agentRunRequest struct {
 	MCPURL          string
 	DelegatedToken  string
 	AllowLocalTools bool
+	Attachments     []agentAttachment
+}
+
+const maxInlineImageBytes = 4 * 1024 * 1024
+
+func isSupportedInlineImageMIME(mime string) bool {
+	switch strings.ToLower(strings.TrimSpace(mime)) {
+	case "image/png", "image/jpeg", "image/gif", "image/webp":
+		return true
+	default:
+		return false
+	}
+}
+
+func readInlineImageBase64(att agentAttachment) (string, string, bool) {
+	if !att.IsImage || att.Path == "" || !isSupportedInlineImageMIME(att.MimeType) {
+		return "", "", false
+	}
+	st, err := os.Stat(att.Path)
+	if err != nil || st.IsDir() || st.Size() == 0 || st.Size() > maxInlineImageBytes {
+		return "", "", false
+	}
+	raw, err := os.ReadFile(att.Path)
+	if err != nil {
+		return "", "", false
+	}
+	return strings.ToLower(strings.TrimSpace(att.MimeType)), base64.StdEncoding.EncodeToString(raw), true
+}
+
+func buildACPPromptBlocks(text string, attachments []agentAttachment) []map[string]any {
+	blocks := make([]map[string]any, 0, 1+len(attachments))
+	for _, att := range attachments {
+		if mime, data, ok := readInlineImageBase64(att); ok {
+			blocks = append(blocks, map[string]any{
+				"type":     "image",
+				"mimeType": mime,
+				"data":     data,
+			})
+		}
+	}
+	blocks = append(blocks, map[string]any{
+		"type": "text",
+		"text": text,
+	})
+	return blocks
+}
+
+func marshalClaudeUserFrame(text string, attachments []agentAttachment) ([]byte, error) {
+	var blocks []map[string]any
+	for _, att := range attachments {
+		if mime, data, ok := readInlineImageBase64(att); ok {
+			blocks = append(blocks, map[string]any{
+				"type": "image",
+				"source": map[string]any{
+					"type":       "base64",
+					"media_type": mime,
+					"data":       data,
+				},
+			})
+		}
+	}
+	var content any = text
+	if len(blocks) > 0 {
+		blocks = append(blocks, map[string]any{"type": "text", "text": text})
+		content = blocks
+	}
+	b, err := json.Marshal(map[string]any{
+		"type": "user",
+		"message": map[string]any{
+			"role":    "user",
+			"content": content,
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	return append(b, '\n'), nil
+}
+
+func buildCodexUserInput(text string, attachments []agentAttachment) []map[string]any {
+	items := make([]map[string]any, 0, 1+len(attachments))
+	for _, att := range attachments {
+		if att.IsImage && att.Path != "" && isSupportedInlineImageMIME(att.MimeType) {
+			items = append(items, map[string]any{
+				"type": "localImage",
+				"path": att.Path,
+			})
+		}
+	}
+	items = append(items, map[string]any{
+		"type": "text",
+		"text": text,
+	})
+	return items
 }
 
 type agentRunHandle interface {
@@ -366,9 +468,7 @@ func runACPAgent(ctx context.Context, req agentRunRequest) (agentRunHandle, erro
 
 		ch, cleanup, startErr := conn.StartCall("session/prompt", map[string]any{
 			"sessionId": sessResp.SessionID,
-			"prompt": []map[string]any{
-				{"type": "text", "text": fullPrompt},
-			},
+			"prompt":    buildACPPromptBlocks(fullPrompt, req.Attachments),
 		})
 		if startErr != nil {
 			emit(agentEvent{Kind: evError, Err: startErr.Error()})
@@ -443,21 +543,14 @@ type claudeStreamHandle struct {
 
 func (h *claudeStreamHandle) Events() <-chan agentEvent { return h.events }
 
-func (h *claudeStreamHandle) Steer(ctx context.Context, text string) error {
+func (h *claudeStreamHandle) steerWithAttachments(ctx context.Context, text string, attachments []agentAttachment) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	frame, err := json.Marshal(map[string]any{
-		"type": "user",
-		"message": map[string]any{
-			"role":    "user",
-			"content": text,
-		},
-	})
+	frame, err := marshalClaudeUserFrame(text, attachments)
 	if err != nil {
 		return err
 	}
-	frame = append(frame, '\n')
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed || h.stdin == nil {
@@ -465,6 +558,10 @@ func (h *claudeStreamHandle) Steer(ctx context.Context, text string) error {
 	}
 	_, err = h.stdin.Write(frame)
 	return err
+}
+
+func (h *claudeStreamHandle) Steer(ctx context.Context, text string) error {
+	return h.steerWithAttachments(ctx, text, nil)
 }
 
 func (h *claudeStreamHandle) closeStdin() {
@@ -525,8 +622,8 @@ func runClaudeStreamJSON(ctx context.Context, req agentRunRequest) (agentRunHand
 	eventsCh := make(chan agentEvent, 64)
 	handle := &claudeStreamHandle{events: eventsCh, stdin: stdin}
 
-	// Send initial prompt frame immediately.
-	if err := handle.Steer(ctx, req.Prompt); err != nil {
+	// Send initial prompt frame immediately (with inline base64 images if present).
+	if err := handle.steerWithAttachments(ctx, req.Prompt, req.Attachments); err != nil {
 		handle.closeStdin()
 		killAgentProcessTree(cmd)
 		return nil, err
@@ -908,7 +1005,7 @@ func runCodexAppServer(ctx context.Context, req agentRunRequest) (agentRunHandle
 	turnCtx, turnCancel := context.WithTimeout(ctx, 15*time.Second)
 	_, err = conn.Call(turnCtx, "turn/start", map[string]any{
 		"threadId": threadID,
-		"input":    []map[string]any{{"type": "text", "text": fullPrompt}},
+		"input":    buildCodexUserInput(fullPrompt, req.Attachments),
 	})
 	turnCancel()
 	if err != nil {

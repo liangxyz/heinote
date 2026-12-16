@@ -6,6 +6,7 @@ import { z } from "zod";
 import { blocksInOrder, normalizeBlockTree } from "../src/core/block-tree.ts";
 import { extractTagsFromBlockTree, memoMatchesTag, normalizeMemoTag } from "../src/core/memos.ts";
 import type { ChatMessageDto, ChatMessageSource } from "../src/core/page-chat.ts";
+import { formatChatPlainText } from "../src/core/page-chat.ts";
 import { contentOfRuns } from "../src/core/stored-runs.ts";
 import { fail, id, secret, type Actor, type PageMutationEvent, type Row, type Store } from "./store.ts";
 import { parseAllowedScopes, recordTokenEvent } from "./token-identity.ts";
@@ -909,6 +910,47 @@ export class WebhookManager {
     ).run(tokenId, tokenId, MAX_DELIVERIES_PER_TOKEN);
   }
 
+  private buildRecentChatSnippet(canonicalScope: string, pageId: string, excludeMessageId: string) {
+    const totalMessages = Number(
+      this.store.one(
+        "SELECT COUNT(*) AS n FROM page_messages WHERE scope=? AND page_id=?",
+        canonicalScope,
+        pageId,
+      )?.n ?? 0,
+    );
+    const rows = this.store.all(
+      `SELECT id, author_name, author_token_id, body, created_at
+       FROM page_messages
+       WHERE scope=? AND page_id=? AND id!=?
+       ORDER BY created_at DESC, id DESC
+       LIMIT 10`,
+      canonicalScope,
+      pageId,
+      excludeMessageId,
+    ) as Row[];
+    const list: Array<{ id: string; author: string; isAgent: boolean; text: string; createdAt: string }> = [];
+    let used = 0;
+    for (const r of rows) {
+      const text = formatChatPlainText(
+        String(r.body || ""),
+        () => null,
+        (_uid, fb) => fb || "用户",
+        (_tid, fb) => fb || "Agent",
+      ).slice(0, 500);
+      if (list.length > 0 && used + text.length > 4000) break;
+      used += text.length;
+      list.push({
+        id: String(r.id),
+        author: String(r.author_name || "用户"),
+        isAgent: Boolean(r.author_token_id),
+        text,
+        createdAt: String(r.created_at || ""),
+      });
+    }
+    list.reverse();
+    return { totalMessages, recentMessages: list };
+  }
+
   private buildChatEventData(params: {
     input: ChatWebhookEventInput;
     trigger: "mention" | "reply" | "message";
@@ -917,6 +959,9 @@ export class WebhookManager {
     pageUrl: string;
   }): Record<string, unknown> {
     const { input, trigger, externalScope, spaceName, pageUrl } = params;
+    const chatContext = trigger === "mention" || trigger === "reply"
+      ? this.buildRecentChatSnippet(input.canonicalScope, input.pageId, input.message.id)
+      : null;
     return {
       trigger,
       senderIsAgent: Boolean(input.senderTokenId),
@@ -955,6 +1000,12 @@ export class WebhookManager {
           path: att.path,
         })),
       },
+      ...(chatContext ? {
+        chatContext: {
+          totalMessages: chatContext.totalMessages,
+          recentMessages: chatContext.recentMessages,
+        },
+      } : {}),
       contextHints: {
         messagesEndpoint: `/api/v1/pages/${encodeURIComponent(input.pageId)}/messages?around=${encodeURIComponent(input.message.id)}`,
         markdownEndpoint: `/api/v1/pages/${encodeURIComponent(input.pageId)}/markdown`,

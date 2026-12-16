@@ -230,3 +230,156 @@ func TestScanCustomACPAgent(t *testing.T) {
 		t.Fatalf("expected custom ACP agent, got %#v", found)
 	}
 }
+
+func TestBuildLocalAgentPromptsFreshAndResumeDelta(t *testing.T) {
+	msg := runnerRunStartMsg{
+		RunID:             "run_1",
+		AgentName:         "Claude Code",
+		Scope:             "sp_team",
+		SpaceName:         "产品空间",
+		PageID:            "page_1",
+		PageTitle:         "中转设计",
+		PageKind:          "document",
+		PageBreadcrumb:    []string{"产品空间", "研发", "中转设计"},
+		PageExcerpt:       "# 中转设计\n\n这里是页面正文内容。",
+		PageTotalChars:    24000,
+		PageTruncated:     true,
+		PageUpdatedAt:     "2026-12-16T08:00:00Z",
+		MessageID:         "m4",
+		SenderName:        "Alice",
+		TriggerText:       "@Claude Code 请看下这张图和第 1 条消息",
+		TotalMessages:     40,
+		OlderMessageCount: 9,
+		PinnedMessages: []runnerChatMessageItem{
+			{ID: "m0", Author: "Alice", Text: "置顶共识：不做桌面托盘"},
+		},
+		RecentMessages: []runnerChatMessageItem{
+			{ID: "m1", Author: "Alice", Text: "第一条历史消息"},
+			{ID: "m2", Author: "Claude Code", IsAgent: true, Text: "我之前的回复"},
+			{ID: "m3", Author: "Bob", Text: "最新一条增量讨论"},
+		},
+		Quote: &runnerQuoteContext{
+			SectionTitle: "架构",
+			Selected:     "只保留 CLI 中转",
+			BlockText:    "决定只保留 CLI 中转，不塞进桌面托盘。",
+		},
+		ReplyTo: &runnerChatMessageItem{
+			ID:     "m1",
+			Author: "Alice",
+			Text:   "第一条历史消息",
+		},
+		MentionedPages: []runnerMentionedPageContext{
+			{ID: "page_ref", Title: "依赖规范", Kind: "document", Excerpt: "零外部依赖原则"},
+		},
+		Attachments: []runnerAttachmentContext{
+			{Name: "ui.png", Type: "image/png", Size: 1024, DownloadURL: "http://127.0.0.1/api/v1/files/sp_team?path=ui.png"},
+		},
+	}
+
+	// 1. Fresh run: includes full page excerpt + truncation hint + pinned + all recent + quote + reply + mentioned + attachments
+	_, freshPrompt := buildLocalAgentPrompts(msg, pageAgentSessionState{}, []agentAttachment{
+		{Name: "ui.png", MimeType: "image/png", Path: "/tmp/ui.png", IsImage: true},
+	})
+	for _, want := range []string{
+		"产品空间 / 研发 / 中转设计",
+		"这里是页面正文内容。",
+		"[已截断：全文共 24000 字符",
+		"置顶共识：不做桌面托盘",
+		"第一条历史消息",
+		"最新一条增量讨论",
+		"更早还有 9 条讨论",
+		"只保留 CLI 中转",
+		"本次 @ 回复的历史消息",
+		"依赖规范",
+		"零外部依赖原则",
+		"图片已缓存到本地并随多模态附带",
+	} {
+		if !strings.Contains(freshPrompt, want) {
+			t.Fatalf("fresh prompt missing %q:\n%s", want, freshPrompt)
+		}
+	}
+
+	// 2. Resumed run with unchanged PageUpdatedAt and LastSeenMessageID="m2":
+	//    skips full page body & m1/m2, sends ONLY delta m3, while still keeping Quote, ReplyTo, MentionedPages, Attachments!
+	_, resumePrompt := buildLocalAgentPrompts(msg, pageAgentSessionState{
+		SessionID:         "sess_prev",
+		LastSeenMessageID: "m2",
+		LastPageUpdatedAt: "2026-12-16T08:00:00Z",
+	}, nil)
+	if strings.Contains(resumePrompt, "这里是页面正文内容。") {
+		t.Fatalf("resumed prompt should omit unchanged page body:\n%s", resumePrompt)
+	}
+	if !strings.Contains(resumePrompt, "自上次对话以来未修改") {
+		t.Fatalf("resumed prompt missing unchanged page hint:\n%s", resumePrompt)
+	}
+	if strings.Contains(resumePrompt, "我之前的回复") {
+		t.Fatalf("resumed prompt should omit already-seen messages before/at LastSeenMessageID:\n%s", resumePrompt)
+	}
+	for _, want := range []string{
+		"自上次对话以来的新增讨论",
+		"最新一条增量讨论",
+		"只保留 CLI 中转",
+		"本次 @ 回复的历史消息",
+		"零外部依赖原则",
+	} {
+		if !strings.Contains(resumePrompt, want) {
+			t.Fatalf("resumed prompt missing %q:\n%s", want, resumePrompt)
+		}
+	}
+
+	// 3. Resumed run when PageUpdatedAt changed -> re-includes updated page excerpt!
+	_, updatedPagePrompt := buildLocalAgentPrompts(msg, pageAgentSessionState{
+		SessionID:         "sess_prev",
+		LastSeenMessageID: "m2",
+		LastPageUpdatedAt: "2026-12-16T07:00:00Z",
+	}, nil)
+	if !strings.Contains(updatedPagePrompt, "较上次对话有更新") || !strings.Contains(updatedPagePrompt, "这里是页面正文内容。") {
+		t.Fatalf("resumed prompt should re-include updated page content when timestamp changed:\n%s", updatedPagePrompt)
+	}
+}
+
+func TestMultimodalImageAttachmentEncoding(t *testing.T) {
+	dir := t.TempDir()
+	imgPath := filepath.Join(dir, "tiny.png")
+	pngBytes, _ := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7+8pQAAAAASUVORK5CYII=")
+	if err := os.WriteFile(imgPath, pngBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pdfPath := filepath.Join(dir, "doc.pdf")
+	_ = os.WriteFile(pdfPath, []byte("%PDF-1.4"), 0o600)
+
+	atts := []agentAttachment{
+		{Name: "tiny.png", MimeType: "image/png", Path: imgPath, IsImage: true},
+		{Name: "doc.pdf", MimeType: "application/pdf", Path: pdfPath, IsImage: false},
+		{Name: "bad.svg", MimeType: "image/svg+xml", Path: imgPath, IsImage: true},
+	}
+
+	// ACP prompt blocks: 1 image block + 1 text block
+	acpBlocks := buildACPPromptBlocks("请看图", atts)
+	if len(acpBlocks) != 2 || acpBlocks[0]["type"] != "image" || acpBlocks[0]["mimeType"] != "image/png" || acpBlocks[1]["type"] != "text" {
+		t.Fatalf("unexpected ACP blocks: %#v", acpBlocks)
+	}
+
+	// Claude Code stream-json frame: Anthropic image source base64 + text
+	claudeRaw, err := marshalClaudeUserFrame("请看图", atts)
+	if err != nil {
+		t.Fatalf("marshalClaudeUserFrame failed: %v", err)
+	}
+	var claudeMsg struct {
+		Message struct {
+			Content []map[string]any `json:"content"`
+		} `json:"message"`
+	}
+	if err := json.Unmarshal(claudeRaw, &claudeMsg); err != nil {
+		t.Fatalf("unmarshal claude frame failed: %v", err)
+	}
+	if len(claudeMsg.Message.Content) != 2 || claudeMsg.Message.Content[0]["type"] != "image" || claudeMsg.Message.Content[1]["type"] != "text" {
+		t.Fatalf("unexpected Claude content blocks: %#v", claudeMsg.Message.Content)
+	}
+
+	// Codex turn/start input: localImage + text
+	codexItems := buildCodexUserInput("请看图", atts)
+	if len(codexItems) != 2 || codexItems[0]["type"] != "localImage" || codexItems[0]["path"] != imgPath || codexItems[1]["type"] != "text" {
+		t.Fatalf("unexpected Codex input items: %#v", codexItems)
+	}
+}

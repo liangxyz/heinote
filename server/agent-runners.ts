@@ -4,14 +4,17 @@ import type { Duplex } from "node:stream";
 import { randomBytes, randomUUID } from "node:crypto";
 import { WebSocket, WebSocketServer } from "ws";
 import { z } from "zod";
-import type {
-  ChatAgentCandidate,
-  ChatAgentRunPhase,
-  ChatAgentRunStatus,
-  ChatMessageDto,
-  ChatRealtimeEvent,
-  ChatResolvedAgent,
+import {
+  extractMentionedPageIds,
+  formatChatPlainText,
+  type ChatAgentCandidate,
+  type ChatAgentRunPhase,
+  type ChatAgentRunStatus,
+  type ChatMessageDto,
+  type ChatRealtimeEvent,
+  type ChatResolvedAgent,
 } from "../src/core/page-chat.ts";
+import { queryDatabaseRows } from "./agent-databases.ts";
 import { exportPageMarkdown } from "./agent-pages.ts";
 import { externalScope } from "./mutation.ts";
 import { fail, hash, type Actor, type Row, type Store } from "./store.ts";
@@ -23,8 +26,15 @@ const MAX_AGENTS_PER_DEVICE = 32;
 const HEARTBEAT_MS = 30_000;
 const DELEGATED_TOKEN_TTL_MS = 15 * 60_000;
 const MAX_ACTIVE_RUNS_PER_USER = 16;
-const MAX_PAGE_EXCERPT_CHARS = 8_000;
-const MAX_RECENT_MESSAGES = 12;
+const MAX_PAGE_EXCERPT_CHARS = 16_000;
+const MAX_RECENT_MESSAGES = 30;
+const MAX_RECENT_CHAT_CHARS = 16_000;
+const MAX_SINGLE_MESSAGE_CHARS = 2_500;
+const MAX_PINNED_MESSAGES = 5;
+const MAX_PINNED_MESSAGE_CHARS = 600;
+const MAX_MENTIONED_PAGES = 3;
+const MAX_MENTIONED_PAGE_CHARS = 3_000;
+const MAX_REPLY_TARGET_CHARS = 2_000;
 const MAX_STREAMING_TEXT_CHARS = 32_000;
 const DEFAULT_MAX_AGENT_HOP = 6;
 
@@ -938,10 +948,13 @@ export class AgentRunnerHub {
       this.activeRuns.set(runId, activeRun);
       this.emitRunEvent(activeRun);
 
-      const { pageExcerpt, recentMessages } = this.buildContextForRun(
-        { user: ownerUser },
+      const delegatedActor = this.resolveDelegatedToken(delegated.rawToken) ?? { user: ownerUser };
+      const ctxPayload = this.buildContextForRun(
+        delegatedActor,
         input.canonicalScope,
-        input.pageId,
+        input,
+        siteUrl,
+        extScope,
       );
 
       this.send(conn.socket, {
@@ -951,16 +964,28 @@ export class AgentRunnerHub {
         agentKey: agent.key,
         agentName: agent.displayName,
         scope: extScope,
+        spaceName: ctxPayload.spaceName,
         pageId: input.pageId,
         pageTitle: input.pageTitle,
         pageKind: input.pageKind,
+        pageBreadcrumb: ctxPayload.pageBreadcrumb,
+        pageUpdatedAt: ctxPayload.pageUpdatedAt,
         pageUrl,
         messageId: input.message.id,
         replyToId: input.message.id,
         senderName: input.message.author.name,
         triggerText: input.message.plainText || input.message.body,
-        pageExcerpt,
-        recentMessages,
+        pageExcerpt: ctxPayload.pageExcerpt,
+        pageTotalChars: ctxPayload.pageTotalChars,
+        pageTruncated: ctxPayload.pageTruncated,
+        recentMessages: ctxPayload.recentMessages,
+        pinnedMessages: ctxPayload.pinnedMessages,
+        totalMessages: ctxPayload.totalMessages,
+        olderMessageCount: ctxPayload.olderMessageCount,
+        quote: ctxPayload.quote,
+        replyTo: ctxPayload.replyTo,
+        mentionedPages: ctxPayload.mentionedPages,
+        attachments: ctxPayload.attachments,
         siteUrl,
         mcpUrl,
         delegatedToken: delegated.rawToken,
@@ -973,42 +998,309 @@ export class AgentRunnerHub {
     return dispatchedRunIds;
   }
 
-  private buildContextForRun(
-    ownerActor: Actor,
-    canonicalScope: string,
+  private renderPageSummary(
+    scopedActor: Actor,
     pageId: string,
+    maxChars: number,
   ): {
-    pageExcerpt: string;
-    recentMessages: Array<{ id: string; author: string; isAgent: boolean; text: string; createdAt: string }>;
-  } {
-    let pageExcerpt = "";
+    title: string;
+    kind: string;
+    excerpt: string;
+    totalChars: number;
+    truncated: boolean;
+    updatedAt: string;
+  } | null {
     try {
-      const exported = exportPageMarkdown(this.store, ownerActor, pageId);
-      pageExcerpt = `# ${exported.title || "Untitled"}\n\n${exported.markdown}`.slice(0, MAX_PAGE_EXCERPT_CHARS);
-    } catch {
-      pageExcerpt = "";
-    }
+      const { page } = this.store.page(scopedActor, pageId);
+      const title = page.title || "Untitled";
+      const updatedAt = String(page.updated_at || "");
+      let full = "";
 
-    const rows = this.store.all(
-      `SELECT id, author_name, author_token_id, body, created_at
+      if (page.kind === "document" || page.kind === "canvas") {
+        const exported = exportPageMarkdown(this.store, scopedActor, pageId);
+        full = `# ${exported.title || title}\n\n${exported.markdown}`;
+      } else if (page.kind === "database") {
+        const lines: string[] = [`# ${title}（数据库）`];
+        const props = page.database?.properties ?? [];
+        const propNames = new Map(props.map((p) => [p.id, p.name]));
+        if (props.length > 0) {
+          lines.push("属性列：" + props.map((p) => `${p.name}(${p.type})`).join("、"));
+        }
+        try {
+          const queried = queryDatabaseRows(this.store, scopedActor, pageId, { limit: 25 });
+          lines.push(`总记录数：${queried.total} 条（以下展示前 ${queried.rows.length} 条）`);
+          for (const row of queried.rows) {
+            const propPairs = Object.entries(row.values ?? {})
+              .filter(([, v]) => v !== null && v !== undefined && v !== "")
+              .slice(0, 8)
+              .map(([k, v]) => `${propNames.get(k) || k}=${String(v)}`);
+            lines.push(`- [${row.id}] ${row.title || "未命名"}${propPairs.length ? ` | ${propPairs.join(" · ")}` : ""}`);
+          }
+          if (queried.hasMore) {
+            lines.push(`（还有 ${queried.total - queried.rows.length} 条记录，请用 query_database 或 heinote db-query ${pageId} 检索）`);
+          }
+        } catch {
+          lines.push("（请使用 query_database 查询数据库记录）");
+        }
+        full = lines.join("\n");
+      } else if (page.kind === "app") {
+        const lines: string[] = [`# ${title}（小应用页面）`];
+        const bindings = page.app?.databases ?? [];
+        if (bindings.length > 0) {
+          lines.push("数据源绑定：" + bindings.map((b) => `${b.id}(${b.read ? "读" : ""}${b.write ? "写" : ""})`).join("、"));
+        }
+        const appHtml = page.app?.enabled || page.app?.draft || "";
+        if (appHtml) {
+          lines.push("\n```html\n" + appHtml + "\n```");
+        }
+        full = lines.join("\n");
+      } else {
+        full = `# ${title}`;
+      }
+
+      const totalChars = full.length;
+      const truncated = totalChars > maxChars;
+      return {
+        title,
+        kind: page.kind,
+        excerpt: truncated ? full.slice(0, maxChars) : full,
+        totalChars,
+        truncated,
+        updatedAt,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private resolvePageBreadcrumb(scopedActor: Actor, canonicalScope: string, pageId: string): string[] {
+    const crumbs: string[] = [];
+    const seen = new Set<string>();
+    let curId: string | null = pageId;
+    for (let depth = 0; depth < 8 && curId && !seen.has(curId); depth++) {
+      seen.add(curId);
+      const rec = this.store.pageRecord(scopedActor, curId);
+      if (!rec) break;
+      const rawTitle = Array.isArray(rec.title_content)
+        ? (rec.title_content as Array<{ text?: string }>).map((r) => r.text ?? "").join("").trim()
+        : "";
+      crumbs.unshift(rawTitle || "Untitled");
+      curId = typeof rec.parent_id === "string" && rec.parent_id ? rec.parent_id : null;
+    }
+    if (canonicalScope.startsWith("user:")) {
+      crumbs.unshift("个人空间");
+    } else {
+      const sp = this.store.one("SELECT name FROM spaces WHERE id=?", canonicalScope);
+      if (sp?.name) crumbs.unshift(String(sp.name));
+    }
+    return crumbs;
+  }
+
+  private formatStoredChatBody(scopedActor: Actor, rawBody: string): string {
+    return formatChatPlainText(
+      rawBody,
+      (pid) => {
+        const rec = this.store.pageRecord(scopedActor, pid);
+        if (!rec) return null;
+        const content = rec.title_content as Array<{ text?: string }> | undefined;
+        return Array.isArray(content) ? content.map((r) => r.text ?? "").join("").trim() || "未命名" : "未命名";
+      },
+      (uid, fb) => this.store.userById(uid)?.displayName || fb || "用户",
+      (tid, fb) => {
+        if (tid.startsWith("ra_")) return this.resolveAgentMeta(tid)?.name || fb || "Agent";
+        const tok = this.store.one("SELECT display_name, name FROM tokens WHERE id=?", tid);
+        return tok ? String(tok.display_name || tok.name) : (fb || "Agent");
+      },
+    );
+  }
+
+  private buildContextForRun(
+    scopedActor: Actor,
+    canonicalScope: string,
+    input: RunnerChatDispatchInput,
+    siteUrl: string,
+    extScope: string,
+  ) {
+    const spaceName = canonicalScope.startsWith("user:")
+      ? "个人空间"
+      : String(this.store.one("SELECT name FROM spaces WHERE id=?", canonicalScope)?.name || "共享空间");
+    const pageBreadcrumb = this.resolvePageBreadcrumb(scopedActor, canonicalScope, input.pageId);
+    const pageSummary = this.renderPageSummary(scopedActor, input.pageId, MAX_PAGE_EXCERPT_CHARS);
+
+    const totalMessages = Number(
+      this.store.one(
+        "SELECT COUNT(*) AS n FROM page_messages WHERE scope=? AND page_id=?",
+        canonicalScope,
+        input.pageId,
+      )?.n ?? 0,
+    );
+
+    // Fetch up to MAX_RECENT_MESSAGES messages prior to/excluding the triggering message itself,
+    // then fill backward within MAX_RECENT_CHAT_CHARS total budget so short chats fit 30 turns
+    // while long essays never overflow the context window.
+    const rawRecent = this.store.all(
+      `SELECT id, author_name, author_token_id, body, reply_to_id, quote_preview, attachments_json, created_at
        FROM page_messages
-       WHERE scope=? AND page_id=?
+       WHERE scope=? AND page_id=? AND id!=?
        ORDER BY created_at DESC, id DESC
        LIMIT ?`,
       canonicalScope,
-      pageId,
+      input.pageId,
+      input.message.id,
       MAX_RECENT_MESSAGES,
     ) as Row[];
 
-    const recentMessages = rows.reverse().map((r) => ({
-      id: String(r.id),
-      author: String(r.author_name || "用户"),
-      isAgent: Boolean(r.author_token_id),
-      text: String(r.body || "").slice(0, 1200),
-      createdAt: String(r.created_at || ""),
-    }));
+    const selectedRecent: Array<{
+      id: string;
+      author: string;
+      isAgent: boolean;
+      text: string;
+      createdAt: string;
+      replyToId?: string | null;
+      quotePreview?: string | null;
+      attachmentNames?: string[];
+    }> = [];
+    let usedChars = 0;
+    const recentIds = new Set<string>([input.message.id]);
+    for (const r of rawRecent) {
+      const formatted = this.formatStoredChatBody(scopedActor, String(r.body || "")).slice(0, MAX_SINGLE_MESSAGE_CHARS);
+      let attNames: string[] = [];
+      try {
+        const parsed = JSON.parse(String(r.attachments_json || "[]")) as Array<{ name?: string }>;
+        if (Array.isArray(parsed)) attNames = parsed.map((a) => String(a.name || "")).filter(Boolean);
+      } catch { /* ignore */ }
+      const est = formatted.length + 48;
+      if (selectedRecent.length > 0 && usedChars + est > MAX_RECENT_CHAT_CHARS) break;
+      usedChars += est;
+      const mid = String(r.id);
+      recentIds.add(mid);
+      selectedRecent.push({
+        id: mid,
+        author: String(r.author_name || "用户"),
+        isAgent: Boolean(r.author_token_id),
+        text: formatted,
+        createdAt: String(r.created_at || ""),
+        replyToId: r.reply_to_id ? String(r.reply_to_id) : null,
+        quotePreview: r.quote_preview ? String(r.quote_preview) : null,
+        ...(attNames.length ? { attachmentNames: attNames } : {}),
+      });
+    }
+    selectedRecent.reverse();
 
-    return { pageExcerpt, recentMessages };
+    const olderMessageCount = Math.max(0, totalMessages - 1 - selectedRecent.length);
+
+    // Pinned messages that dropped out of recent window are still high-value consensus context.
+    const rawPinned = this.store.all(
+      `SELECT id, author_name, author_token_id, body, created_at
+       FROM page_messages
+       WHERE scope=? AND page_id=? AND pinned=1
+       ORDER BY pinned_at DESC, created_at DESC
+       LIMIT ?`,
+      canonicalScope,
+      input.pageId,
+      MAX_PINNED_MESSAGES + 2,
+    ) as Row[];
+    const pinnedMessages: Array<{ id: string; author: string; isAgent: boolean; text: string; createdAt: string }> = [];
+    for (const r of rawPinned) {
+      const mid = String(r.id);
+      if (recentIds.has(mid)) continue;
+      pinnedMessages.push({
+        id: mid,
+        author: String(r.author_name || "用户"),
+        isAgent: Boolean(r.author_token_id),
+        text: this.formatStoredChatBody(scopedActor, String(r.body || "")).slice(0, MAX_PINNED_MESSAGE_CHARS),
+        createdAt: String(r.created_at || ""),
+      });
+      if (pinnedMessages.length >= MAX_PINNED_MESSAGES) break;
+    }
+
+    // Quoted passage snapshot (if user highlighted a block/paragraph when @mentioning).
+    const quote = input.message.quoteBlockId || input.message.quotePreview || input.message.quoteSnapshot
+      ? {
+        blockId: input.message.quoteBlockId ?? null,
+        preview: input.message.quotePreview ?? null,
+        sectionTitle: input.message.quoteSnapshot?.sectionTitle ?? null,
+        selected: input.message.quoteSnapshot?.selected ?? null,
+        blockText: input.message.quoteSnapshot?.blockText ?? null,
+        before: input.message.quoteSnapshot?.before ?? null,
+        after: input.message.quoteSnapshot?.after ?? null,
+      }
+      : null;
+
+    // Full replied-to message (guaranteed even if older than the 30-message window).
+    let replyTo: { id: string; author: string; isAgent: boolean; text: string; createdAt: string } | null = null;
+    if (input.message.replyToId) {
+      const target = this.store.one(
+        "SELECT id, author_name, author_token_id, body, created_at FROM page_messages WHERE scope=? AND page_id=? AND id=?",
+        canonicalScope,
+        input.pageId,
+        input.message.replyToId,
+      );
+      if (target) {
+        replyTo = {
+          id: String(target.id),
+          author: String(target.author_name || "用户"),
+          isAgent: Boolean(target.author_token_id),
+          text: this.formatStoredChatBody(scopedActor, String(target.body || "")).slice(0, MAX_REPLY_TARGET_CHARS),
+          createdAt: String(target.created_at || ""),
+        };
+      }
+    }
+
+    // Mentioned [[page:...]] summaries, strictly scoped to the delegatedActor's single-space boundary.
+    const mentionedIds = extractMentionedPageIds(input.message.body)
+      .filter((pid) => pid !== input.pageId)
+      .slice(0, MAX_MENTIONED_PAGES);
+    const mentionedPages: Array<{
+      id: string;
+      title: string;
+      kind: string;
+      excerpt: string;
+      totalChars: number;
+      truncated: boolean;
+    }> = [];
+    for (const pid of mentionedIds) {
+      const sum = this.renderPageSummary(scopedActor, pid, MAX_MENTIONED_PAGE_CHARS);
+      if (sum) {
+        mentionedPages.push({
+          id: pid,
+          title: sum.title,
+          kind: sum.kind,
+          excerpt: sum.excerpt,
+          totalChars: sum.totalChars,
+          truncated: sum.truncated,
+        });
+      }
+    }
+
+    // Attachments on the triggering message with authenticated download URLs.
+    const attachments = (input.message.attachments ?? []).map((att) => {
+      const dlPath = `/api/v1/files/${encodeURIComponent(extScope)}?path=${encodeURIComponent(att.path)}`;
+      return {
+        name: att.name,
+        type: att.type,
+        size: att.size,
+        path: att.path,
+        downloadUrl: siteUrl ? `${siteUrl}${dlPath}` : dlPath,
+      };
+    });
+
+    return {
+      spaceName,
+      pageBreadcrumb,
+      pageExcerpt: pageSummary?.excerpt ?? "",
+      pageTotalChars: pageSummary?.totalChars ?? 0,
+      pageTruncated: pageSummary?.truncated ?? false,
+      pageUpdatedAt: pageSummary?.updatedAt ?? "",
+      recentMessages: selectedRecent,
+      pinnedMessages,
+      totalMessages,
+      olderMessageCount,
+      quote,
+      replyTo,
+      mentionedPages,
+      attachments,
+    };
   }
 
   /** Lists online devices and all registered runner agents for `who.user.id`. */
