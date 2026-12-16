@@ -1,22 +1,10 @@
-# Release → Tencent deploy pipeline (parallel DAG).
-# Push a tag v* (or run via workflow_dispatch):
-#   1. Tests (web/typecheck/vitest, 3x sharded server tests, Go tests) and builds
-#      (web/runtime/desktop-app bundle, 6-target parallel CLI binaries) fan out
-#      immediately after tag validation.
-#   2. Desktop installers (win-x64, darwin-arm64, darwin-x64) start as soon as
-#      the shared bundles finish, reusing them without reinstalling npm or
-#      rebuilding the frontend/server/CLI.
-#   3. Production deploy runs immediately once tests + web bundle are green,
-#      uploading the runtime archive directly to `/api/admin/update-upload`
-#      (with automatic GitHub Release fallback for pre-upload hosts), completely
-#      decoupled from slow desktop DMG/EXE packaging.
-#   4. Publish atomically creates/updates the public GitHub Release only after
-#      every test suite and all desktop installers succeed.
+# Release → Tencent deploy pipeline (manual cloud fallback).
+# Primary releases run locally via `npm run release` (macOS + Go + NSIS makensis).
+# Keep this workflow on `workflow_dispatch` only so local tag pushes do not
+# trigger duplicate cloud builds, while preserving one-click cloud fallback.
 name: release
 
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:

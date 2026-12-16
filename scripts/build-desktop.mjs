@@ -7,7 +7,7 @@
  *       HeiNote-<tag>-macos-<arch>.dmg (+ .sha256)
  *   - win-x64:
  *       HeiNote-<tag>-win-x64.zip (+ .sha256)
- *       HeiNote-Setup-<tag>-win-x64.exe (+ .sha256)   [when Inno Setup ISCC is installed]
+ *       HeiNote-Setup-<tag>-win-x64.exe (+ .sha256)   [via NSIS makensis (cross-platform) or Inno Setup ISCC]
  *
  * Usage:
  *   node scripts/build-desktop.mjs --target darwin-arm64 [--tag v0.1.85] [--use-local-node] [--skip-client-build]
@@ -248,6 +248,25 @@ function generateMacIcns(outIcnsPath) {
   }
 }
 
+function findMakensis() {
+  const candidates = [
+    process.env.MAKENSIS_PATH,
+    process.platform === "win32" ? "makensis.exe" : "makensis",
+    "/opt/homebrew/bin/makensis",
+    "/usr/local/bin/makensis",
+    "/usr/bin/makensis",
+  ].filter(Boolean);
+  for (const candidate of candidates) {
+    if (candidate === "makensis" || candidate === "makensis.exe") {
+      const check = spawnSync(process.platform === "win32" ? "where" : "which", [candidate], { encoding: "utf8" });
+      if (check.status === 0 && check.stdout.trim()) return check.stdout.trim().split(/\r?\n/)[0];
+    } else if (existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
 function findISCC() {
   const candidates = [
     process.env.ISCC_PATH,
@@ -355,11 +374,27 @@ async function buildWindowsInstaller({ target, tag, version, nodeBin, appBundleD
     console.log(`SHA-256: ${zipSha}`);
     outputs.push(zipPath, `${zipPath}.sha256`);
 
-    // 2. Produce Inno Setup .exe installer when ISCC is available (e.g. windows-latest CI runner).
-    const iscc = process.platform === "win32" ? findISCC() : null;
-    if (iscc) {
-      const setupBase = `HeiNote-Setup-${tag}-win-x64`;
-      const setupPath = join(outDir, `${setupBase}.exe`);
+    // 2. Produce Windows Setup .exe installer: prefer cross-platform NSIS (`makensis`,
+    //    works natively on macOS/Linux/Windows), falling back to Inno Setup (`ISCC.exe`) on Windows.
+    const setupBase = `HeiNote-Setup-${tag}-win-x64`;
+    const setupPath = join(outDir, `${setupBase}.exe`);
+    const makensis = findMakensis();
+    const iscc = !makensis && process.platform === "win32" ? findISCC() : null;
+    if (makensis) {
+      rmSync(setupPath, { force: true });
+      const defFlag = process.platform === "win32" ? "/D" : "-D";
+      run(makensis, [
+        `${defFlag}APP_VERSION=${version}`,
+        `${defFlag}STAGE_DIR=${payloadDir}`,
+        `${defFlag}OUT_FILE=${setupPath}`,
+        `${defFlag}ICON_FILE=${join(DESKTOP_DIR, "assets", "tray.ico")}`,
+        join(DESKTOP_DIR, "packaging", "heinote.nsi"),
+      ]);
+      const exeSha = writeSha256(setupPath);
+      console.log(`Built Windows Setup EXE (NSIS): ${setupPath}`);
+      console.log(`SHA-256: ${exeSha}`);
+      outputs.push(setupPath, `${setupPath}.sha256`);
+    } else if (iscc) {
       rmSync(setupPath, { force: true });
       run(iscc, [
         `/DAppVersion=${version}`,
@@ -370,11 +405,11 @@ async function buildWindowsInstaller({ target, tag, version, nodeBin, appBundleD
         join(DESKTOP_DIR, "packaging", "heinote.iss"),
       ]);
       const exeSha = writeSha256(setupPath);
-      console.log(`Built Windows Setup EXE: ${setupPath}`);
+      console.log(`Built Windows Setup EXE (Inno Setup): ${setupPath}`);
       console.log(`SHA-256: ${exeSha}`);
       outputs.push(setupPath, `${setupPath}.sha256`);
     } else {
-      console.log("Inno Setup (ISCC.exe) not found on this host; skipped .exe installer (portable .zip built).");
+      console.log("Neither makensis (NSIS) nor ISCC.exe (Inno Setup) found; skipped .exe installer (portable .zip built).");
     }
     return outputs;
   } finally {

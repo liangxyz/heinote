@@ -23,7 +23,8 @@ var (
 )
 
 func windowsSilentInstallerArgs() string {
-	return "/SP- /SILENT /SUPPRESSMSGBOXES /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS /NORESTART"
+	// Include `/S` for NSIS installers while keeping Inno Setup flags for legacy installers.
+	return "/S /SP- /SILENT /SUPPRESSMSGBOXES /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS /NORESTART"
 }
 
 // LaunchSilentInstaller triggers Inno Setup elevation via ShellExecuteW so UAC
