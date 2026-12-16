@@ -15,6 +15,20 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.129",
+    "date": "2026-12-16",
+    "items": [
+      {
+        "category": "improvement",
+        "text": "优化「设置 → Agent」接入设备引导与站点 `/llms.txt` / `/api/v1/skill.md` 导览：将「连接我的电脑（`heinote --url <站点> agent serve` 本机常驻中转）」与「外部 / 远程单 Agent 授权（仅 API 令牌）」明确分流，各自提供独立接入指令按钮，避免接入电脑时模型仅申请 API 令牌而未启动中转服务。"
+      },
+      {
+        "category": "feature",
+        "text": "`heinote agent serve` 支持缺令牌自动授权自举（新增 `--no-open` 与 `--auth-timeout`）：在新电脑首次运行时无需先单独执行 `auth-request`，自动以本机设备名发起授权并在批准后直接保存凭证进入常驻中转，同时自动将反代未透传协议头的同域名 `http://` 授权页链接修正为 `https://`。"
+      }
+    ]
+  },
+  {
     "version": "0.1.128",
     "date": "2026-12-16",
     "items": [
