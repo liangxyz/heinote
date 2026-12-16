@@ -14,7 +14,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -395,9 +395,21 @@ async function prepareAppBundle({ appBundlePath, outDir, tag, skipClientBuild })
   if (statSync(appBundlePath).isDirectory()) {
     cpSync(appBundlePath, outDir, { recursive: true });
   } else {
-    // Pass basename from its parent directory so Git Bash's GNU tar on Windows
-    // never misinterprets a drive letter ("D:\...") in `-f` as a remote host.
-    run("tar", ["-xzf", basename(appBundlePath), "-C", outDir], { cwd: dirname(appBundlePath) });
+    // Stream the tarball via stdin into `cwd: outDir` so neither `-f` nor `-C`
+    // ever passes a Windows drive path ("C:\..." / "D:\...") to Git Bash GNU tar.
+    const fd = openSync(appBundlePath, "r");
+    try {
+      const res = spawnSync("tar", ["-xz"], {
+        cwd: outDir,
+        stdio: [fd, "inherit", "inherit"],
+      });
+      if (res.error) throw res.error;
+      if (res.status !== 0) {
+        throw new Error(`tar -xz < ${appBundlePath} failed with exit code ${res.status}`);
+      }
+    } finally {
+      closeSync(fd);
+    }
   }
   console.log(`Using prebuilt app bundle: ${appBundlePath}`);
   return outDir;

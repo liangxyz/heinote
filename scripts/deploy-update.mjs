@@ -87,7 +87,29 @@ const login = async () => {
 const status = async () => call("/api/admin/update-status");
 const version = (tag) => tag.replace(/^v/i, "");
 
+const probeDirectUpload = async () => {
+  try {
+    // Empty probe without tag/sha headers: pre-upload hosts immediately answer
+    // 404 in milliseconds, while upload-capable hosts validate headers and answer
+    // 400 without touching disk. Avoids streaming ~11 MiB into a 404 endpoint.
+    const response = await fetch(`${BASE}/api/admin/update-upload`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/octet-stream",
+        ...(cookie ? { cookie } : {}),
+      },
+      body: new Uint8Array(0),
+      signal: AbortSignal.timeout(15_000),
+    });
+    return response.status !== 404;
+  } catch {
+    return false;
+  }
+};
+
 const uploadArchive = async (tag, archivePath) => {
+  const supported = await probeDirectUpload();
+  if (!supported) return { unsupported: true };
   const bytes = readFileSync(archivePath);
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   const sizeMb = (bytes.length / (1024 * 1024)).toFixed(2);
@@ -103,7 +125,7 @@ const uploadArchive = async (tag, archivePath) => {
     body: bytes,
     signal: AbortSignal.timeout(180_000),
   });
-  if (response.status === 404) return { unsupported: true };
+  if (response.status === 404 || response.status === 413) return { unsupported: true };
   if (!response.ok) {
     let detail = "";
     try { detail = (await response.json())?.message ?? (await response.text()).slice(0, 200); }
@@ -156,7 +178,9 @@ const main = async () => {
       if (running?.status === "running" && version(running.version) === version(EXPECTED)) {
         state = running;
         log(`an update to ${running.version} is already running; watching it`);
-      } else throw error;
+      } else {
+        log(`direct upload failed (${error instanceof Error ? error.message : String(error)}); falling back to GitHub Release pull`);
+      }
     }
   }
 
