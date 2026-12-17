@@ -10,7 +10,7 @@ export const SHARE_CARD_EXPORT_CSS = `
   .share-canvas {
     --font-sans: "Noto Sans SC Variable", "Noto Sans SC", "PingFang SC", -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
     --font-serif: "Iowan Old Style", "Palatino Linotype", "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", Georgia, serif;
-    --font-mono: ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", "Noto Sans SC Variable", "PingFang SC", monospace;
+    --font-mono: "Noto Sans Mono Variable", "Noto Sans Mono", "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", "Noto Sans SC Variable", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", ui-monospace, monospace;
     position: relative;
     color: var(--ink);
     background: var(--canvas);
@@ -586,13 +586,17 @@ async function collectEmbeddedCss(root: HTMLElement): Promise<string> {
   if (typeof document === "undefined") return "";
   const chunks: string[] = [];
   const hasKatex = Boolean(root.querySelector(".katex"));
-  const notoLoaded = typeof document.fonts !== "undefined"
+  const notoScLoaded = typeof document.fonts !== "undefined"
     && [...document.fonts].some((face) => /noto sans sc/i.test(face.family) && face.status === "loaded");
+  const hasMono = root.matches(".share-card--mono")
+    || Boolean(root.querySelector(".share-card--mono, code, pre, .share-card__code-lang, .mermaid, .plantuml"));
+  const notoMonoLoaded = hasMono && typeof document.fonts !== "undefined"
+    && [...document.fonts].some((face) => /noto sans mono/i.test(face.family) && face.status === "loaded");
 
-  if (!hasKatex && !notoLoaded) return "";
+  if (!hasKatex && !notoScLoaded && !notoMonoLoaded) return "";
 
   const codePoints = new Set<number>();
-  if (notoLoaded) {
+  if (notoScLoaded || notoMonoLoaded) {
     for (const ch of root.textContent ?? "") {
       const cp = ch.codePointAt(0);
       if (cp !== undefined) codePoints.add(cp);
@@ -613,7 +617,9 @@ async function collectEmbeddedCss(root: HTMLElement): Promise<string> {
         chunks.push(await inlineCssFontUrls(text, baseHref));
         continue;
       }
-      if (notoLoaded && rule.type === CSSRule.FONT_FACE_RULE && /Noto Sans SC/i.test(text)) {
+      const isNotoScRule = notoScLoaded && rule.type === CSSRule.FONT_FACE_RULE && /Noto Sans SC/i.test(text);
+      const isNotoMonoRule = notoMonoLoaded && rule.type === CSSRule.FONT_FACE_RULE && /Noto Sans Mono/i.test(text);
+      if (isNotoScRule || isNotoMonoRule) {
         const rangeMatch = /unicode-range:\s*([^;]+)/i.exec(text);
         const ranges = rangeMatch ? parseUnicodeRanges(rangeMatch[1]) : [];
         if (codePointsIntersectRanges(codePoints, ranges)) {

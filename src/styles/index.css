@@ -249,6 +249,12 @@ button:disabled {
   outline-offset: 1px;
 }
 
+code,
+pre,
+samp {
+  font-family: var(--heinote-font-code);
+}
+
 kbd {
   font-family: var(--heinote-font-body);
   font-size: 11px;

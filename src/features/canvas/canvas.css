@@ -274,7 +274,7 @@
 .canvas-card__body ol { margin: 4px 0; padding-left: 18px; }
 .canvas-card__body blockquote { margin: 4px 0; padding: 6px 10px; border-radius: 6px; background: var(--fill); color: var(--ink-2); }
 .canvas-card__body hr { border: 0; border-top: 1px solid var(--hairline); margin: 8px 0; }
-.canvas-card__body pre { margin: 4px 0; padding: 8px 10px; border-radius: 6px; background: var(--fill); font-family: var(--font-mono); font-size: 12px; overflow: auto; }
+.canvas-card__body pre { margin: 4px 0; padding: 8px 10px; border-radius: 6px; background: var(--fill); font-family: var(--heinote-font-code); font-size: 12px; overflow: auto; }
 .canvas-card__body .public-reader__callout { display: flex; align-items: start; gap: 8px; padding: 8px 10px; border-radius: 6px; background: var(--callout-bg); }
 .canvas-card__body .public-reader__todo { display: flex; align-items: baseline; gap: 7px; }
 .canvas-card__body .public-reader__todo > [role="img"] { flex: none; color: var(--ink-2); }

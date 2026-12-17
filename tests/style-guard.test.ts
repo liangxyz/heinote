@@ -71,3 +71,33 @@ test("style guard: disallow any new left vertical accent/highlight stripes in sr
       + violations.join("\n"),
   );
 });
+
+const RAW_MONO_RE = /font-family\s*:[^;{}]*(?:\b(?:ui-monospace|SFMono-Regular|Menlo|Consolas)\b|var\(--font-mono\b)/i;
+
+test("style guard: unify all monospace CSS declarations on --heinote-font-code (Noto Sans Mono Variable)", () => {
+  const tokensCss = readFileSync(join(SRC_ROOT, "styles/content-tokens.css"), "utf8");
+  assert.match(
+    tokensCss,
+    /--heinote-font-code:\s*"Noto Sans Mono Variable",\s*"Noto Sans Mono"/,
+    "--heinote-font-code must prioritize Noto Sans Mono Variable so Windows and macOS render identically",
+  );
+
+  const violations: string[] = [];
+  for (const file of collectCssFiles(SRC_ROOT)) {
+    const rel = relative(SRC_ROOT, file).replace(/\\/g, "/");
+    if (rel === "styles/content-tokens.css") continue;
+    const lines = readFileSync(file, "utf8").split("\n");
+    for (let i = 0; i < lines.length; i += 1) {
+      if (RAW_MONO_RE.test(lines[i])) {
+        violations.push(`${rel}:${i + 1}: ${lines[i].trim()}`);
+      }
+    }
+  }
+
+  assert.deepEqual(
+    violations,
+    [],
+    "Monospace CSS rules must use var(--heinote-font-code) instead of hardcoded platform stacks or undefined --font-mono:\n"
+      + violations.join("\n"),
+  );
+});

@@ -110,7 +110,7 @@
 }
 
 .changelog-group__ver {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--heinote-font-code);
   font-size: 13.5px;
 }
 
@@ -119,7 +119,7 @@
   font-size: 12px;
   font-weight: 450;
   color: var(--ink-3);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--heinote-font-code);
 }
 
 .changelog-list {
@@ -154,7 +154,7 @@
 .changelog-list__ver {
   margin-left: 7px;
   color: var(--ink-3);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--heinote-font-code);
   font-size: 12px;
   white-space: nowrap;
 }

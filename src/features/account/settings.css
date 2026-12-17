@@ -33,7 +33,7 @@
   font-size: 12px;
   color: var(--ink-3);
 }
-.settings-nav__version { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.settings-nav__version { font-family: var(--heinote-font-code); }
 .settings-nav__changelog {
   padding: 2px 4px;
   border-radius: var(--r-sm);

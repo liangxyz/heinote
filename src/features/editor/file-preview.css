@@ -113,7 +113,7 @@
 .file-preview__code {
   margin: 0;
   padding: 18px 20px;
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-family: var(--heinote-font-code);
   font-size: 13px;
   line-height: 1.65;
   color: var(--ink);

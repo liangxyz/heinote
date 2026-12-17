@@ -24,7 +24,7 @@ const HOST_STYLES = `
   font-style: italic;
 }
 .math-inline-fallback {
-  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-family: var(--heinote-font-code, monospace);
   font-size: 0.88em;
 }
 .math-inline-host.is-error .katex-error {
