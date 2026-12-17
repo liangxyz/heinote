@@ -15,6 +15,16 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.131",
+    "date": "2026-12-17",
+    "items": [
+      {
+        "category": "improvement",
+        "text": "全站等宽字体统一为异步加载的 Noto Sans Mono Variable（100–900 可变字重，与正文 Noto Sans SC Variable 配套），修复 Windows 下代码块、等宽页、设置页与闪念等处等宽字体回退不一致的问题，并同步内嵌进长图分享导出。"
+      }
+    ]
+  },
+  {
     "version": "0.1.130",
     "date": "2026-12-16",
     "items": [
