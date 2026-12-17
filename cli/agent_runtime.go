@@ -903,7 +903,8 @@ func isSafeHeiNoteCommand(cmd string) bool {
 	if len(fields) == 0 {
 		return false
 	}
-	base := strings.ToLower(filepath.Base(strings.Trim(fields[0], `"'`)))
+	exe := strings.ReplaceAll(strings.Trim(fields[0], `"'`), "\\", "/")
+	base := strings.ToLower(filepath.Base(exe))
 	return base == "heinote" || base == "heinote.exe"
 }
 
