@@ -505,6 +505,8 @@
   hanging-punctuation: allow-end last;
   text-wrap: pretty;
   cursor: text;
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .memo-blocks-view {
@@ -651,9 +653,8 @@
 
 /* Deterministic Notion multi-tint tag pills */
 .memo-tag-chip {
-  display: inline-flex;
-  align-items: center;
-  padding: 0 6px;
+  display: inline;
+  padding: 1px 6px;
   border-radius: var(--r-sm);
   margin: 0 2px;
   background: var(--tag-default-bg);
@@ -662,6 +663,10 @@
   font-weight: 500;
   line-height: 1.55;
   cursor: pointer;
+  -webkit-user-select: text;
+  user-select: text;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
   transition: filter var(--t-tap) var(--e-out);
 }
 
@@ -682,9 +687,7 @@
 .memo-tag-chip--gray   { background: var(--tag-gray-bg);   color: var(--tag-gray-ink); }
 
 .memo-mention-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+  display: inline;
   padding: 0 4px;
   border-radius: var(--r-xs);
   color: var(--ink);
@@ -692,6 +695,9 @@
   text-decoration: underline;
   text-decoration-color: var(--hairline-strong);
   text-underline-offset: 3px;
+  cursor: pointer;
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .memo-mention-chip:hover {
@@ -854,6 +860,33 @@
   line-height: 1.55;
   overflow-wrap: anywhere;
   cursor: text;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.memo-entry__sync-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  background: var(--danger-tint);
+  color: var(--danger);
+  font-size: 12px;
+}
+
+.memo-entry__sync-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.memo-entry__sync-actions .btn {
+  min-height: 22px;
+  padding: 0 7px;
+  font-size: 12px;
 }
 
 .memo-comment-composer {

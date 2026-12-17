@@ -8,8 +8,10 @@ import {
   Mic,
   Pencil,
   Pin,
+  Redo2,
   Search,
   Trash2,
+  Undo2,
   X,
   Zap,
 } from "lucide-react";
@@ -20,25 +22,27 @@ import {
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
+import { useActiveEditSurface } from "../../app/edit-surface";
 import { useUi, type MemoQuickFilter } from "../../app/ui-context";
 import { useWorkspace } from "../../app/workspace-context";
 import { useWorkspaceState } from "../../app/workspace-store";
+import { useFold } from "../../hooks/useFold";
 import { useSession } from "../account/AuthGate";
 import { formatSharedText, isNetworkError } from "../../platform/pwa";
 import { AudioPlayer } from "../../components/AudioPlayer";
 import { Modal } from "../../components/Modal";
-import { BLOCK_ORDER_STEP, createBlock, orderedBlocks, pageName } from "../../core/block-tree";
-import { fileCategory } from "../../core/files";
+import { BLOCK_ORDER_STEP, blocksInOrder, createBlock, orderedBlocks, pageName } from "../../core/block-tree";
+import { fileCategory, isImageType } from "../../core/files";
 import { createId } from "../../core/ids";
 import { MENTION_CHAR } from "../../core/inline-content";
 import { imeComposing } from "../../core/keyboard";
-import { memoSummaryTitle, type MemoTagNode } from "../../core/memos";
+import { extractTagsFromBlockTree, memoMatchesTag, memoSummaryTitle, type MemoTagNode } from "../../core/memos";
 import { inTrash, isPurging, isShelved } from "../../core/page-tree";
 import { pagesInSpace } from "../../core/space-navigation";
 import type { Block, BlockTree, InlineContent, LoadedNotePage, NotePage, StoredFile } from "../../core/types";
 import { DocumentEditor } from "../editor/DocumentEditor";
-import { editableWithin, focusAtEnd } from "../editor/selection";
 import { MemoBlocksView } from "./MemoBlocksView";
 import {
   createMemo,
@@ -124,6 +128,188 @@ function hasTreeContent(tree: BlockTree): boolean {
 
 function treeSignature(tree: BlockTree): string {
   return JSON.stringify(orderedBlocks(tree));
+}
+
+function plainTextOfMemoTree(tree: BlockTree, pages: Readonly<Record<string, NotePage>>): string {
+  return [...blocksInOrder(tree)].map((block) => {
+    const words = block.content.map((run) => {
+      if (!run.mention) return run.text;
+      if (run.mention.kind === "page") {
+        const target = pages[run.mention.page_id];
+        return target ? (pageName(target) || "Untitled") : "Untitled";
+      }
+      if (run.mention.kind === "date") return `@${run.mention.date}`;
+      if (run.mention.kind === "equation") return run.mention.expression;
+      if (run.mention.kind === "image" || run.mention.kind === "file") return run.mention.file.name;
+      return run.text;
+    }).join("");
+    if (block.kind === "todo") return `- [${block.checked ? "x" : " "}] ${words}`;
+    return words;
+  }).join("\n");
+}
+
+function attachmentsOfMemoTree(tree: BlockTree): StoredFile[] {
+  const files: StoredFile[] = [];
+  const seen = new Set<string>();
+  for (const block of blocksInOrder(tree)) {
+    if (block.kind === "file" && block.file && !seen.has(block.file.path)) {
+      seen.add(block.file.path);
+      files.push(block.file);
+    }
+    for (const run of block.content) {
+      if ((run.mention?.kind === "image" || run.mention?.kind === "file") && !seen.has(run.mention.file.path)) {
+        seen.add(run.mention.file.path);
+        files.push(run.mention.file);
+      }
+    }
+  }
+  return files;
+}
+
+function mentionsOfMemoTree(tree: BlockTree, pages: Readonly<Record<string, NotePage>>): Array<{ pageId: string; title: string }> {
+  const out: Array<{ pageId: string; title: string }> = [];
+  const seen = new Set<string>();
+  for (const block of blocksInOrder(tree)) {
+    for (const run of block.content) {
+      if (run.mention?.kind !== "page" || seen.has(run.mention.page_id)) continue;
+      seen.add(run.mention.page_id);
+      const target = pages[run.mention.page_id];
+      out.push({ pageId: run.mention.page_id, title: target ? (pageName(target) || "Untitled") : "Untitled" });
+    }
+  }
+  return out;
+}
+
+function buildOptimisticMemo(
+  tempId: string,
+  tree: BlockTree,
+  pages: Readonly<Record<string, NotePage>>,
+  nowIso: string,
+): MemoDto {
+  const cloned = structuredClone(tree);
+  const text = plainTextOfMemoTree(cloned, pages);
+  const tags = extractTagsFromBlockTree(cloned);
+  return {
+    id: tempId,
+    parentId: null,
+    text,
+    markdown: text,
+    blockTree: cloned,
+    summary: memoSummaryTitle(text),
+    tags,
+    pinned: false,
+    archived: false,
+    archivedAt: null,
+    attachments: attachmentsOfMemoTree(cloned),
+    mentions: mentionsOfMemoTree(cloned, pages),
+    comments: [],
+    commentCount: 0,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+}
+
+function buildOptimisticComment(
+  tempId: string,
+  parentId: string,
+  draft: string,
+  attachments: readonly StoredFile[],
+  nowIso: string,
+): MemoCommentDto {
+  const byId: Record<string, Block> = {};
+  let order = BLOCK_ORDER_STEP;
+  if (draft) {
+    for (const line of draft.split("\n")) {
+      const bid = createId("block");
+      byId[bid] = createBlock(bid, "text", { order, content: line ? [{ text: line }] : [] });
+      order += BLOCK_ORDER_STEP;
+    }
+  }
+  for (const file of attachments) {
+    const bid = createId("block");
+    if (isImageType(file.type)) {
+      byId[bid] = createBlock(bid, "text", {
+        order,
+        content: [{ text: MENTION_CHAR, mention: { kind: "image", file } }],
+      });
+    } else {
+      byId[bid] = createBlock(bid, "file", { order, file, content: [] });
+    }
+    order += BLOCK_ORDER_STEP;
+  }
+  if (!Object.keys(byId).length) {
+    const bid = createId("block");
+    byId[bid] = createBlock(bid);
+  }
+  const tree: BlockTree = { by_id: byId };
+  return {
+    id: tempId,
+    parentId,
+    text: draft,
+    markdown: draft,
+    blockTree: tree,
+    tags: extractTagsFromBlockTree(tree),
+    attachments: [...attachments],
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+}
+
+function compareMemoDtoDesc(left: MemoDto, right: MemoDto): number {
+  const leftPin = left.pinned ? 1 : 0;
+  const rightPin = right.pinned ? 1 : 0;
+  if (leftPin !== rightPin) return rightPin - leftPin;
+  return right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id);
+}
+
+function insertMemoInOrder(list: readonly MemoDto[], item: MemoDto): MemoDto[] {
+  const without = list.filter((existing) => existing.id !== item.id);
+  const next = [...without, item];
+  next.sort(compareMemoDtoDesc);
+  return next;
+}
+
+function memoMatchesActiveView(
+  memo: MemoDto,
+  filter: MemoQuickFilter,
+  tagFilter: string | null,
+  query: string,
+): boolean {
+  if (filter === "pinned" && !memo.pinned) return false;
+  if (filter === "commented" && memo.commentCount <= 0) return false;
+  if (filter === "untagged" && memo.tags.length > 0) return false;
+  if (tagFilter && !memoMatchesTag(memo.tags, tagFilter)) return false;
+  const q = query.trim().normalize("NFKC").toLowerCase();
+  if (q) {
+    const tagNeedle = q.startsWith("#") ? q.slice(1) : q;
+    const hitTag = memo.tags.some((t) => t.normalize("NFKC").toLowerCase().includes(tagNeedle));
+    const hitText = memo.text.normalize("NFKC").toLowerCase().includes(q);
+    const hitComment = memo.comments.some((c) => c.text.normalize("NFKC").toLowerCase().includes(q));
+    if (!hitTag && !hitText && !hitComment) return false;
+  }
+  return true;
+}
+
+function mergeTagPaths(existing: readonly string[], tags: readonly string[]): string[] {
+  if (!tags.length) return existing as string[];
+  const set = new Set(existing);
+  let added = false;
+  for (const tag of tags) {
+    const parts = tag.split("/");
+    let acc = "";
+    for (const part of parts) {
+      acc = acc ? `${acc}/${part}` : part;
+      if (!set.has(acc)) {
+        set.add(acc);
+        added = true;
+      }
+    }
+  }
+  return added ? [...set].sort((a, b) => a.localeCompare(b, "zh-CN")) : (existing as string[]);
+}
+
+function isPendingMemoId(id: string): boolean {
+  return id.startsWith("__pending_memo_") || id.startsWith("__pending_comment_");
 }
 
 function appendInlineToLastBlock(tree: BlockTree, runs: InlineContent): { tree: BlockTree; focusId: string } {
@@ -221,6 +407,8 @@ type ActiveRecorderTarget =
 export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement | null) => void }) {
   const { selectPage, setPreference, openLocatedPage, spaces, createPage, applyBlockMutations } = useWorkspace();
   const { offlineSession } = useSession();
+  const mobile = useFold();
+  const activeSurface = useActiveEditSurface();
   const {
     memoQuickFilter,
     setMemoQuickFilter,
@@ -236,6 +424,8 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
   } = useUi();
 
   const allPages = useWorkspaceState((state) => state.pages);
+  const allPagesRef = useRef(allPages);
+  allPagesRef.current = allPages;
   const personalPages = useMemo(() => {
     const scoped = pagesInSpace(allPages, spaces, "personal");
     return Object.values(scoped)
@@ -244,12 +434,15 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
   }, [allPages, spaces]);
 
   const [memos, setMemos] = useState<MemoDto[]>([]);
+  const memosRef = useRef(memos);
+  memosRef.current = memos;
   const [counts, setCounts] = useState<MemoCounts>(EMPTY_COUNTS);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [streamQuery, setStreamQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
   const [allTagPaths, setAllTagPaths] = useState<string[]>([]);
 
   // Composer state powered by DocumentEditor standalone
@@ -257,13 +450,40 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
   const [composerTree, setComposerTree] = useState<BlockTree>(() => freshBlankTree());
   const composerTreeRef = useRef(composerTree);
   composerTreeRef.current = composerTree;
-  const [submitting, setSubmitting] = useState(false);
+  const [composerFocusRequest, setComposerFocusRequest] = useState<{ nonce: number; blockId?: string } | undefined>(undefined);
   const [composerShake, setComposerShake] = useState(false);
   const [offlineShareHint, setOfflineShareHint] = useState<{ title: string } | null>(null);
   const [tagPickerOpen, setTagPickerOpen] = useState(false);
   const [mentionPickerOpen, setMentionPickerOpen] = useState(false);
+  const [failedMemos, setFailedMemos] = useState<Record<string, { tree: BlockTree; error: string }>>({});
   const composerWrapRef = useRef<HTMLElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Stable React keys & pending optimistic create tracking
+  const clientKeysRef = useRef(new Map<string, string>());
+  const pendingCreatesRef = useRef(new Map<string, Promise<MemoDto | MemoCommentDto>>());
+  const resolvedIdsRef = useRef(new Map<string, string>());
+  const selfRefreshCountRef = useRef(0);
+  const hadSelectionOnPointerDownRef = useRef(false);
+  const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
+
+  const keyOf = useCallback((id: string) => clientKeysRef.current.get(id) ?? id, []);
+
+  const resolveServerId = useCallback(async (id: string): Promise<string | null> => {
+    const mapped = resolvedIdsRef.current.get(id);
+    if (mapped) return mapped;
+    const pending = pendingCreatesRef.current.get(id);
+    if (pending) {
+      try {
+        const created = await pending;
+        return created.id;
+      } catch {
+        return null;
+      }
+    }
+    if (isPendingMemoId(id)) return null;
+    return id;
+  }, []);
 
   const composerPage = useMemo(
     () => makeStandalonePage(`memo-composer-${composerEpoch}`, composerTree),
@@ -273,7 +493,7 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
   // Card & comment inline DocumentEditor states
   const [expandedComments, setExpandedComments] = useState<Record<string, boolean>>({});
   const [expandedLong, setExpandedLong] = useState<Record<string, boolean>>({});
-  const [editingMemo, setEditingMemo] = useState<{ memo: MemoDto; tree: BlockTree; baseSig: string } | null>(null);
+  const [editingMemo, setEditingMemo] = useState<{ sessionKey: string; memo: MemoDto; tree: BlockTree; baseSig: string } | null>(null);
   const editingMemoRef = useRef(editingMemo);
   editingMemoRef.current = editingMemo;
   const savingMemoIdRef = useRef<string | null>(null);
@@ -282,7 +502,7 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
   const [commentAttachments, setCommentAttachments] = useState<Record<string, StoredFile[]>>({});
   const [activeRecorder, setActiveRecorder] = useState<ActiveRecorderTarget | null>(null);
   const [uploadingAudio, setUploadingAudio] = useState(false);
-  const [editingComment, setEditingComment] = useState<{ memoId: string; comment: MemoCommentDto; tree: BlockTree; baseSig: string } | null>(null);
+  const [editingComment, setEditingComment] = useState<{ sessionKey: string; memoId: string; comment: MemoCommentDto; tree: BlockTree; baseSig: string } | null>(null);
   const editingCommentRef = useRef(editingComment);
   editingCommentRef.current = editingComment;
   const savingCommentIdRef = useRef<string | null>(null);
@@ -293,6 +513,7 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
   const [previewFile, setPreviewFile] = useState<StoredFile | null>(null);
   const [flashMemoId, setFlashMemoId] = useState<string | null>(null);
   const [flashCommentId, setFlashCommentId] = useState<string | null>(null);
+  const flashTimerRef = useRef<number | null>(null);
 
   const loadedOnceRef = useRef(false);
   const surfaceRef = useRef<HTMLElement | null>(null);
@@ -301,28 +522,56 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
     onSurfaceRef?.(el);
   }, [onSurfaceRef]);
 
-  const loadStream = useCallback((aroundId?: string) => {
+  useEffect(() => {
+    if (!streamQuery.trim()) {
+      setDebouncedQuery("");
+      return;
+    }
+    const timer = window.setTimeout(() => setDebouncedQuery(streamQuery), 180);
+    return () => window.clearTimeout(timer);
+  }, [streamQuery]);
+
+  const refreshTagPaths = useCallback(() => {
+    void listMemoTags()
+      .then((tagRes) => setAllTagPaths(flattenTagPaths(tagRes.tags)))
+      .catch(() => undefined);
+  }, []);
+
+  const notifyExternalMemoRefresh = useCallback((options: { refreshTags?: boolean } = {}) => {
+    selfRefreshCountRef.current += 1;
+    bumpMemoRefresh();
+    if (options.refreshTags) refreshTagPaths();
+  }, [bumpMemoRefresh, refreshTagPaths]);
+
+  const loadStream = useCallback((aroundId?: string, includeTags = true) => {
     const controller = new AbortController();
     if (!loadedOnceRef.current) setLoading(true);
-    void Promise.all([
-      listMemos({
-        limit: 30,
-        filter: memoQuickFilter,
-        tag: memoTagFilter,
-        q: streamQuery,
-        around: aroundId,
-        signal: controller.signal,
-      }),
-      listMemoTags(controller.signal),
-    ])
+    const listPromise = listMemos({
+      limit: 30,
+      filter: memoQuickFilter,
+      tag: memoTagFilter,
+      q: debouncedQuery,
+      around: aroundId,
+      signal: controller.signal,
+    });
+    const tagPromise = includeTags ? listMemoTags(controller.signal) : Promise.resolve(null);
+    void Promise.all([listPromise, tagPromise])
       .then(([listRes, tagRes]) => {
         if (controller.signal.aborted) return;
         loadedOnceRef.current = true;
-        setMemos(listRes.memos);
+        setMemos((prev) => {
+          // Preserve any still-in-flight optimistic or failed memos at the top if they match.
+          const transient = prev.filter((item) => isPendingMemoId(item.id)
+            && memoMatchesActiveView(item, memoQuickFilter, memoTagFilter, debouncedQuery));
+          if (!transient.length) return listRes.memos;
+          let merged = listRes.memos;
+          for (const item of transient) merged = insertMemoInOrder(merged, item);
+          return merged;
+        });
         setCounts(listRes.counts);
         setNextCursor(listRes.nextCursor);
         setHasMore(listRes.hasMore);
-        setAllTagPaths(flattenTagPaths(tagRes.tags));
+        if (tagRes) setAllTagPaths(flattenTagPaths(tagRes.tags));
         setLoading(false);
       })
       .catch((reason) => {
@@ -333,18 +582,23 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
         toast(reason instanceof Error ? reason.message : "加载闪念失败。", "error");
       });
     return () => controller.abort();
-  }, [memoQuickFilter, memoTagFilter, offlineSession, streamQuery, toast]);
+  }, [debouncedQuery, memoQuickFilter, memoTagFilter, offlineSession, toast]);
 
-  useEffect(() => loadStream(memoTarget?.memoId), [loadStream, memoRefreshNonce, memoTarget?.memoId]);
+  const lastExternalRefreshRef = useRef(memoRefreshNonce);
+  useEffect(() => {
+    if (memoRefreshNonce !== lastExternalRefreshRef.current) {
+      lastExternalRefreshRef.current = memoRefreshNonce;
+      if (selfRefreshCountRef.current > 0) {
+        selfRefreshCountRef.current -= 1;
+        return;
+      }
+      return loadStream(memoTarget?.memoId, true);
+    }
+    return loadStream(memoTarget?.memoId, !loadedOnceRef.current);
+  }, [loadStream, memoRefreshNonce, memoTarget?.memoId]);
 
   const focusComposerBlock = useCallback((blockId?: string) => {
-    window.setTimeout(() => {
-      const container = composerWrapRef.current?.querySelector<HTMLElement>(".blocks") ?? null;
-      const targetId = blockId ?? orderedBlocks(composerTreeRef.current, null)[0]?.id;
-      const editable = (targetId ? editableWithin(container, targetId) : null)
-        ?? composerWrapRef.current?.querySelector<HTMLElement>(".block__editable");
-      if (editable) focusAtEnd(editable);
-    }, 30);
+    setComposerFocusRequest((prev) => ({ nonce: (prev?.nonce ?? 0) + 1, blockId }));
   }, []);
 
   useEffect(() => {
@@ -461,33 +715,139 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
     }
   };
 
-  const submitComposer = useCallback(async (overrideTree?: BlockTree) => {
-    if (submitting) return;
-    const latest = overrideTree ?? composerTreeRef.current;
-    if (!hasTreeContent(latest)) {
+  const flashCard = useCallback((id: string) => {
+    if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+    setFlashMemoId(id);
+    flashTimerRef.current = window.setTimeout(() => {
+      setFlashMemoId(null);
+      flashTimerRef.current = null;
+    }, 1400);
+  }, []);
+
+  useEffect(() => () => {
+    if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+  }, []);
+
+  const persistOptimisticMemo = useCallback((tempId: string, latest: BlockTree, optimistic: MemoDto) => {
+    const req = createMemo({ blockTree: latest }) as Promise<MemoDto>;
+    pendingCreatesRef.current.set(tempId, req);
+    void req
+      .then((created) => {
+        pendingCreatesRef.current.delete(tempId);
+        resolvedIdsRef.current.set(tempId, created.id);
+        clientKeysRef.current.set(created.id, clientKeysRef.current.get(tempId) ?? tempId);
+        setFailedMemos((prev) => {
+          if (!prev[tempId]) return prev;
+          const next = { ...prev };
+          delete next[tempId];
+          return next;
+        });
+        setMemos((prev) => prev.map((item) => (item.id === tempId ? {
+          ...created,
+          // Keep any local comments or edits that started before POST returned.
+          comments: item.comments.length ? item.comments.map((c) => ({ ...c, parentId: created.id })) : created.comments,
+          commentCount: Math.max(created.commentCount, item.commentCount),
+        } : item)));
+        setEditingMemo((curr) => (curr && curr.memo.id === tempId ? { ...curr, memo: { ...created, blockTree: curr.memo.blockTree } } : curr));
+        setExpandedComments((prev) => (prev[tempId] ? { ...prev, [created.id]: true } : prev));
+        setExpandedLong((prev) => (prev[tempId] ? { ...prev, [created.id]: true } : prev));
+        setFlashMemoId((curr) => (curr === tempId ? created.id : curr));
+        if (created.tags.length) setAllTagPaths((prev) => mergeTagPaths(prev, created.tags));
+        notifyExternalMemoRefresh({ refreshTags: created.tags.length > 0 });
+      })
+      .catch((reason) => {
+        pendingCreatesRef.current.delete(tempId);
+        const msg = reason instanceof Error ? reason.message : "发送闪念失败。";
+        toast(msg, "error");
+        if (!hasTreeContent(composerTreeRef.current)) {
+          // Composer is still empty: restore draft directly so nothing is lost.
+          setMemos((prev) => prev.filter((item) => item.id !== tempId));
+          setCounts((prev) => ({
+            ...prev,
+            all: Math.max(0, prev.all - 1),
+            untagged: optimistic.tags.length === 0 ? Math.max(0, prev.untagged - 1) : prev.untagged,
+          }));
+          composerTreeRef.current = latest;
+          setComposerTree(latest);
+          setComposerEpoch((epoch) => epoch + 1);
+        } else {
+          // User already started typing a new memo: keep the card with inline retry/discard.
+          setFailedMemos((prev) => ({ ...prev, [tempId]: { tree: latest, error: msg } }));
+        }
+      });
+  }, [notifyExternalMemoRefresh, toast]);
+
+  const submitComposer = useCallback((overrideTree?: BlockTree) => {
+    const raw = overrideTree ?? composerTreeRef.current;
+    if (!hasTreeContent(raw)) {
       setComposerShake(false);
       requestAnimationFrame(() => setComposerShake(true));
       toast("请输入闪念内容、图片或录音", "info");
       return;
     }
-    setSubmitting(true);
-    try {
-      const created = await createMemo({ blockTree: latest }) as MemoDto;
-      setComposerTree(freshBlankTree());
-      setComposerEpoch((epoch) => epoch + 1);
-      setOfflineShareHint(null);
-      setTagPickerOpen(false);
-      setMentionPickerOpen(false);
-      setActiveRecorder((curr) => (curr?.kind === "composer" ? null : curr));
-      setFlashMemoId(created.id);
-      window.setTimeout(() => setFlashMemoId(null), 1400);
-      bumpMemoRefresh();
-    } catch (reason) {
-      toast(reason instanceof Error ? reason.message : "发送闪念失败。", "error");
-    } finally {
-      setSubmitting(false);
+    const latest = structuredClone(raw);
+    const nowIso = new Date().toISOString();
+    const tempId = `__pending_memo_${createId("memo")}`;
+    clientKeysRef.current.set(tempId, tempId);
+    const optimistic = buildOptimisticMemo(tempId, latest, allPagesRef.current, nowIso);
+
+    // 0ms optimistic UI: clear composer & insert card into the feed immediately.
+    const blank = freshBlankTree();
+    composerTreeRef.current = blank;
+    setComposerTree(blank);
+    setComposerEpoch((epoch) => epoch + 1);
+    setOfflineShareHint(null);
+    setTagPickerOpen(false);
+    setMentionPickerOpen(false);
+    setActiveRecorder((curr) => (curr?.kind === "composer" ? null : curr));
+
+    setCounts((prev) => ({
+      ...prev,
+      all: prev.all + 1,
+      untagged: optimistic.tags.length === 0 ? prev.untagged + 1 : prev.untagged,
+    }));
+    if (optimistic.tags.length) setAllTagPaths((prev) => mergeTagPaths(prev, optimistic.tags));
+
+    if (memoMatchesActiveView(optimistic, memoQuickFilter, memoTagFilter, debouncedQuery)) {
+      setMemos((prev) => insertMemoInOrder(prev, optimistic));
+      flashCard(tempId);
+    } else if (memoTagFilter) {
+      toast(`已发送（未含 #${memoTagFilter}，已归入全部闪念）`, "info");
+    } else {
+      toast("已发送，已归入全部闪念", "info");
     }
-  }, [bumpMemoRefresh, submitting, toast]);
+
+    persistOptimisticMemo(tempId, latest, optimistic);
+  }, [debouncedQuery, flashCard, memoQuickFilter, memoTagFilter, persistOptimisticMemo, toast]);
+
+  const retryFailedMemo = useCallback((tempId: string) => {
+    const failed = failedMemos[tempId];
+    const existing = memosRef.current.find((item) => item.id === tempId);
+    if (!failed || !existing) return;
+    setFailedMemos((prev) => {
+      const next = { ...prev };
+      delete next[tempId];
+      return next;
+    });
+    persistOptimisticMemo(tempId, failed.tree, existing);
+  }, [failedMemos, persistOptimisticMemo]);
+
+  const discardFailedMemo = useCallback((tempId: string) => {
+    const existing = memosRef.current.find((item) => item.id === tempId);
+    setFailedMemos((prev) => {
+      const next = { ...prev };
+      delete next[tempId];
+      return next;
+    });
+    setMemos((prev) => prev.filter((item) => item.id !== tempId));
+    if (existing) {
+      setCounts((prev) => ({
+        ...prev,
+        all: Math.max(0, prev.all - 1),
+        untagged: existing.tags.length === 0 ? Math.max(0, prev.untagged - 1) : prev.untagged,
+      }));
+    }
+  }, []);
 
   const handleComposerVoiceComplete = useCallback(async (result: VoiceRecordingResult, mode: "insert" | "send") => {
     setUploadingAudio(true);
@@ -496,7 +856,7 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
       if (mode === "send") {
         const next = appendAudioBlockToTree(composerTreeRef.current, stored, { ensureTrailingText: false }).tree;
         setActiveRecorder(null);
-        await submitComposer(next);
+        submitComposer(next);
       } else {
         const res = appendAudioBlockToTree(composerTreeRef.current, stored, { ensureTrailingText: true });
         composerTreeRef.current = res.tree;
@@ -560,7 +920,9 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
         block: { ...block, order: (index + 1) * BLOCK_ORDER_STEP },
       })));
     }
-    setComposerTree(freshBlankTree());
+    const blank = freshBlankTree();
+    composerTreeRef.current = blank;
+    setComposerTree(blank);
     setComposerEpoch((epoch) => epoch + 1);
     setOfflineShareHint(null);
     setPreference("sidebar_view", "files");
@@ -569,18 +931,32 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
 
   const handleComposerShortcut = useCallback((event: ReactKeyboardEvent) => {
     if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-      void submitComposer();
+      submitComposer();
       return true;
     }
     return false;
   }, [submitComposer]);
 
   const togglePinMemo = async (memo: MemoDto) => {
+    const nextPinned = !memo.pinned;
+    const optimistic: MemoDto = { ...memo, pinned: nextPinned };
+    setCounts((prev) => ({ ...prev, pinned: Math.max(0, prev.pinned + (nextPinned ? 1 : -1)) }));
+    setMemos((prev) => {
+      if (memoQuickFilter === "pinned" && !nextPinned) return prev.filter((item) => item.id !== memo.id);
+      return insertMemoInOrder(prev, optimistic);
+    });
     try {
-      const updated = await updateMemo(memo.id, { pinned: !memo.pinned }) as MemoDto;
-      setMemos((prev) => prev.map((item) => (item.id === memo.id ? updated : item)));
-      bumpMemoRefresh();
+      const serverId = await resolveServerId(memo.id);
+      if (!serverId) throw new Error("闪念尚未完成保存，请稍后重试。");
+      const updated = await updateMemo(serverId, { pinned: nextPinned }) as MemoDto;
+      setMemos((prev) => {
+        if (memoQuickFilter === "pinned" && !updated.pinned) return prev.filter((item) => item.id !== serverId && item.id !== memo.id);
+        return insertMemoInOrder(prev.filter((item) => item.id !== memo.id), updated);
+      });
+      notifyExternalMemoRefresh();
     } catch (reason) {
+      setCounts((prev) => ({ ...prev, pinned: Math.max(0, prev.pinned + (nextPinned ? -1 : 1)) }));
+      setMemos((prev) => insertMemoInOrder(prev, memo));
       toast(reason instanceof Error ? reason.message : "更新置顶状态失败。", "error");
     }
   };
@@ -588,34 +964,65 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
   const startEditMemo = useCallback((memo: MemoDto) => {
     setExpandedLong((prev) => (prev[memo.id] ? prev : { ...prev, [memo.id]: true }));
     const cloned = structuredClone(memo.blockTree);
-    setEditingMemo({ memo, tree: cloned, baseSig: treeSignature(cloned) });
-  }, []);
+    setEditingMemo({ sessionKey: keyOf(memo.id), memo, tree: cloned, baseSig: treeSignature(cloned) });
+  }, [keyOf]);
 
   const commitEditMemo = useCallback(async () => {
     const current = editingMemoRef.current;
-    if (!current || savingMemoIdRef.current === current.memo.id) return;
+    if (!current || savingMemoIdRef.current === current.sessionKey) return;
     const nextSig = treeSignature(current.tree);
     if (nextSig === current.baseSig) {
-      setEditingMemo((curr) => (curr?.memo.id === current.memo.id ? null : curr));
+      setEditingMemo((curr) => (curr?.sessionKey === current.sessionKey ? null : curr));
       return;
     }
     if (!hasTreeContent(current.tree)) {
-      setEditingMemo((curr) => (curr?.memo.id === current.memo.id ? null : curr));
+      setEditingMemo((curr) => (curr?.sessionKey === current.sessionKey ? null : curr));
       toast("闪念内容不能为空。", "error");
       return;
     }
-    savingMemoIdRef.current = current.memo.id;
-    setEditingMemo((curr) => (curr?.memo.id === current.memo.id ? null : curr));
+    savingMemoIdRef.current = current.sessionKey;
+    setEditingMemo((curr) => (curr?.sessionKey === current.sessionKey ? null : curr));
+
+    // Optimistically apply edited tree immediately so closing editor never flickers old text.
+    const prevMemo = memosRef.current.find((item) => item.id === current.memo.id) ?? current.memo;
+    const nextTree = structuredClone(current.tree);
+    const nextText = plainTextOfMemoTree(nextTree, allPagesRef.current);
+    const nextTags = extractTagsFromBlockTree(nextTree);
+    const untaggedDelta = (nextTags.length === 0 ? 1 : 0) - (prevMemo.tags.length === 0 ? 1 : 0);
+    const optimisticUpdated: MemoDto = {
+      ...prevMemo,
+      blockTree: nextTree,
+      text: nextText,
+      markdown: nextText,
+      summary: memoSummaryTitle(nextText),
+      tags: nextTags,
+      attachments: attachmentsOfMemoTree(nextTree),
+      mentions: mentionsOfMemoTree(nextTree, allPagesRef.current),
+      updatedAt: new Date().toISOString(),
+    };
+    setMemos((prev) => prev.map((item) => (item.id === current.memo.id ? optimisticUpdated : item)));
+    if (untaggedDelta !== 0) {
+      setCounts((prev) => ({ ...prev, untagged: Math.max(0, prev.untagged + untaggedDelta) }));
+    }
+    if (nextTags.length) setAllTagPaths((prev) => mergeTagPaths(prev, nextTags));
+
     try {
-      const updated = await updateMemo(current.memo.id, { blockTree: current.tree }) as MemoDto;
-      setMemos((prev) => prev.map((item) => (item.id === current.memo.id ? updated : item)));
-      bumpMemoRefresh();
+      const serverId = await resolveServerId(current.memo.id);
+      if (!serverId) throw new Error("闪念尚未完成保存，请稍后重试。");
+      const updated = await updateMemo(serverId, { blockTree: nextTree }) as MemoDto;
+      setMemos((prev) => prev.map((item) => (item.id === serverId || item.id === current.memo.id ? updated : item)));
+      const tagsChanged = prevMemo.tags.join(",") !== updated.tags.join(",");
+      notifyExternalMemoRefresh({ refreshTags: tagsChanged });
     } catch (reason) {
+      setMemos((prev) => prev.map((item) => (item.id === current.memo.id ? prevMemo : item)));
+      if (untaggedDelta !== 0) {
+        setCounts((prev) => ({ ...prev, untagged: Math.max(0, prev.untagged - untaggedDelta) }));
+      }
       toast(reason instanceof Error ? reason.message : "保存修改失败。", "error");
     } finally {
-      if (savingMemoIdRef.current === current.memo.id) savingMemoIdRef.current = null;
+      if (savingMemoIdRef.current === current.sessionKey) savingMemoIdRef.current = null;
     }
-  }, [bumpMemoRefresh, toast]);
+  }, [notifyExternalMemoRefresh, resolveServerId, toast]);
 
   const handleEditMemoShortcut = useCallback((event: ReactKeyboardEvent) => {
     if (event.key === "Escape") {
@@ -630,7 +1037,7 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
   }, [commitEditMemo]);
 
   const editingMemoPage = useMemo(
-    () => (editingMemo ? makeStandalonePage(`memo-edit-${editingMemo.memo.id}`, editingMemo.tree) : null),
+    () => (editingMemo ? makeStandalonePage(`memo-edit-${editingMemo.sessionKey}`, editingMemo.tree) : null),
     [editingMemo],
   );
 
@@ -643,21 +1050,47 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
         [blockId]: { ...existingBlock, checked: nextChecked },
       },
     };
+    const prevTree = memo.blockTree;
+    setMemos((prev) => prev.map((item) => (item.id === memo.id ? { ...item, blockTree: nextTree } : item)));
     try {
-      const updated = await updateMemo(memo.id, { blockTree: nextTree }) as MemoDto;
-      setMemos((prev) => prev.map((item) => (item.id === memo.id ? updated : item)));
+      const serverId = await resolveServerId(memo.id);
+      if (!serverId) throw new Error("闪念尚未完成保存，请稍后重试。");
+      const updated = await updateMemo(serverId, { blockTree: nextTree }) as MemoDto;
+      setMemos((prev) => prev.map((item) => (item.id === serverId || item.id === memo.id ? updated : item)));
     } catch (reason) {
+      setMemos((prev) => prev.map((item) => (item.id === memo.id ? { ...item, blockTree: prevTree } : item)));
       toast(reason instanceof Error ? reason.message : "更新待办状态失败。", "error");
     }
   };
 
   const handleTrashMemo = async (memo: MemoDto) => {
+    if (failedMemos[memo.id]) {
+      discardFailedMemo(memo.id);
+      return;
+    }
+    setMemos((prev) => prev.filter((item) => item.id !== memo.id));
+    setCounts((prev) => ({
+      all: Math.max(0, prev.all - 1),
+      pinned: memo.pinned ? Math.max(0, prev.pinned - 1) : prev.pinned,
+      commented: memo.commentCount > 0 ? Math.max(0, prev.commented - 1) : prev.commented,
+      untagged: memo.tags.length === 0 ? Math.max(0, prev.untagged - 1) : prev.untagged,
+      trashed: prev.trashed + 1,
+    }));
+    toast("已移入回收站", "info");
     try {
-      await trashMemo(memo.id);
-      setMemos((prev) => prev.filter((item) => item.id !== memo.id));
-      bumpMemoRefresh();
-      toast("已移入回收站", "info");
+      const serverId = await resolveServerId(memo.id);
+      if (!serverId) throw new Error("闪念尚未完成保存，请稍后重试。");
+      await trashMemo(serverId);
+      notifyExternalMemoRefresh({ refreshTags: memo.tags.length > 0 });
     } catch (reason) {
+      setMemos((prev) => insertMemoInOrder(prev, memo));
+      setCounts((prev) => ({
+        all: prev.all + 1,
+        pinned: memo.pinned ? prev.pinned + 1 : prev.pinned,
+        commented: memo.commentCount > 0 ? prev.commented + 1 : prev.commented,
+        untagged: memo.tags.length === 0 ? prev.untagged + 1 : prev.untagged,
+        trashed: Math.max(0, prev.trashed - 1),
+      }));
       toast(reason instanceof Error ? reason.message : "移入回收站失败。", "error");
     }
   };
@@ -666,29 +1099,68 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
     const draft = (commentDrafts[memoId] ?? "").trim();
     const files = [...(commentAttachments[memoId] ?? []), ...(extraAttachments ?? [])];
     if (!draft && !files.length) return;
-    try {
-      const created = await createMemo({
+
+    const targetMemo = memosRef.current.find((item) => item.id === memoId);
+    const wasUncommented = (targetMemo?.commentCount ?? 0) === 0;
+    const tempCommentId = `__pending_comment_${createId("memo")}`;
+    clientKeysRef.current.set(tempCommentId, tempCommentId);
+    const optimisticComment = buildOptimisticComment(tempCommentId, memoId, draft, files, new Date().toISOString());
+
+    // 0ms optimistic comment append & input reset
+    setCommentDrafts((prev) => ({ ...prev, [memoId]: "" }));
+    const inputEl = document.getElementById(`memo-comment-input-${memoId}`) as HTMLTextAreaElement | null;
+    if (inputEl) inputEl.style.height = "";
+    setCommentAttachments((prev) => {
+      if (!prev[memoId]?.length) return prev;
+      const next = { ...prev };
+      delete next[memoId];
+      return next;
+    });
+    setActiveRecorder((curr) => (curr?.kind === "comment" && curr.memoId === memoId ? null : curr));
+    setExpandedComments((prev) => ({ ...prev, [memoId]: true }));
+    setMemos((prev) => prev.map((item) => (item.id === memoId ? {
+      ...item,
+      comments: [...item.comments, optimisticComment],
+      commentCount: item.commentCount + 1,
+    } : item)));
+    if (wasUncommented) {
+      setCounts((prev) => ({ ...prev, commented: prev.commented + 1 }));
+    }
+
+    const req = (async () => {
+      const parentServerId = await resolveServerId(memoId);
+      if (!parentServerId) throw new Error("原闪念尚未完成保存，请稍后重试。");
+      return await createMemo({
         ...(draft ? { markdown: draft } : {}),
         ...(files.length ? { attachments: files } : {}),
-        parentId: memoId,
+        parentId: parentServerId,
       }) as MemoCommentDto;
-      setCommentDrafts((prev) => ({ ...prev, [memoId]: "" }));
-      setCommentAttachments((prev) => {
-        if (!prev[memoId]?.length) return prev;
-        const next = { ...prev };
-        delete next[memoId];
-        return next;
-      });
-      setActiveRecorder((curr) => (curr?.kind === "comment" && curr.memoId === memoId ? null : curr));
-      setExpandedComments((prev) => ({ ...prev, [memoId]: true }));
-      setMemos((prev) => prev.map((item) => (item.id === memoId ? {
+    })();
+    pendingCreatesRef.current.set(tempCommentId, req);
+    try {
+      const created = await req;
+      pendingCreatesRef.current.delete(tempCommentId);
+      resolvedIdsRef.current.set(tempCommentId, created.id);
+      clientKeysRef.current.set(created.id, clientKeysRef.current.get(tempCommentId) ?? tempCommentId);
+      setMemos((prev) => prev.map((item) => (item.id === memoId || item.id === created.parentId ? {
         ...item,
-        comments: [...item.comments, created],
-        commentCount: item.commentCount + 1,
+        comments: item.comments.map((c) => (c.id === tempCommentId ? created : c)),
       } : item)));
-      bumpMemoRefresh();
+      setEditingComment((curr) => (curr && curr.comment.id === tempCommentId ? { ...curr, memoId: created.parentId, comment: created } : curr));
+      notifyExternalMemoRefresh();
       toast("批注已添加，原卡片位置不变", "success");
     } catch (reason) {
+      pendingCreatesRef.current.delete(tempCommentId);
+      setMemos((prev) => prev.map((item) => (item.id === memoId ? {
+        ...item,
+        comments: item.comments.filter((c) => c.id !== tempCommentId),
+        commentCount: Math.max(0, item.commentCount - 1),
+      } : item)));
+      if (wasUncommented) {
+        setCounts((prev) => ({ ...prev, commented: Math.max(0, prev.commented - 1) }));
+      }
+      if (draft) setCommentDrafts((prev) => ({ ...prev, [memoId]: prev[memoId] || draft }));
+      if (files.length) setCommentAttachments((prev) => ({ ...prev, [memoId]: prev[memoId]?.length ? prev[memoId] : files }));
       toast(reason instanceof Error ? reason.message : "发送批注失败。", "error");
     }
   };
@@ -716,37 +1188,61 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
 
   const startEditComment = useCallback((memoId: string, comment: MemoCommentDto) => {
     const cloned = structuredClone(comment.blockTree);
-    setEditingComment({ memoId, comment, tree: cloned, baseSig: treeSignature(cloned) });
-  }, []);
+    setEditingComment({ sessionKey: keyOf(comment.id), memoId, comment, tree: cloned, baseSig: treeSignature(cloned) });
+  }, [keyOf]);
 
   const commitEditComment = useCallback(async () => {
     const current = editingCommentRef.current;
-    if (!current || savingCommentIdRef.current === current.comment.id) return;
+    if (!current || savingCommentIdRef.current === current.sessionKey) return;
     const nextSig = treeSignature(current.tree);
     if (nextSig === current.baseSig) {
-      setEditingComment((curr) => (curr?.comment.id === current.comment.id ? null : curr));
+      setEditingComment((curr) => (curr?.sessionKey === current.sessionKey ? null : curr));
       return;
     }
     if (!hasTreeContent(current.tree)) {
-      setEditingComment((curr) => (curr?.comment.id === current.comment.id ? null : curr));
+      setEditingComment((curr) => (curr?.sessionKey === current.sessionKey ? null : curr));
       toast("批注内容不能为空。", "error");
       return;
     }
-    savingCommentIdRef.current = current.comment.id;
-    setEditingComment((curr) => (curr?.comment.id === current.comment.id ? null : curr));
+    savingCommentIdRef.current = current.sessionKey;
+    setEditingComment((curr) => (curr?.sessionKey === current.sessionKey ? null : curr));
+
+    const nextTree = structuredClone(current.tree);
+    const nextText = plainTextOfMemoTree(nextTree, allPagesRef.current);
+    const prevComment = current.comment;
+    const optimisticComment: MemoCommentDto = {
+      ...prevComment,
+      blockTree: nextTree,
+      text: nextText,
+      markdown: nextText,
+      tags: extractTagsFromBlockTree(nextTree),
+      attachments: attachmentsOfMemoTree(nextTree),
+      updatedAt: new Date().toISOString(),
+    };
+    setMemos((prev) => prev.map((item) => (item.id === current.memoId ? {
+      ...item,
+      comments: item.comments.map((c) => (c.id === current.comment.id ? optimisticComment : c)),
+    } : item)));
+
     try {
-      const updated = await updateMemo(current.comment.id, { blockTree: current.tree }) as MemoCommentDto;
+      const serverId = await resolveServerId(current.comment.id);
+      if (!serverId) throw new Error("批注尚未完成保存，请稍后重试。");
+      const updated = await updateMemo(serverId, { blockTree: nextTree }) as MemoCommentDto;
+      setMemos((prev) => prev.map((item) => (item.id === current.memoId || item.id === updated.parentId ? {
+        ...item,
+        comments: item.comments.map((c) => (c.id === serverId || c.id === current.comment.id ? updated : c)),
+      } : item)));
+      notifyExternalMemoRefresh();
+    } catch (reason) {
       setMemos((prev) => prev.map((item) => (item.id === current.memoId ? {
         ...item,
-        comments: item.comments.map((c) => (c.id === current.comment.id ? updated : c)),
+        comments: item.comments.map((c) => (c.id === current.comment.id ? prevComment : c)),
       } : item)));
-      bumpMemoRefresh();
-    } catch (reason) {
       toast(reason instanceof Error ? reason.message : "更新批注失败。", "error");
     } finally {
-      if (savingCommentIdRef.current === current.comment.id) savingCommentIdRef.current = null;
+      if (savingCommentIdRef.current === current.sessionKey) savingCommentIdRef.current = null;
     }
-  }, [bumpMemoRefresh, toast]);
+  }, [notifyExternalMemoRefresh, resolveServerId, toast]);
 
   const handleEditCommentShortcut = useCallback((event: ReactKeyboardEvent) => {
     if (event.key === "Escape") {
@@ -761,20 +1257,36 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
   }, [commitEditComment]);
 
   const editingCommentPage = useMemo(
-    () => (editingComment ? makeStandalonePage(`memo-comment-edit-${editingComment.comment.id}`, editingComment.tree) : null),
+    () => (editingComment ? makeStandalonePage(`memo-comment-edit-${editingComment.sessionKey}`, editingComment.tree) : null),
     [editingComment],
   );
 
   const removeComment = async (memoId: string, commentId: string) => {
+    const targetMemo = memosRef.current.find((item) => item.id === memoId);
+    const prevComments = targetMemo?.comments ?? [];
+    const becameUncommented = (targetMemo?.commentCount ?? 0) === 1;
+    setMemos((prev) => prev.map((item) => (item.id === memoId ? {
+      ...item,
+      comments: item.comments.filter((c) => c.id !== commentId),
+      commentCount: Math.max(0, item.commentCount - 1),
+    } : item)));
+    if (becameUncommented) {
+      setCounts((prev) => ({ ...prev, commented: Math.max(0, prev.commented - 1) }));
+    }
     try {
-      await trashMemo(commentId);
+      const serverId = await resolveServerId(commentId);
+      if (!serverId) throw new Error("批注尚未完成保存，请稍后重试。");
+      await trashMemo(serverId);
+      notifyExternalMemoRefresh();
+    } catch (reason) {
       setMemos((prev) => prev.map((item) => (item.id === memoId ? {
         ...item,
-        comments: item.comments.filter((c) => c.id !== commentId),
-        commentCount: Math.max(0, item.commentCount - 1),
+        comments: prevComments,
+        commentCount: prevComments.length,
       } : item)));
-      bumpMemoRefresh();
-    } catch (reason) {
+      if (becameUncommented) {
+        setCounts((prev) => ({ ...prev, commented: prev.commented + 1 }));
+      }
       toast(reason instanceof Error ? reason.message : "删除批注失败。", "error");
     }
   };
@@ -783,9 +1295,11 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
     if (!promoteTarget || promoting) return;
     setPromoting(true);
     try {
-      const res = await promoteMemo(promoteTarget.id, promoteTitle.trim() || undefined);
+      const serverId = await resolveServerId(promoteTarget.id);
+      if (!serverId) throw new Error("闪念尚未完成保存，请稍后重试。");
+      const res = await promoteMemo(serverId, promoteTitle.trim() || undefined);
       setPromoteTarget(null);
-      bumpMemoRefresh();
+      notifyExternalMemoRefresh({ refreshTags: promoteTarget.tags.length > 0 });
       await openLocatedPage(res.page.id);
       setPreference("sidebar_view", "files");
       toast(`已转为正式页面「${res.page.title}」`, "success");
@@ -796,6 +1310,38 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
     }
   };
 
+  const handleBodyPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    const sel = window.getSelection();
+    const container = event.currentTarget;
+    hadSelectionOnPointerDownRef.current = Boolean(
+      sel && !sel.isCollapsed && (
+        (sel.anchorNode && container.contains(sel.anchorNode))
+        || (sel.focusNode && container.contains(sel.focusNode))
+      ),
+    );
+    pointerDownPosRef.current = { x: event.clientX, y: event.clientY };
+  }, []);
+
+  const shouldIgnoreBodyClick = useCallback((event: React.MouseEvent<HTMLDivElement>): boolean => {
+    const hadSel = hadSelectionOnPointerDownRef.current;
+    hadSelectionOnPointerDownRef.current = false;
+    const down = pointerDownPosRef.current;
+    pointerDownPosRef.current = null;
+    if (hadSel) return true;
+    const sel = window.getSelection();
+    const container = event.currentTarget;
+    const selInContainer = Boolean(
+      sel && (!sel.isCollapsed || sel.toString()) && (
+        (sel.anchorNode && container.contains(sel.anchorNode))
+        || (sel.focusNode && container.contains(sel.focusNode))
+      ),
+    );
+    if (selInContainer) return true;
+    if (down && Math.hypot(event.clientX - down.x, event.clientY - down.y) > 8) return true;
+    if ((event.target as HTMLElement).closest("button, [role='button'], a, input, audio, .audio-player")) return true;
+    return false;
+  }, []);
+
   const filterTabs: Array<{ id: MemoQuickFilter; label: string; count: number }> = [
     { id: "all", label: "全部", count: counts.all },
     { id: "pinned", label: "已置顶", count: counts.pinned },
@@ -804,35 +1350,73 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
   ];
 
   const composerHasContent = hasTreeContent(composerTree);
+  const mobileEditingMain = mobile && activeSurface?.container === "main" && activeSurface.mode !== "selection";
 
   return (
     <div className="memo-stream-shell">
-      <header className="topbar">
-        <div className="topbar__crumbs">
-          <button
-            type="button"
-            className={`crumb ${!memoTagFilter ? "is-current" : ""}`}
-            onClick={() => { setMemoTagFilter(null); setMemoQuickFilter("all"); }}
-          >
-            <span className="crumb__icon" aria-hidden="true"><Zap size={14} /></span>
-            <span className="crumb__label">闪念</span>
-          </button>
-          {memoTagFilter ? (
-            <>
-              <span className="crumb__sep">/</span>
+      <header className={`topbar ${mobile ? "topbar--mobile" : ""}`}>
+        {mobileEditingMain ? (
+          <>
+            <button
+              type="button"
+              className="btn topbar__done"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => activeSurface.done()}
+            >
+              完成
+            </button>
+            <div className="topbar__actions">
               <button
                 type="button"
-                className="crumb is-current"
-                title="清除标签筛选"
-                onClick={() => setMemoTagFilter(null)}
+                className="icon-btn"
+                aria-label="Undo"
+                disabled={!activeSurface.canUndo}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => activeSurface.undo?.()}
               >
-                <span className="crumb__label">#{memoTagFilter}</span>
-                <X size={13} />
+                <Undo2 size={16} />
               </button>
-            </>
-          ) : null}
-        </div>
-        <div className="topbar__actions" />
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Redo"
+                disabled={!activeSurface.canRedo}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => activeSurface.redo?.()}
+              >
+                <Redo2 size={16} />
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="topbar__crumbs">
+              <button
+                type="button"
+                className={`crumb ${!memoTagFilter ? "is-current" : ""}`}
+                onClick={() => { setMemoTagFilter(null); setMemoQuickFilter("all"); }}
+              >
+                <span className="crumb__icon" aria-hidden="true"><Zap size={14} /></span>
+                <span className="crumb__label">闪念</span>
+              </button>
+              {memoTagFilter ? (
+                <>
+                  <span className="crumb__sep">/</span>
+                  <button
+                    type="button"
+                    className="crumb is-current"
+                    title="清除标签筛选"
+                    onClick={() => setMemoTagFilter(null)}
+                  >
+                    <span className="crumb__label">#{memoTagFilter}</span>
+                    <X size={13} />
+                  </button>
+                </>
+              ) : null}
+            </div>
+            <div className="topbar__actions" />
+          </>
+        )}
       </header>
 
       <main ref={attachSurface} className="page-surface scroller memo-page-surface" aria-label="闪念卡片流">
@@ -856,6 +1440,7 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
               page={composerPage}
               standalone={{
                 compact: true,
+                focusRequest: composerFocusRequest,
                 onTreeChange: setComposerTree,
                 onShortcut: handleComposerShortcut,
                 onFollowLink: handleFollowLink,
@@ -872,9 +1457,10 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
                     role="option"
                     aria-selected={false}
                     className="menu__item"
-                    onMouseDown={(event) => {
-                      event.preventDefault();
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => {
                       const res = appendInlineToLastBlock(composerTreeRef.current, [{ text: ` #${tag} ` }]);
+                      composerTreeRef.current = res.tree;
                       setComposerTree(res.tree);
                       setTagPickerOpen(false);
                       focusComposerBlock(res.focusId);
@@ -886,9 +1472,10 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
                   <button
                     type="button"
                     className="menu__item"
-                    onMouseDown={(event) => {
-                      event.preventDefault();
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => {
                       const res = appendInlineToLastBlock(composerTreeRef.current, [{ text: " #" }]);
+                      composerTreeRef.current = res.tree;
                       setComposerTree(res.tree);
                       setTagPickerOpen(false);
                       focusComposerBlock(res.focusId);
@@ -910,12 +1497,13 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
                       key={page.id}
                       type="button"
                       className="menu__item"
-                      onMouseDown={(event) => {
-                        event.preventDefault();
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => {
                         const res = appendInlineToLastBlock(composerTreeRef.current, [
                           { text: MENTION_CHAR, mention: { kind: "page", page_id: page.id } },
                           { text: " " },
                         ]);
+                        composerTreeRef.current = res.tree;
                         setComposerTree(res.tree);
                         setMentionPickerOpen(false);
                         focusComposerBlock(res.focusId);
@@ -959,6 +1547,7 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => {
                     const res = appendBlockKindToTree(composerTreeRef.current, "todo");
+                    composerTreeRef.current = res.tree;
                     setComposerTree(res.tree);
                     focusComposerBlock(res.focusId);
                   }}
@@ -1017,9 +1606,9 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
                 <button
                   type="button"
                   className={`btn btn--primary ${composerHasContent ? "" : "is-idle"}`}
-                  disabled={submitting || uploadingAudio}
+                  disabled={uploadingAudio}
                   onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => void submitComposer()}
+                  onClick={() => submitComposer()}
                 >
                   发送
                 </button>
@@ -1106,7 +1695,9 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
           ) : memos.length ? (
             <div className="memo-feed">
               {memos.map((memo) => {
-                const isEditing = editingMemo?.memo.id === memo.id;
+                const memoClientKey = keyOf(memo.id);
+                const isEditing = editingMemo?.sessionKey === memoClientKey;
+                const failedEntry = failedMemos[memo.id];
                 const blockCount = orderedBlocks(memo.blockTree).length;
                 const isLong = blockCount > 6 || memo.text.length > 260;
                 const isLongExpanded = Boolean(expandedLong[memo.id]);
@@ -1114,7 +1705,7 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
 
                 return (
                   <article
-                    key={memo.id}
+                    key={memoClientKey}
                     id={`memo-card-${memo.id}`}
                     className={`memo-entry ${memo.pinned ? "is-pinned" : ""} ${isEditing ? "is-editing" : ""} ${flashMemoId === memo.id ? "history-flash" : ""}`}
                   >
@@ -1263,9 +1854,13 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
                       <>
                         <div
                           className={`memo-body ${isLong && !isLongExpanded ? "is-collapsed" : ""}`}
+                          onPointerDown={handleBodyPointerDown}
                           onClick={(event) => {
-                            if (window.getSelection()?.toString()) return;
-                            if ((event.target as HTMLElement).closest("button, a, input, audio, .audio-player")) return;
+                            if (shouldIgnoreBodyClick(event)) return;
+                            if (mobile && isLong && !isLongExpanded) {
+                              setExpandedLong((prev) => ({ ...prev, [memo.id]: true }));
+                              return;
+                            }
                             startEditMemo(memo);
                           }}
                         >
@@ -1278,6 +1873,15 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
                             onToggleTodo={(blockId, checked) => void toggleTodoBlock(memo, blockId, checked)}
                           />
                         </div>
+                        {failedEntry ? (
+                          <div className="memo-entry__sync-bar" role="alert">
+                            <span>发送失败：{failedEntry.error}</span>
+                            <div className="memo-entry__sync-actions">
+                              <button type="button" className="btn" onClick={() => retryFailedMemo(memo.id)}>重试</button>
+                              <button type="button" className="btn" onClick={() => discardFailedMemo(memo.id)}>移除</button>
+                            </div>
+                          </div>
+                        ) : null}
                         {isLong ? (
                           <button
                             type="button"
@@ -1315,10 +1919,11 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
                           </button>
                         </div>
                         {memo.comments.map((comment) => {
-                          const isEditingC = editingComment?.comment.id === comment.id;
+                          const commentClientKey = keyOf(comment.id);
+                          const isEditingC = editingComment?.sessionKey === commentClientKey;
                           return (
                             <div
-                              key={comment.id}
+                              key={commentClientKey}
                               id={`memo-comment-${comment.id}`}
                               className={`memo-comment-item ${isEditingC ? "is-editing" : ""} ${flashCommentId === comment.id ? "history-flash" : ""}`}
                             >
@@ -1423,9 +2028,9 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
                               ) : (
                                 <div
                                   className="memo-comment-item__body"
+                                  onPointerDown={handleBodyPointerDown}
                                   onClick={(event) => {
-                                    if (window.getSelection()?.toString()) return;
-                                    if ((event.target as HTMLElement).closest("button, a, input, audio, .audio-player")) return;
+                                    if (shouldIgnoreBodyClick(event)) return;
                                     startEditComment(memo.id, comment);
                                   }}
                                 >
@@ -1493,7 +2098,12 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
                             placeholder="添加批注… (⌘+Enter 发送)"
                             aria-label="添加批注"
                             value={commentDrafts[memo.id] ?? ""}
-                            onChange={(event) => setCommentDrafts((prev) => ({ ...prev, [memo.id]: event.target.value }))}
+                            onChange={(event) => {
+                              const el = event.currentTarget;
+                              el.style.height = "auto";
+                              el.style.height = `${Math.min(el.scrollHeight, 100)}px`;
+                              setCommentDrafts((prev) => ({ ...prev, [memo.id]: event.target.value }));
+                            }}
                             onKeyDown={(event) => {
                               if (!imeComposing(event) && (event.metaKey || event.ctrlKey) && event.key === "Enter") {
                                 event.preventDefault();

@@ -313,6 +313,7 @@ export interface StandaloneEditorOptions {
   autoFocus?: boolean;
   compact?: boolean;
   ariaLabel?: string;
+  focusRequest?: { nonce: number; blockId?: string };
   onBlurOutside?(): void;
   onShortcut?(event: ReactKeyboardEvent): boolean;
   onFollowLink?(pageId: string, full: boolean): void;
@@ -477,7 +478,7 @@ export function DocumentEditor({
   const [focusedBlockId, setFocusedBlockId] = useState<string | null>(null);
   const [editingMode, setEditingMode] = useState<"block" | "title" | null>(null);
   const [caretMarks, setCaretMarks] = useState<Partial<Record<ToggleableMark, boolean>>>({});
-  const mobileBrowseEnabled = mobile && !readOnly && !standalone && !subtreeRootId;
+  const mobileBrowseEnabled = mobile && !readOnly && !subtreeRootId;
   const blocksEditable = !readOnly && (!mobileBrowseEnabled || editingMode === "block");
   const canQuoteChat = Boolean(!standalone && !subtreeRootId && !historical && !embed && supportsPageChat(page.kind) && (!shareToken || onQuoteInChat));
   const lastPointerTypeRef = useRef<string>("mouse");
@@ -669,6 +670,7 @@ export function DocumentEditor({
     }
     const focus = pendingFocus.current;
     if (!focus) return;
+    if (mobileBrowseEnabled && !blocksEditable) return;
     const element = editableWithin(blocksRef.current, focus.id);
     if (!element) {
       if (hasMoreItems && tree.by_id[focus.id]) {
@@ -682,7 +684,7 @@ export function DocumentEditor({
     const forced = tree.by_id[focus.id];
     if (focus.force && forced) element.innerHTML = editableHtml(forced, describeMention);
     focusRange(element, focus.start, focus.end ?? focus.start);
-  }, [describeMention, hasMoreItems, page.id, tree, visibleCount]);
+  }, [blocksEditable, describeMention, hasMoreItems, mobileBrowseEnabled, page.id, tree, visibleCount]);
 
   /* A page renamed, a page trashed, a new day: every mention on screen is
      brought up to date by attribute, never by rewriting the text it sits in. */
@@ -759,14 +761,41 @@ export function DocumentEditor({
 
   useEffect(() => {
     if (!(standalone?.autoFocus || subtree?.autoFocus) || readOnly) return;
+    const first = orderedBlocks(latestTree.current)[0];
+    if (!first) return;
+    if (mobileBrowseEnabled) {
+      pendingFocus.current = { id: first.id, start: inlinePlainText(first.content).length };
+      setSelectedToken(null);
+      setFocusedBlockId(first.id);
+      setEditingMode("block");
+      return;
+    }
     const frame = requestAnimationFrame(() => {
-      const first = orderedBlocks(latestTree.current)[0];
-      if (!first) return;
       const element = editableWithin(blocksRef.current, first.id);
       if (element) focusAtEnd(element);
     });
     return () => cancelAnimationFrame(frame);
-  }, [page.id, readOnly, standalone?.autoFocus, subtree?.autoFocus, subtreeRootId]);
+  }, [mobileBrowseEnabled, page.id, readOnly, standalone?.autoFocus, subtree?.autoFocus, subtreeRootId]);
+
+  useEffect(() => {
+    const req = standalone?.focusRequest;
+    if (!req?.nonce || readOnly) return;
+    const target = (req.blockId ? latestTree.current.by_id[req.blockId] : undefined)
+      ?? orderedBlocks(latestTree.current)[0];
+    if (!target) return;
+    if (mobileBrowseEnabled && !blocksEditable) {
+      pendingFocus.current = { id: target.id, start: inlinePlainText(target.content).length };
+      setSelectedToken(null);
+      setFocusedBlockId(target.id);
+      setEditingMode("block");
+      return;
+    }
+    const frame = requestAnimationFrame(() => {
+      const element = editableWithin(blocksRef.current, target.id);
+      if (element) focusAtEnd(element);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [blocksEditable, mobileBrowseEnabled, readOnly, standalone?.focusRequest?.blockId, standalone?.focusRequest?.nonce]);
 
   const effectiveCanUndo = useCallback(
     () => (standaloneRef.current ? standaloneUndoRef.current.length > 0 : canUndo()),
@@ -944,7 +973,7 @@ export function DocumentEditor({
       savedCaretRef.current = null;
       savedFormatRef.current = null;
       setSelectedToken(null);
-      const root = embed ? mountDocRef.current : articleRef.current;
+      const root = (embed || standaloneRef.current || subtreeRef.current) ? mountDocRef.current : articleRef.current;
       const active = document.activeElement;
       if (active instanceof HTMLElement && root?.contains(active)) active.blur();
       window.getSelection()?.removeAllRanges();
@@ -1255,25 +1284,28 @@ export function DocumentEditor({
     if (readOnly) return;
     if (standaloneRef.current) {
       if (subOverlayOpenRef.current || equationEditRef.current) return;
-      if (standaloneRef.current.onBlurOutside) {
-        requestAnimationFrame(() => {
-          if (subOverlayOpenRef.current || equationEditRef.current) return;
-          const active = document.activeElement;
-          const root = mountDocRef.current;
-          if (active instanceof Element && (
-            root?.contains(active)
-            || active.closest(".popover, .pop, .overlay, .format-bar, .menu, .slash, .mobile-edit-bar, .bottom-sheet, .memo-entry__actions, .memo-inline-edit__foot, .memo-recorder")
-          )) return;
-          standaloneRef.current?.onBlurOutside?.();
-        });
-      }
+      requestAnimationFrame(() => {
+        if (subOverlayOpenRef.current || equationEditRef.current) return;
+        const active = document.activeElement;
+        const root = mountDocRef.current;
+        if (active instanceof Element && (
+          root?.contains(active)
+          || active.closest(".popover, .pop, .overlay, .format-bar, .menu, .slash, .mobile-edit-bar, .bottom-sheet, .topbar--mobile, .memo-entry__actions, .memo-inline-edit__foot, .memo-composer__foot, .memo-suggest-pop, .memo-recorder")
+        )) return;
+        if (mobile) {
+          setEditingMode(null);
+          setFocusedBlockId(null);
+          clearEditSurface(surfaceId);
+        }
+        standaloneRef.current?.onBlurOutside?.();
+      });
       return;
     }
     if (!mobile) return;
     requestAnimationFrame(() => {
       if (subOverlayOpenRef.current) return;
       const active = document.activeElement;
-      const root = embed ? mountDocRef.current : articleRef.current;
+      const root = (embed || standaloneRef.current || subtreeRef.current) ? mountDocRef.current : articleRef.current;
       if (active instanceof Element && (root?.contains(active) || active.closest(".mobile-edit-bar, .bottom-sheet, .topbar--mobile, .side-peek__head--mobile"))) return;
       setEditingMode(null);
       setFocusedBlockId(null);
@@ -3715,7 +3747,14 @@ export function DocumentEditor({
       className={`blocks${readOnly ? " is-read-only" : ""}`}
       onPointerDown={(event) => {
         lastPointerTypeRef.current = event.pointerType;
-        hadSelectionOnPointerDownRef.current = window.getSelection()?.isCollapsed === false;
+        const sel = window.getSelection();
+        const root = blocksRef.current;
+        hadSelectionOnPointerDownRef.current = Boolean(
+          sel && !sel.isCollapsed && root && (
+            (sel.anchorNode && root.contains(sel.anchorNode))
+            || (sel.focusNode && root.contains(sel.focusNode))
+          ),
+        );
         beginBlockMove(event);
         beginPointerSelection(event);
       }}
@@ -3746,12 +3785,28 @@ export function DocumentEditor({
         // at the tapped position inside the user gesture so the keyboard opens.
         if (mobileBrowseEnabled && editingMode !== "block" && !event.defaultPrevented) {
           const sel = window.getSelection();
-          if (!hadSelectionOnPointerDownRef.current && (!sel || sel.isCollapsed)) {
+          const selInRoot = Boolean(
+            sel && !sel.isCollapsed && blocksRef.current && (
+              (sel.anchorNode && blocksRef.current.contains(sel.anchorNode))
+              || (sel.focusNode && blocksRef.current.contains(sel.focusNode))
+            ),
+          );
+          if (!hadSelectionOnPointerDownRef.current && !selInRoot) {
             const target = event.target as HTMLElement | null;
             if (target && !target.closest("button, a, .mention[data-mention], .stbl, .block__code-bar, .block__media")) {
-              const editable = target.closest<HTMLElement>(".block__editable");
-              const row = editable?.closest<HTMLElement>("[data-block-id]");
-              const blockId = row?.dataset.blockId;
+              let editable = target.closest<HTMLElement>(".block__editable");
+              let row = editable?.closest<HTMLElement>("[data-block-id]") ?? null;
+              let blockId = row?.dataset.blockId;
+              // Tapping the empty lower padding inside a compact standalone composer
+              // (e.g. Memo composer min-height) activates its last text block smoothly.
+              if ((!editable || !blockId) && standalone && target === blocksRef.current) {
+                const last = orderedBlocks(latestTree.current).at(-1);
+                if (last) {
+                  editable = editableWithin(blocksRef.current, last.id);
+                  row = editable?.closest<HTMLElement>("[data-block-id]") ?? null;
+                  blockId = row?.dataset.blockId;
+                }
+              }
               if (editable && row && blockId && row.closest(".blocks") === blocksRef.current) {
                 const point = blocksRef.current ? caretPointFromViewport(blocksRef.current, event.clientX, event.clientY) : null;
                 flushSync(() => {
@@ -3776,6 +3831,14 @@ export function DocumentEditor({
                 if (blk) setCaretMarks(marksAtBlockCaret(blk, editable));
               }
             }
+          }
+          hadSelectionOnPointerDownRef.current = false;
+        } else if (!mobileBrowseEnabled && standalone && !readOnly && !event.defaultPrevented && event.target === blocksRef.current) {
+          const sel = window.getSelection();
+          if (!hadSelectionOnPointerDownRef.current && (!sel || sel.isCollapsed)) {
+            const last = orderedBlocks(latestTree.current).at(-1);
+            const editable = last ? editableWithin(blocksRef.current, last.id) : null;
+            if (editable) focusAtEnd(editable);
           }
           hadSelectionOnPointerDownRef.current = false;
         }

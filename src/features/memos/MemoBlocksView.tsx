@@ -41,17 +41,26 @@ function renderTaggedText(
     if (match.index > cursor) out.push(text.slice(cursor, match.index));
     if (prefix) out.push(prefix);
     out.push(
-      <button
+      <span
         key={`tag-${keyIdx++}`}
-        type="button"
+        role="button"
+        tabIndex={0}
         className={`memo-tag-chip memo-tag-chip--${tagTone(tag)}`}
         onClick={(event) => {
+          if (window.getSelection()?.toString()) return;
           event.stopPropagation();
           onToggleTag?.(tag);
         }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            event.stopPropagation();
+            onToggleTag?.(tag);
+          }
+        }}
       >
         #{tag}
-      </button>,
+      </span>,
     );
     cursor = match.index + match[0].length;
   }
@@ -77,17 +86,26 @@ function renderInlineRun(
       const target = options.pages[targetPageId];
       const title = target ? (pageName(target) || "Untitled") : "未找到页面";
       return (
-        <button
+        <span
           key={key}
-          type="button"
+          role="button"
+          tabIndex={0}
           className="memo-mention-chip"
           onClick={(event) => {
+            if (window.getSelection()?.toString()) return;
             event.stopPropagation();
             options.onFollowLink?.(targetPageId, event.metaKey || event.ctrlKey);
           }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              event.stopPropagation();
+              options.onFollowLink?.(targetPageId, event.metaKey || event.ctrlKey);
+            }
+          }}
         >
           {title}
-        </button>
+        </span>
       );
     }
     if (run.mention.kind === "date") {
@@ -325,7 +343,7 @@ function MemoBlockNode({
     <div
       className={`block block--${block.kind} ${block.kind === "todo" && block.checked ? "is-checked" : ""}`}
       data-color={block.color}
-      style={{ ["--depth" as string]: depth }}
+      style={{ ["--block-depth" as string]: depth }}
     >
       <div className="block__content">
         {block.kind === "todo" ? (
@@ -399,7 +417,7 @@ export function MemoBlocksView({
   const roots = orderedBlocks(tree, null);
   let numbered = 0;
   return (
-    <div className={`blocks memo-blocks-view ${compact ? "memo-blocks-view--compact" : ""}`}>
+    <div className={`blocks is-read-only memo-blocks-view ${compact ? "memo-blocks-view--compact" : ""}`}>
       {roots.map((block) => {
         if (block.kind === "numbered") numbered += 1;
         else numbered = 0;
