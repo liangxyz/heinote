@@ -450,6 +450,10 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
   const [composerTree, setComposerTree] = useState<BlockTree>(() => freshBlankTree());
   const composerTreeRef = useRef(composerTree);
   composerTreeRef.current = composerTree;
+  const handleComposerTreeChange = useCallback((nextTree: BlockTree) => {
+    composerTreeRef.current = nextTree;
+    setComposerTree(nextTree);
+  }, []);
   const [composerFocusRequest, setComposerFocusRequest] = useState<{ nonce: number; blockId?: string } | undefined>(undefined);
   const [composerShake, setComposerShake] = useState(false);
   const [offlineShareHint, setOfflineShareHint] = useState<{ title: string } | null>(null);
@@ -742,12 +746,26 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
           delete next[tempId];
           return next;
         });
-        setMemos((prev) => prev.map((item) => (item.id === tempId ? {
-          ...created,
-          // Keep any local comments or edits that started before POST returned.
-          comments: item.comments.length ? item.comments.map((c) => ({ ...c, parentId: created.id })) : created.comments,
-          commentCount: Math.max(created.commentCount, item.commentCount),
-        } : item)));
+        setMemos((prev) => prev.map((item) => {
+          if (item.id !== tempId) return item;
+          const keptLocalEdit = item.blockTree !== optimistic.blockTree;
+          return {
+            ...created,
+            ...(keptLocalEdit ? {
+              blockTree: item.blockTree,
+              text: item.text,
+              markdown: item.markdown,
+              summary: item.summary,
+              tags: item.tags,
+              attachments: item.attachments,
+              mentions: item.mentions,
+            } : {}),
+            pinned: item.pinned || created.pinned,
+            // Keep any local comments or edits that started before POST returned.
+            comments: item.comments.length ? item.comments.map((c) => ({ ...c, parentId: created.id })) : created.comments,
+            commentCount: Math.max(created.commentCount, item.commentCount),
+          };
+        }));
         setEditingMemo((curr) => (curr && curr.memo.id === tempId ? { ...curr, memo: { ...created, blockTree: curr.memo.blockTree } } : curr));
         setExpandedComments((prev) => (prev[tempId] ? { ...prev, [created.id]: true } : prev));
         setExpandedLong((prev) => (prev[tempId] ? { ...prev, [created.id]: true } : prev));
@@ -792,10 +810,12 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
     const optimistic = buildOptimisticMemo(tempId, latest, allPagesRef.current, nowIso);
 
     // 0ms optimistic UI: clear composer & insert card into the feed immediately.
+    const keepFocus = !mobile && Boolean(composerWrapRef.current?.contains(document.activeElement));
     const blank = freshBlankTree();
     composerTreeRef.current = blank;
     setComposerTree(blank);
     setComposerEpoch((epoch) => epoch + 1);
+    if (keepFocus) focusComposerBlock();
     setOfflineShareHint(null);
     setTagPickerOpen(false);
     setMentionPickerOpen(false);
@@ -818,7 +838,7 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
     }
 
     persistOptimisticMemo(tempId, latest, optimistic);
-  }, [debouncedQuery, flashCard, memoQuickFilter, memoTagFilter, persistOptimisticMemo, toast]);
+  }, [debouncedQuery, flashCard, focusComposerBlock, memoQuickFilter, memoTagFilter, mobile, persistOptimisticMemo, toast]);
 
   const retryFailedMemo = useCallback((tempId: string) => {
     const failed = failedMemos[tempId];
@@ -1441,7 +1461,7 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
               standalone={{
                 compact: true,
                 focusRequest: composerFocusRequest,
-                onTreeChange: setComposerTree,
+                onTreeChange: handleComposerTreeChange,
                 onShortcut: handleComposerShortcut,
                 onFollowLink: handleFollowLink,
               }}
@@ -1781,7 +1801,12 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
                             compact: true,
                             autoFocus: true,
                             onTreeChange: (nextTree) => {
-                              setEditingMemo((prev) => (prev && prev.memo.id === memo.id ? { ...prev, tree: nextTree } : prev));
+                              setEditingMemo((prev) => {
+                                if (!prev || prev.sessionKey !== memoClientKey) return prev;
+                                const updated = { ...prev, tree: nextTree };
+                                editingMemoRef.current = updated;
+                                return updated;
+                              });
                             },
                             onBlurOutside: () => {
                               if (activeRecorder?.kind === "edit-memo" && activeRecorder.memoId === memo.id) return;
@@ -1956,7 +1981,12 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
                                       compact: true,
                                       autoFocus: true,
                                       onTreeChange: (nextTree) => {
-                                        setEditingComment((prev) => (prev && prev.comment.id === comment.id ? { ...prev, tree: nextTree } : prev));
+                                        setEditingComment((prev) => {
+                                          if (!prev || prev.sessionKey !== commentClientKey) return prev;
+                                          const updated = { ...prev, tree: nextTree };
+                                          editingCommentRef.current = updated;
+                                          return updated;
+                                        });
                                       },
                                       onBlurOutside: () => {
                                         if (activeRecorder?.kind === "edit-comment" && activeRecorder.commentId === comment.id) return;

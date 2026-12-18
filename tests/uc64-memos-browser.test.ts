@@ -287,8 +287,19 @@ test("UC-64 desktop: optimistic send lands immediately under slow network, skips
   await expect(page.locator(".memo-entry").first()).toContainText("极速乐观发送第一条");
   expect(completedPosts).toBe(0);
 
-  // 2) Composer is cleared immediately, allowing a second send while the first POST is still in flight.
-  await page.locator('.memo-composer .block__editable[contenteditable="true"]').first().click();
+  // Flash highlight uses a soft background tint only — never a left vertical accent bar.
+  const flashStyles = await page.locator(".memo-entry").first().evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { boxShadow: cs.boxShadow, borderLeftWidth: cs.borderLeftWidth };
+  });
+  expect(flashStyles.boxShadow).toBe("none");
+  expect(flashStyles.borderLeftWidth).toBe("0px");
+
+  // 2) Composer clears and keeps focus immediately, allowing a second send without re-clicking while POST #1 is in flight.
+  await expect.poll(
+    () => page.evaluate(() => Boolean(document.activeElement?.closest(".memo-composer"))),
+    { timeout: 500 },
+  ).toBe(true);
   await page.keyboard.type("连续发送第二条");
   await sendBtn.click();
   await expect(page.locator(".memo-entry")).toHaveCount(2, { timeout: 400 });

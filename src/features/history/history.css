@@ -311,7 +311,8 @@
 .snapshot-note {
   margin: 24px 0 0;
   padding: 10px 14px;
-  border-left: 2px solid var(--accent);
+  border-radius: var(--r-md);
+  background: var(--fill);
   color: var(--ink-3);
   font-size: 13px;
   line-height: 1.6;

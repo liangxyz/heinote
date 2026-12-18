@@ -218,25 +218,13 @@
   outline-offset: -2px;
 }
 
-/* Active item combines weight, ink contrast, subtle background, and a left
-   indicator bar so active state never relies on colour alone. */
+/* Active item combines weight, ink contrast, and a soft fill wash without a
+   left vertical stripe. */
 .page-outline__item.is-active,
 .page-outline__item[aria-current="location"] {
-  background: var(--fill);
+  background: var(--fill-active);
   color: var(--ink);
   font-weight: 560;
-}
-
-.page-outline__item.is-active::before,
-.page-outline__item[aria-current="location"]::before {
-  content: "";
-  position: absolute;
-  top: 6px;
-  bottom: 6px;
-  left: 3px;
-  width: 2px;
-  border-radius: 999px;
-  background: var(--blue);
 }
 
 .page-outline__item-label {

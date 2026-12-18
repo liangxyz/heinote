@@ -500,16 +500,16 @@
   animation: none;
 }
 
-/* The flash over where a picked edit landed — the person's colour is the
-   accent, as a remote caret's is. */
+/* The flash over where a picked edit or new memo landed — soft tint wash only,
+   never a left accent bar. */
 .history-flash {
   animation: history-flash 1.6s var(--e-out);
 }
 
 @keyframes history-flash {
-  0% { background: var(--blue-tint); box-shadow: inset 3px 0 0 var(--accent, #4f7cff); }
-  70% { background: var(--blue-tint); box-shadow: inset 3px 0 0 var(--accent, #4f7cff); }
-  100% { background: transparent; box-shadow: inset 0 0 0 transparent; }
+  0% { background: var(--blue-tint); }
+  70% { background: var(--blue-tint); }
+  100% { background: transparent; }
 }
 
 /* An older version, or a page you can only read, says so above the title and

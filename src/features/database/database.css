@@ -718,14 +718,26 @@ button.db__th:hover,
   box-shadow: inset 0 -2px 0 var(--blue);
 }
 
-.board__card.is-rdrop-before,
-.db-card.is-rdrop-before {
-  box-shadow: inset 2px 0 0 var(--blue), var(--shadow-card);
+.board__card.is-rdrop-before {
+  background: var(--blue-tint);
+  transform: translateY(3px);
 }
 
-.board__card.is-rdrop-after,
+.board__card.is-rdrop-after {
+  background: var(--blue-tint);
+  transform: translateY(-3px);
+}
+
+.db-card.is-rdrop-before {
+  background: var(--blue-tint);
+  box-shadow: var(--shadow-card-hover);
+  transform: translateX(3px);
+}
+
 .db-card.is-rdrop-after {
-  box-shadow: inset -2px 0 0 var(--blue), var(--shadow-card);
+  background: var(--blue-tint);
+  box-shadow: var(--shadow-card-hover);
+  transform: translateX(-3px);
 }
 
 .db__open {
@@ -3041,7 +3053,7 @@ button.db__th:hover,
   background: var(--paper);
   box-shadow: var(--shadow-card);
   text-align: left;
-  transition: box-shadow var(--t-fast) var(--e-out);
+  transition: box-shadow var(--t-fast) var(--e-out), background var(--t-fast) var(--e-out), transform var(--t-fast) var(--e-out);
 }
 
 .db-card:hover,
