@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { startServer } from "../server/index.ts";
 
@@ -86,7 +87,7 @@ async function fixture(t: TestContext) {
   const reader = (await makeToken(owner, "read")).token;
   const agent = new Agent(browser(), writer);
   const readAgent = new Agent(browser(), reader);
-  return { browser, owner, agent, readAgent };
+  return { browser, owner, agent, readAgent, directory };
 }
 
 // AC-02: ranking mirrors quick-find — title prefix, title contains, body hit.
@@ -372,4 +373,97 @@ test("UC-63: excludes shelved subtrees and archived knowledge bases by default a
     },
   });
   assert.equal(deniedShelve.status, 403);
+});
+
+// Incremental index edge cases: renamed mention targets propagate to referencing
+// blocks, chat messages, and todo links with no stale hits or misses.
+test("search index: refreshes referencing blocks, chat and todos when target page is renamed", async (t) => {
+  const { agent } = await fixture(t);
+  const parent = await agent.makePage({ title: "目录容器", text: "" });
+  const target = await agent.makePage({ title: "旧目标代号Alpha", text: "目标正文。", parentId: parent.id });
+  const chatHost = await agent.makePage({ title: "讨论宿主页", text: "普通说明。" });
+  ok(await agent.request(`/pages/${chatHost.id}/messages`, {
+    method: "POST",
+    body: { body: `请参考 [[page:${target.id}]] 的最新结论` },
+  }), 201);
+  const todo = ok(await agent.request("/todos", {
+    method: "POST",
+    body: { title: "核对文档", linkedPageIds: [target.id] },
+  }), 201);
+  const todoId = todo.todo?.id ?? todo.id;
+
+  // Prime index on old title: target, parent (child link block), chatHost, and todo all match.
+  const before = ok(await agent.search("q=旧目标代号Alpha"));
+  const beforeIds = new Set(before.hits.map((h: Json) => h.id));
+  assert.ok(beforeIds.has(target.id));
+  assert.ok(beforeIds.has(parent.id));
+  assert.ok(beforeIds.has(chatHost.id));
+  assert.ok(beforeIds.has(todoId));
+
+  // Rename target page via HTTP API.
+  ok(await agent.request(`/pages/${target.id}`, {
+    method: "PATCH",
+    body: { title: "新目标代号Beta", baseRevision: target.revision },
+  }));
+
+  // Old title must produce zero stale hits; new title must hit all four immediately.
+  const stale = ok(await agent.search("q=旧目标代号Alpha"));
+  assert.equal(stale.total, 0);
+  const after = ok(await agent.search("q=新目标代号Beta"));
+  const afterIds = new Set(after.hits.map((h: Json) => h.id));
+  assert.ok(afterIds.has(target.id));
+  assert.ok(afterIds.has(parent.id));
+  assert.ok(afterIds.has(chatHost.id));
+  assert.ok(afterIds.has(todoId));
+});
+
+// Query edge cases: 1-2 char CJK, 2-emoji (UTF-16 len 4, 2 code points -> non-trigram),
+// 3-emoji (trigram), quotes/punctuation, and unnamed pages whose first line acts as title.
+test("search index: handles short CJK, surrogate emoji, quotes and unnamed pages accurately", async (t) => {
+  const { agent } = await fixture(t);
+  const special = await agent.makePage({
+    title: "特殊字符页",
+    text: '短词猫咖、双表情🚀🎉、三表情🚀🎉🔥、引号 "quoted-word" 和路径 a-b/c:d。',
+  });
+  const unnamed = await agent.makePage({ title: "", text: "无标题首行词前缀命中\n第二行正文。" });
+  const bodyOnly = await agent.makePage({ title: "普通标题页", text: "正文提到无标题首行词。" });
+
+  for (const q of ["猫咖", "🚀🎉", "🚀🎉🔥", '"quoted-word"', "a-b/c:d"]) {
+    const res = ok(await agent.search(`q=${encodeURIComponent(q)}`));
+    assert.deepEqual(res.hits.map((h: Json) => h.id), [special.id], `expected hit for ${q}`);
+  }
+
+  // Unnamed page whose first line starts with query ranks ahead of body-only match.
+  const unnamedRes = ok(await agent.search(`q=${encodeURIComponent("无标题首行词")}`));
+  assert.deepEqual(unnamedRes.hits.map((h: Json) => h.id), [unnamed.id, bodyOnly.id]);
+  assert.equal(unnamedRes.hits[0].blockId, undefined);
+  assert.ok(typeof unnamedRes.hits[1].blockId === "string" && unnamedRes.hits[1].blockId.length > 0);
+});
+
+// Self-healing: cold rebuild when derived index tables are empty or after `pruned_before` advances.
+test("search index: self-heals on cold index and after record_changes compaction", async (t) => {
+  const { agent, directory } = await fixture(t);
+  const first = await agent.makePage({ title: "冷建恢复页", text: "第一批索引内容。" });
+  assert.equal(ok(await agent.search("q=第一批索引")).total, 1);
+
+  // Wipe derived search tables to simulate upgrading an existing database.
+  const db = new DatabaseSync(join(directory, "notes.sqlite"));
+  try {
+    db.exec("DELETE FROM search_meta; DELETE FROM search_cursors; DELETE FROM search_pages; DELETE FROM search_blocks;");
+  } finally {
+    db.close();
+  }
+  const rebuilt = ok(await agent.search("q=第一批索引"));
+  assert.deepEqual(rebuilt.hits.map((h: Json) => h.id), [first.id]);
+
+  // Simulate maintenance advancing `pruned_before` past `search_cursors`.
+  const db2 = new DatabaseSync(join(directory, "notes.sqlite"));
+  try {
+    db2.exec("UPDATE record_seq SET pruned_before = seq + 5 WHERE collection IN ('pages', 'blocks')");
+  } finally {
+    db2.close();
+  }
+  const second = await agent.makePage({ title: "压缩后新增页", text: "压缩后仍可检索内容。" });
+  const afterPrune = ok(await agent.search("q=压缩后仍可检索"));
+  assert.deepEqual(afterPrune.hits.map((h: Json) => h.id), [second.id]);
 });

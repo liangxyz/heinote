@@ -263,16 +263,6 @@ function attachmentsFromTree(tree: BlockTree): StoredFile[] {
   return files;
 }
 
-function pageMentionsFromTree(tree: BlockTree): Set<string> {
-  const ids = new Set<string>();
-  for (const block of blocksInOrder(tree)) {
-    for (const run of block.content) {
-      if (run.mention?.kind === "page") ids.add(run.mention.page_id);
-    }
-  }
-  return ids;
-}
-
 function plainTextOfTodoTree(tree: BlockTree, titleOf: (pageId: string) => string): string {
   if (!hasTodoTreeContent(tree)) return "";
   const describe = readableDescriber(titleOf);
@@ -627,16 +617,6 @@ export function listPersonalTodos(store: Store, who: Actor, options: ListPersona
 
   const resolveLinked = createLinkedPageResolver(store, who);
   const titleOf = pageTitleResolver(store, who);
-  const poolIds = pool.map((row) => String(row.id));
-  const treesMap = loadBlockTreesByTodoIds(store, scope, poolIds);
-
-  if (pageIdFilter) {
-    pool = pool.filter((row) => {
-      if (normalizeLinkedPageIds(row.linked_page_ids).includes(pageIdFilter)) return true;
-      const tree = treesMap.get(String(row.id));
-      return tree ? pageMentionsFromTree(tree).has(pageIdFilter) : false;
-    });
-  }
 
   if (colorFilter) {
     pool = pool.filter((row) => {
@@ -645,21 +625,48 @@ export function listPersonalTodos(store: Store, who: Actor, options: ListPersona
     });
   }
 
-  if (q) {
+  if (pageIdFilter) {
+    const mentioningIds = store.searchIndex.findPageIdsMentioning(scope, pageIdFilter);
     pool = pool.filter((row) => {
-      const rowId = String(row.id);
-      if (fold(titleOfRow(row)).includes(q)) return true;
-      const tree = treesMap.get(rowId) ?? { by_id: {} };
-      const note = plainTextOfTodoTree(tree, titleOf);
-      if (note && fold(note).includes(q)) return true;
-      const attachments = attachmentsFromTree(tree);
-      if (attachments.some((file) => fold(file.name).includes(q))) return true;
-      const refs = resolveLinked(normalizeLinkedPageIds(row.linked_page_ids));
-      return refs.some((ref) => fold(ref.title).includes(q));
+      if (normalizeLinkedPageIds(row.linked_page_ids).includes(pageIdFilter)) return true;
+      return mentioningIds.has(String(row.id));
     });
   }
 
+  let preloadedTrees: Map<string, BlockTree> | null = null;
+  if (q) {
+    if (!q.includes("\n")) {
+      const matchedBlockIds = store.searchIndex.findBlockMatchedPageIdsInScope(scope, q, { includeFileNames: true });
+      pool = pool.filter((row) => {
+        const rowId = String(row.id);
+        if (fold(titleOfRow(row)).includes(q)) return true;
+        if (matchedBlockIds.has(rowId)) return true;
+        const linked = normalizeLinkedPageIds(row.linked_page_ids);
+        if (linked.length) {
+          const refs = resolveLinked(linked);
+          if (refs.some((ref) => fold(ref.title).includes(q))) return true;
+        }
+        return false;
+      });
+    } else {
+      const poolIds = pool.map((row) => String(row.id));
+      preloadedTrees = loadBlockTreesByTodoIds(store, scope, poolIds);
+      pool = pool.filter((row) => {
+        const rowId = String(row.id);
+        if (fold(titleOfRow(row)).includes(q)) return true;
+        const tree = preloadedTrees!.get(rowId) ?? { by_id: {} };
+        const note = plainTextOfTodoTree(tree, titleOf);
+        if (note && fold(note).includes(q)) return true;
+        const attachments = attachmentsFromTree(tree);
+        if (attachments.some((file) => fold(file.name).includes(q))) return true;
+        const refs = resolveLinked(normalizeLinkedPageIds(row.linked_page_ids));
+        return refs.some((ref) => fold(ref.title).includes(q));
+      });
+    }
+  }
+
   const sliced = pool.slice(0, limit);
+  const treesMap = preloadedTrees ?? loadBlockTreesByTodoIds(store, scope, sliced.map((row) => String(row.id)));
   const todos = sliced.map((row) =>
     serializeTodo(row, treesMap.get(String(row.id)) ?? { by_id: {} }, resolveLinked, titleOf),
   );

@@ -550,25 +550,42 @@ export function listPersonalMemos(store: Store, who: Actor, options: ListPersona
   const titleOf = pageTitleResolver(store, who);
   let preloadedTrees: Map<string, BlockTree> | null = null;
   if (q) {
-    const searchIds: string[] = [];
-    for (const row of pool) {
-      const rowId = String(row.id);
-      searchIds.push(rowId);
-      for (const comment of commentsByParent.get(rowId) ?? []) searchIds.push(String(comment.id));
-    }
-    preloadedTrees = loadBlockTrees(store, scope, searchIds);
-    pool = pool.filter((row) => {
-      const rowId = String(row.id);
-      const tags = Array.isArray(row.tags) ? row.tags.filter((t): t is string => typeof t === "string") : [];
-      if (tags.some((t) => t.normalize("NFKC").toLowerCase().includes(q.startsWith("#") ? q.slice(1) : q))) return true;
-      const tree = preloadedTrees!.get(rowId);
-      if (tree && plainTextOfTree(tree, titleOf).normalize("NFKC").toLowerCase().includes(q)) return true;
-      for (const comment of commentsByParent.get(rowId) ?? []) {
-        const cTree = preloadedTrees!.get(String(comment.id));
-        if (cTree && plainTextOfTree(cTree, titleOf).normalize("NFKC").toLowerCase().includes(q)) return true;
+    const qTag = q.startsWith("#") ? q.slice(1) : q;
+    if (!q.includes("\n")) {
+      // Use the incremental SQLite search index to filter matching memos and comments
+      // without loading block trees for every historical memo in the vault.
+      const matchedBlockPageIds = store.searchIndex.findBlockMatchedPageIdsInScope(scope, q);
+      pool = pool.filter((row) => {
+        const rowId = String(row.id);
+        const tags = Array.isArray(row.tags) ? row.tags.filter((t): t is string => typeof t === "string") : [];
+        if (qTag && tags.some((t) => t.normalize("NFKC").toLowerCase().includes(qTag))) return true;
+        if (matchedBlockPageIds.has(rowId)) return true;
+        for (const comment of commentsByParent.get(rowId) ?? []) {
+          if (matchedBlockPageIds.has(String(comment.id))) return true;
+        }
+        return false;
+      });
+    } else {
+      const searchIds: string[] = [];
+      for (const row of pool) {
+        const rowId = String(row.id);
+        searchIds.push(rowId);
+        for (const comment of commentsByParent.get(rowId) ?? []) searchIds.push(String(comment.id));
       }
-      return false;
-    });
+      preloadedTrees = loadBlockTrees(store, scope, searchIds);
+      pool = pool.filter((row) => {
+        const rowId = String(row.id);
+        const tags = Array.isArray(row.tags) ? row.tags.filter((t): t is string => typeof t === "string") : [];
+        if (qTag && tags.some((t) => t.normalize("NFKC").toLowerCase().includes(qTag))) return true;
+        const tree = preloadedTrees!.get(rowId);
+        if (tree && plainTextOfTree(tree, titleOf).normalize("NFKC").toLowerCase().includes(q)) return true;
+        for (const comment of commentsByParent.get(rowId) ?? []) {
+          const cTree = preloadedTrees!.get(String(comment.id));
+          if (cTree && plainTextOfTree(cTree, titleOf).normalize("NFKC").toLowerCase().includes(q)) return true;
+        }
+        return false;
+      });
+    }
   }
 
   let startIndex = 0;

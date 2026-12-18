@@ -33,6 +33,7 @@ import { APP_CONNECTIONS_DDL } from "./migrations/021-app-connections.ts";
 import { AGENT_RUNNERS_DDL } from "./migrations/022-agent-runners.ts";
 import { DELTA_DDL, DELTA_TRIGGERS } from "./record-delta.ts";
 import { rebuildScopeUsage, SCOPE_USAGE_DDL, SCOPE_USAGE_TRIGGERS } from "./scope-usage.ts";
+import { SEARCH_INDEX_DDL, SEARCH_INDEX_TRIGGERS, SearchIndex } from "./search-index.ts";
 import { documentKey, pageRevision, type PageOpCommitResult, type PageOpSubmission } from "../src/collaboration/protocol.ts";
 
 export class HttpError extends Error {
@@ -82,6 +83,7 @@ export class Store {
   readonly knowledgeBases: KnowledgeBases;
   onPageMutation?: (change: PageMutationEvent) => void;
   readonly collaboration: CollaborationStore;
+  readonly searchIndex: SearchIndex;
   readonly quotas!: Quotas;
   readonly purge!: PurgeManager;
   readonly maintenance!: MaintenanceManager;
@@ -146,6 +148,8 @@ export class Store {
       ${AGENT_RUNNERS_DDL}
       ${SCOPE_USAGE_DDL}
       ${SCOPE_USAGE_TRIGGERS}
+      ${SEARCH_INDEX_DDL}
+      ${SEARCH_INDEX_TRIGGERS}
     `);
     if (!this.one("SELECT 1 FROM scope_usage LIMIT 1") && this.one("SELECT 1 FROM records LIMIT 1")) {
       rebuildScopeUsage(this.db);
@@ -164,6 +168,7 @@ export class Store {
       this.dbEpoch = String(this.one("SELECT value FROM site_settings WHERE key='db_instance_id'")?.value ?? generated);
     }
     this.collaboration = new CollaborationStore(this);
+    this.searchIndex = new SearchIndex(this.db, () => this.inTransaction);
     this.purge = new PurgeManager(this);
     this.maintenance = new MaintenanceManager(this);
     this.purge.onDrained(() => this.maintenance.scheduleSoon());
@@ -506,7 +511,7 @@ export class Store {
       if (onlyScope && onlyScope !== spaceId) continue;
       planes.set(spaceId, this.partialPlane(spaceId, wanted));
     }
-    return new Projector().project(planes) as LoadedWorkspaceState;
+    return new Projector({ ephemeral: true }).project(planes) as LoadedWorkspaceState;
   }
   /** Projected page metadata across all visible scopes without loading bodies,
    *  versions, or timeline events. */
@@ -555,7 +560,7 @@ export class Store {
       if (!this.scopeAllowed(actor, spaceId)) continue;
       planes.set(spaceId, this.plane(spaceId));
     }
-    return new Projector().project(planes) as LoadedWorkspaceState;
+    return new Projector({ ephemeral: true }).project(planes) as LoadedWorkspaceState;
   }
   /** The raw pages record wherever the member holds it: their own plane
    *  first, then each space they belong to — the same visibility window
@@ -663,7 +668,7 @@ export class Store {
     return out;
   }
   private pageProjection(actor: Actor, pageId: string, includeVersions = true): { projected: LoadedWorkspaceState; page: LoadedNotePage; scope: string } {
-    const projected = new Projector().project(this.pagePlanes(actor, pageId, includeVersions)) as LoadedWorkspaceState;
+    const projected = new Projector({ ephemeral: true }).project(this.pagePlanes(actor, pageId, includeVersions)) as LoadedWorkspaceState;
     const page = projected.pages[pageId];
     if (!page || isPurging(projected.pages, pageId)) fail(404, "页面不存在。", "not_found");
     // The chain that decides scope: raw records are enough — the page and
@@ -1442,7 +1447,7 @@ export class Store {
     if (!planes.size) fail(404, "分享链接已失效。");
     let actual;
     try {
-      const projectedRoot = new Projector().project(planes) as LoadedWorkspaceState;
+      const projectedRoot = new Projector({ ephemeral: true }).project(planes) as LoadedWorkspaceState;
       const rootPage = projectedRoot.pages[rootPageId];
       if (!rootPage || isPurging(projectedRoot.pages, rootPageId)) fail(404, "分享链接已失效。");
       let current: Row = rootPage;
@@ -1502,7 +1507,7 @@ export class Store {
 
     const projected = subtreeIds.length === 1
       ? ({ pages: { [rootPageId]: actual.page } } as unknown as LoadedWorkspaceState)
-      : (new Projector().project(planes) as LoadedWorkspaceState);
+      : (new Projector({ ephemeral: true }).project(planes) as LoadedWorkspaceState);
     const pages: NotePage[] = [];
     for (const pageId of subtreeIds) {
       const page = projected.pages[pageId];

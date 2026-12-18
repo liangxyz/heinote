@@ -126,19 +126,17 @@ export function quickFindBuckets(
     } else if (title.includes(normalized)) {
       rank = 1;
     } else if (isLoadedPage(page)) {
-      const match = [...blocksInOrder(page.block_tree)]
+      for (const block of blocksInOrder(page.block_tree)) {
         // A table's words are its cells'.
-        .map((block) => ({
-          blockId: block.id,
-          text: block.kind === "table"
-            ? tableCells(tableGrid(block.table)).flat().map(inlinePlainText).filter(Boolean).join(" · ")
-            : inlineReadableText(block.content, readable),
-        }))
-        .find((entry) => foldSearchText(entry.text).includes(normalized));
-      if (match) {
-        rank = 2;
-        excerpt = buildSearchExcerpt(match.text, query, 90);
-        blockId = match.blockId;
+        const text = block.kind === "table"
+          ? tableCells(tableGrid(block.table)).flat().map(inlinePlainText).filter(Boolean).join(" · ")
+          : inlineReadableText(block.content, readable);
+        if (text && foldSearchText(text).includes(normalized)) {
+          rank = 2;
+          excerpt = buildSearchExcerpt(text, query, 90);
+          blockId = block.id;
+          break;
+        }
       }
     }
     if (rank === null) continue;
@@ -245,7 +243,7 @@ export function QuickFind() {
           }
         })
         .catch(() => { /* Cached text and unsaved local matches remain searchable offline. */ });
-    }, 120);
+    }, 180);
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [quickFindOpen, query, scope, activeSpaceId, searchKey]);
 

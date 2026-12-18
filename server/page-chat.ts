@@ -716,30 +716,61 @@ export function searchWorkspaceChatMessages(
     }
   }
   if (!scopes.length) return [];
-  const marks = scopes.map(() => "?").join(",");
-  const rows = store.all(
-    `SELECT id, scope, page_id, author_user_id, author_token_id, author_name, body, quote_preview, created_at
-     FROM page_messages
-     WHERE scope IN (${marks})
-     ORDER BY created_at DESC`,
-    ...scopes,
-  ) as MessageRow[];
+
+  // Use the derived chat search index to narrow candidates to only matching
+  // messages (newest first), avoiding a full scan of `page_messages`.
+  const candidates = store.searchIndex.findChatCandidates(scopes, q);
+  if (!candidates.length) return [];
+
+  // Deduplicate to newest candidate per (scope, page_id) first; if a message
+  // fails exact post-check (e.g. a renamed user display name), keep candidates
+  // in order so the next newest match for that page can still win.
+  const rowsById = new Map<string, MessageRow>();
+  const candidateIds = candidates.map((c) => c.message_id);
+  for (let i = 0; i < candidateIds.length; i += 400) {
+    const chunk = candidateIds.slice(i, i + 400);
+    const marks = chunk.map(() => "?").join(",");
+    const fetched = store.all(
+      `SELECT id, scope, page_id, author_user_id, author_token_id, author_name, body, quote_preview, created_at
+       FROM page_messages
+       WHERE id IN (${marks})`,
+      ...chunk,
+    ) as MessageRow[];
+    for (const row of fetched) rowsById.set(String(row.id), row);
+  }
+
+  const pageTitleCache = new Map<string, string | null>();
+  const resolveTitle = (scope: string, pid: string): string | null => {
+    const key = `${scope}\0${pid}`;
+    if (pageTitleCache.has(key)) return pageTitleCache.get(key) ?? null;
+    const rec = store.record(scope, "pages", pid);
+    const title = rec ? extractTitleFromRecord(rec) : null;
+    pageTitleCache.set(key, title);
+    return title;
+  };
+  const userNameCache = new Map<string, string>();
+  const resolveUser = (uid: string, fb?: string): string => {
+    let cached = userNameCache.get(uid);
+    if (cached === undefined) {
+      cached = store.userById(uid)?.displayName ?? "";
+      userNameCache.set(uid, cached);
+    }
+    return cached || fb || "用户";
+  };
 
   const matches: ChatSearchMatch[] = [];
   const bestByPage = new Set<string>();
-  for (const row of rows) {
-    const key = `${row.scope}\0${row.page_id}`;
+  for (const cand of candidates) {
+    const key = `${cand.scope}\0${cand.page_id}`;
     if (bestByPage.has(key)) continue;
+    const row = rowsById.get(cand.message_id);
+    if (!row) continue;
     const bodyText = String(row.body ?? "");
     const quoteText = String(row.quote_preview ?? "");
-    // Quick plain text without revealing internal token syntax
     const searchable = formatChatPlainText(
       bodyText,
-      (pid) => {
-        const rec = store.record(String(row.scope), "pages", pid);
-        return rec ? extractTitleFromRecord(rec) : null;
-      },
-      (uid, fb) => store.userById(uid)?.displayName || fb || "用户",
+      (pid) => resolveTitle(String(row.scope), pid),
+      resolveUser,
     );
     const hitSource = fold(searchable).includes(q)
       ? searchable
@@ -778,21 +809,53 @@ export function searchPublicChatMessages(
   if (!pageIdList.length) return [];
 
   const rows: MessageRow[] = [];
-  for (let i = 0; i < pageIdList.length; i += 400) {
-    const chunk = pageIdList.slice(i, i + 400);
-    const marks = chunk.map(() => "?").join(",");
-    rows.push(
-      ...(store.all(
-        `SELECT id, scope, page_id, author_user_id, author_token_id, author_name, body, quote_preview, created_at
-         FROM page_messages
-         WHERE scope=? AND page_id IN (${marks})
-         ORDER BY created_at DESC`,
-        published.scope,
-        ...chunk,
-      ) as MessageRow[]),
-    );
+  // Redacted private page mentions turn into literal "[私密页面]" on public read;
+  // only fall back to scanning share messages when the query could match that placeholder.
+  const mayMatchRedactedLabel = "私密页面".includes(q);
+  if (!mayMatchRedactedLabel) {
+    const candidateIds = store.searchIndex
+      .findChatCandidates([published.scope], q)
+      .filter((c) => allowedIds.has(c.page_id))
+      .map((c) => c.message_id);
+    for (let i = 0; i < candidateIds.length; i += 400) {
+      const chunk = candidateIds.slice(i, i + 400);
+      const marks = chunk.map(() => "?").join(",");
+      rows.push(
+        ...(store.all(
+          `SELECT id, scope, page_id, author_user_id, author_token_id, author_name, body, quote_preview, created_at
+           FROM page_messages
+           WHERE id IN (${marks})`,
+          ...chunk,
+        ) as MessageRow[]),
+      );
+    }
+  } else {
+    for (let i = 0; i < pageIdList.length; i += 400) {
+      const chunk = pageIdList.slice(i, i + 400);
+      const marks = chunk.map(() => "?").join(",");
+      rows.push(
+        ...(store.all(
+          `SELECT id, scope, page_id, author_user_id, author_token_id, author_name, body, quote_preview, created_at
+           FROM page_messages
+           WHERE scope=? AND page_id IN (${marks})
+           ORDER BY created_at DESC`,
+          published.scope,
+          ...chunk,
+        ) as MessageRow[]),
+      );
+    }
   }
   rows.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+
+  const userNameCache = new Map<string, string>();
+  const resolveUser = (uid: string, fb?: string): string => {
+    let cached = userNameCache.get(uid);
+    if (cached === undefined) {
+      cached = store.userById(uid)?.displayName ?? "";
+      userNameCache.set(uid, cached);
+    }
+    return cached || fb || "用户";
+  };
 
   const results: Array<{ pageId: string; messageId: string; authorName: string; excerpt: string; createdAt: string }> = [];
   const seenPages = new Set<string>();
@@ -806,7 +869,7 @@ export function searchPublicChatMessages(
         const p = allowedPages.get(refId);
         return p ? (pageName(p) || "Untitled") : null;
       },
-      (uid, fb) => store.userById(uid)?.displayName || fb || "用户",
+      resolveUser,
     );
     const quoteText = String(row.quote_preview ?? "");
     const hitText = fold(plain).includes(q) ? plain : (quoteText && fold(quoteText).includes(q) ? quoteText : "");

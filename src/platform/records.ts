@@ -338,6 +338,7 @@ interface Built<T> {
 export class Projector {
   /** Which plane each projected page's content lives in — for lazy loads. */
   readonly pagePlanes = new Map<string, string>();
+  private readonly ephemeral: boolean;
   private readonly blocks = new Map<string, Built<Block>>();
   private readonly pages = new Map<string, Built<Omit<NotePage, "block_tree">>>();
   private readonly trees = new Map<string, { blocks: Block[]; fields: Omit<NotePage, "block_tree">; page: NotePage }>();
@@ -346,7 +347,12 @@ export class Projector {
   private preferences: { value: unknown; built: WorkspacePreferences } | null = null;
   private roots: { value: unknown; built: string[] } | null = null;
 
+  constructor(options: { ephemeral?: boolean } = {}) {
+    this.ephemeral = Boolean(options.ephemeral);
+  }
+
   private reuse<T>(cache: Map<string, Built<T>>, key: string, value: unknown, build: () => T | undefined): T | undefined {
+    if (this.ephemeral) return build();
     const held = cache.get(key);
     if (held && held.value === value) return held.built;
     const built = build();
@@ -453,6 +459,10 @@ export class Projector {
       // content is here even when the pull arrived indirectly.
       const isLoaded = loaded === undefined || loaded.get(plane)?.has(id) === true || (loaded !== undefined && blocks.length > 0);
       if (loaded !== undefined && !isLoaded) {
+        if (this.ephemeral) {
+          pages[id] = { ...fields } as NotePage;
+          continue;
+        }
         const held = this.trees.get(id);
         const sameFields = held && (held.fields === fields || json(held.fields) === json(fields));
         const page = held && sameFields && held.page.block_tree === undefined
@@ -466,8 +476,15 @@ export class Projector {
       // A page with no paragraph yet shows one to write in (empty canvases remain empty).
       if (!blocks.length && fields.kind !== "canvas") {
         let blank = this.blankBlocks.get(id);
-        if (!blank) this.blankBlocks.set(id, blank = createBlock(`block_${id}_root`));
+        if (!blank) {
+          blank = createBlock(`block_${id}_root`);
+          if (!this.ephemeral) this.blankBlocks.set(id, blank);
+        }
         blocks.push(blank);
+      }
+      if (this.ephemeral) {
+        pages[id] = { ...fields, block_tree: { by_id: Object.fromEntries(blocks.map((block) => [block.id, block])) } } as NotePage;
+        continue;
       }
       const held = this.trees.get(id);
       const sameBlocks = held && held.blocks.length === blocks.length && held.blocks.every((block, index) => block === blocks[index]);
@@ -479,11 +496,18 @@ export class Projector {
       pages[id] = page;
       kept.add(id);
     }
-    for (const id of this.trees.keys()) if (!kept.has(id)) this.trees.delete(id);
+    if (!this.ephemeral) {
+      for (const id of this.trees.keys()) if (!kept.has(id)) this.trees.delete(id);
+    }
 
     const versions: WorkspaceState["versions"] = {};
     for (const [id, { plane }] of chosen) {
       for (const [versionId, parts] of partsByPage.get(plane)?.get(id) ?? []) {
+        if (this.ephemeral) {
+          const version = versionOfParts(parts);
+          if (version) (versions[id] ??= {})[version.id] = version;
+          continue;
+        }
         const cacheKey = `${plane}|${id}|${versionId}`;
         const held = this.versions.get(cacheKey);
         const values = parts.map(([, value]) => value);
