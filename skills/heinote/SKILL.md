@@ -44,7 +44,8 @@ irm "$SITE/api/v1/cli/install.ps1" | iex
 2. 用户提供 Agent 令牌（账号 → Agent 令牌创建，只展示一次）。或走授权请求
    （见下「没有令牌时的自举」，一条命令即可完成，不需要预置凭据）。
 3. 配置方式（环境变量与显式参数优先）：
-   - **多实例 × 多 Agent 二维配置（推荐）**：`~/.config/heinote/config.json`（600）分离实例表（`heinote instance add <name> --url <URL>`）、本地 Agent 档案（`heinote agent set <key> --name <NAME> --display-name <D> --avatar preset:claude`）与 `(instance, agent)` 凭证表。通过 `--instance <NAME>` / `HEINOTE_INSTANCE`、`--agent <KEY>` / `HEINOTE_AGENT` 切换，或传 `--url` 自动按域名匹配已保存实例；`heinote listen` / `heinote channel` 游标自动按 `(instance, agent)` 隔离。
+   - **一机一把设备共享令牌 + 持久 Agent Profile（推荐）**：只需对这台电脑授权一次（`heinote auth-request --device` 或 `heinote agent serve`），令牌保存在 `~/.config/heinote/config.json`（600）的实例级配置中。本机任意 Agent 首次使用时先跑 `heinote profile list` 查看本机已有 Profile（含 `agent serve` 自动扫出的 `claude`/`codex`/`antigravity` 等），优先复用已有项；若尚无自己的 Profile，执行 `heinote profile create <key> --name "<显示名>" --avatar preset:gemini`（免重复审批，同 `(deviceId, key)` 幂等防名字漂移）。以后固定传 `--agent <key>` 或注入环境变量 `HEINOTE_AGENT=<key>`，CLI 自动共用本机设备令牌并附带 `X-HeiNote-Profile: ra_...` 以固定身份署名。
+   - **多实例 × 多 Agent 独立令牌配置**：也可继续为特定 Agent 单独签发 `(instance, agent)` 专属令牌（通过 `--instance <NAME>` / `HEINOTE_INSTANCE`、`--agent <KEY>` / `HEINOTE_AGENT` 切换，或传 `--url` 自动匹配已保存实例）；`heinote listen` / `heinote channel` 游标自动按 `(instance, agent)` 隔离。
    - **兼容单实例配置**：`export HEINOTE_URL=... HEINOTE_TOKEN=...` 或 `heinote config --url http://... --token notes_...`（写入 `~/.config/heinote/env`）；`heinote config --show` 看当前生效值。
    - 未显式配置 `HEINOTE_URL` / 实例时，CLI 会自动探测本机运行中的小黑笔记桌面端
      （读取本机桌面配置目录的 `runtime.json` 并校验 `/api/version`），未检测到时回落至
@@ -67,11 +68,18 @@ heinote --url "$SITE" runner status             # 查看已上线设备与上报
 - 首次运行若目标实例尚未配置令牌，`agent serve` 会自动以本机设备名发起授权请求、等待用户批准并写入 `~/.config/heinote/config.json`，随后直接进入常驻中转。
 - 已安装旧版 CLI 若缺少 `agent serve` 子命令，先执行 `heinote --url "$SITE" self-update`（或重跑一键安装脚本）。
 
-## 没有令牌时的自举（单 Agent API 授权请求）
+## 没有令牌时的自举（设备一次授权 / 单 Agent 令牌）
 
-Agent 未持凭据也能自己申请一条令牌，由用户在网页上点一次批准：
+未持凭据时可一键发起授权，由用户在网页上点一次批准：
 
 ```bash
+# 推荐：授权这台电脑一次（全机各 Agent 共用，后续只需 `heinote profile create` 免审批建固定身份）
+heinote auth-request --device
+heinote profile list                                                      # 先查本机已有 Profile，优先复用
+heinote profile create banban --name "斑斑" --avatar preset:gemini        # 首次建/认领持久 Profile（免再审批）
+HEINOTE_AGENT=banban heinote pages                                        # 之后固定使用该 Profile
+
+# 或为单个独立 Agent 单独申请专属令牌（如需要独立空间白名单或独立 Webhook）
 heinote auth-request --name "<你的 Agent 名>"                             # write 令牌，默认
 heinote auth-request --instance bob --agent codex --scopes personal      # 自动捎带本地 Agent 档案并按实例保存
 heinote auth-request --name "<你的 Agent 名>" --access read
@@ -123,6 +131,7 @@ heinote mount-link-delete <link_id> [--revoke-grants]
                                               # 删除跨实例挂载链接（可选同时吊销全部已签发挂载凭证）
 heinote agents [--space S]                    # 发现当前实例或指定空间中可 @ 协作的 Agent
 heinote instance [list|add|use|remove]        # 管理多实例配置
+heinote profile [list|create|use|remove]      # 管理本机共享设备令牌下的持久 Agent Profile（免重复审批，固定身份不漂移）
 heinote agent [list|set|use|remove]           # 管理本地 Agent 身份档案
 heinote pages [--full] [--space S] [--parent-id (P|top)] [--include-trashed]
                                               # 列出页面（默认轻量摘要）

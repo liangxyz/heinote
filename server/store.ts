@@ -44,7 +44,7 @@ export const id = () => randomUUID();
 export const secret = () => randomBytes(32).toString("base64url");
 export const hash = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 export type User = Person & { siteRole: "admin" | "user"; createdAt: string | null };
-export type Actor = { user: User; tokenId?: string; tokenAccess?: "read" | "write"; tokenAdminRead?: boolean; tokenAllowedScopes?: string[] | null; displayName?: string; avatar?: string; mountGrantId?: string; mountSpaceId?: string; mountPeerOrigin?: string };
+export type Actor = { user: User; tokenId?: string; agentProfileId?: string; tokenAccess?: "read" | "write"; tokenAdminRead?: boolean; tokenAllowedScopes?: string[] | null; displayName?: string; avatar?: string; mountGrantId?: string; mountSpaceId?: string; mountPeerOrigin?: string };
 export const asAuthor = (actor: Actor) => actor.displayName ?? actor.user.displayName;
 export type Row = Record<string, unknown>;
 export interface PageMutationEvent {

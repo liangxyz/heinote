@@ -10,11 +10,14 @@ Agent 使用 Bearer 令牌访问同源 HTTP 服务。令牌由用户在账号面
 
 ```http
 Authorization: Bearer notes_...
+X-HeiNote-Profile: ra_...   # 可选：一机共享设备令牌时指定已注册的持久 Agent Profile
 ```
 
 只读令牌可调用 GET 和数据库的只读 `POST /databases/:id/query`。读写令牌可修改获准内容。账号的空间角色继续生效。只读空间中的用户不能通过读写令牌修改内容。
 
-令牌不支持账号管理、成员管理、知识库生命周期管理和令牌管理。撤销令牌后，后续请求返回 401。归档知识库只允许读取，即使令牌具有读写权限。
+**设备共享令牌 + 持久 Agent Profile**：一台电脑只需授权一次设备令牌，本机各 Agent 首次使用时通过 `POST /api/v1/runners/profiles` 创建或幂等认领一个持久 Profile（返回稳定 ID `ra_...`，并与 `heinote agent serve` 上报的同设备同 `key` Agent 共享同一实体），后续请求携带 `X-HeiNote-Profile: ra_...` 即可固定以该 Profile 的显示名与头像署名（版本历史、页面聊天室均归属该 Profile；写操作审计仍完整记录在原设备令牌名下）。服务端拒绝未注册或跨账号的 Profile ID（`400 invalid_profile`），且绝不扩大原令牌的读写权限、空间白名单或运维只读权限。
+
+令牌不支持账号管理、成员管理、知识库生命周期管理和令牌管理。撤销令牌后，后续请求返回 401，且服务端立即断开该令牌建立的本机中转 WebSocket 连接。归档知识库只允许读取，即使令牌具有读写权限。
 
 ## 页面接口
 
@@ -864,7 +867,8 @@ Agent 可以向站点申请一次授权。未持凭据的 Agent 也能发起，�
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
 | GET | `/events` | 建立令牌级 SSE 实时事件流（支持 `events`、`space`、`database`、`property`、`value`、`tag`、`sharedTrigger`、`once`、`after` 与 `Last-Event-ID` 跨重启持久化重放，无需回调地址与公网端口） |
-| GET | `/runners` | 查看当前账号在线的本机中转设备（`heinote runner serve` / `heinote agent serve`）与自动扫描上报的本机 CLI Agent 清单 |
+| GET | `/runners` | 查看当前账号在线的本机中转设备（`heinote runner serve` / `heinote agent serve`）与自动扫描上报的本机 CLI Agent / 持久 Profile 清单 |
+| POST | `/runners/profiles` | 在已授权设备下幂等创建或认领持久 Agent Profile（`{ deviceId, deviceName?, key, displayName?, avatar?, adapter?, update? }`，返回稳定 `ra_...` ID；同 `(deviceId, key)` 已存在时默认保留原显示名与头像防漂移，仅 `update: true` 时更新；只读令牌不可调用） |
 | PATCH | `/runners/agents/:agentId` | 更新本机上报 Agent 的展示名、头像或同空间共享触发开关（`sharedTrigger`，仅登录用户本人） |
 | DELETE | `/runners/agents/:agentId` | 移除不再使用的本机 Agent 离线记录（仅登录用户本人） |
 | POST | `/runners/runs/:runId/cancel` | 停止正在执行的本机 Agent 任务并立即吊销其短时委派凭证 |

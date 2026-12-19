@@ -464,8 +464,12 @@ func TestEnsureServeClientTokenAutoBootstrap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadProfilesConfig failed: %v", err)
 	}
-	if len(pc.Credentials) == 0 {
-		t.Fatalf("expected saved credential in config.json")
+	inst, ok := pc.Instances[client.InstanceName]
+	if !ok || inst.Token != "notes_auto_serve_token_123" {
+		t.Fatalf("expected saved device token on instance %q in config.json, got %+v", client.InstanceName, pc.Instances)
+	}
+	if client.TokenSource != "device" {
+		t.Fatalf("expected TokenSource=device, got %q", client.TokenSource)
 	}
 }
 

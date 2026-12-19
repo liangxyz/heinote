@@ -76,6 +76,7 @@ const llmsTxt = [
   "```",
   "",
   "3. 保持中转进程在后台常驻运行，并用 `heinote --url \"$SITE\" runner status` 核验本机设备与扫描到的 CLI Agent 已在线（仅预检本机 CLI 可先跑 `heinote agent scan`）。",
+  "4. 本机其他 Agent 复用这台电脑的设备授权时，先运行 `heinote profile list` 查看已有 Profile（优先复用，避免重复建马甲），首次可免审批运行 `heinote profile create <key> --name \"<显示名>\" --avatar preset:<id>` 创建持久 Profile，之后固定使用 `HEINOTE_AGENT=<key>` 或 `--agent <key>`。",
   "",
   "## 方式 B：单 Agent API 令牌授权（免手动令牌自举）",
   "",

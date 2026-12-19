@@ -353,6 +353,10 @@ function workspacePermissions(
   };
 }
 
+function chatActorTokenId(actor: Actor | undefined): string | undefined {
+  return actor?.agentProfileId ?? actor?.tokenId;
+}
+
 function resolveAuthorAvatar(store: Store, row: MessageRow, publicMode: boolean): string | null {
   if (row.author_token_id) {
     const raw = row.author_avatar ?? null;
@@ -613,11 +617,12 @@ function hydrateMessages(
       }
     }
 
+    const viewerChatTokenId = chatActorTokenId(context.viewerActor);
     const isOwn = Boolean(
       context.viewerUserId
       && String(row.author_user_id) === context.viewerUserId
-      && (context.viewerActor?.tokenId
-        ? row.author_token_id === context.viewerActor.tokenId
+      && (viewerChatTokenId
+        ? row.author_token_id === viewerChatTokenId
         : !row.author_token_id || context.canManage),
     );
 
@@ -1103,7 +1108,8 @@ export function listDiscoverableAgents(
       if (!tokenMatchesScope(ownerUserId, canonicalScope, row.allowed_scopes)) continue;
       const tokenId = String(row.id);
       const isOwn = ownerUserId === who.user.id;
-      const isSelf = Boolean(who.tokenId && who.tokenId === tokenId);
+      const selfTokenId = chatActorTokenId(who);
+      const isSelf = Boolean(selfTokenId && selfTokenId === tokenId);
       const sharedTrigger = Number(row.webhook_shared_trigger ?? 1) === 1;
       const webhookEnabled = Number(row.webhook_enabled ?? 0) === 1
         && Boolean(row.webhook_url)
@@ -1150,10 +1156,10 @@ export function listDiscoverableAgents(
             ownerUserId: candidate.ownerUserId,
             ownerName: candidate.ownerName,
             isOwn: candidate.isOwn,
-            isSelf: Boolean(who.tokenId && who.tokenId === candidate.tokenId),
+            isSelf: Boolean(chatActorTokenId(who) && chatActorTokenId(who) === candidate.tokenId),
             sharedTrigger: candidate.sharedTrigger,
             webhookEnabled: false,
-            canMention: !who.tokenId || who.tokenId !== candidate.tokenId,
+            canMention: !chatActorTokenId(who) || chatActorTokenId(who) !== candidate.tokenId,
             scopes: [extScope],
             kind: "runner",
             online: true,
@@ -1214,9 +1220,10 @@ export function listMentionableAgentsForScope(
     );
   }
 
+  const selfChatTokenId = chatActorTokenId(who);
   const tokenCandidates: ChatAgentCandidate[] = rows
     .filter((row) => tokenMatchesScope(String(row.user_id), scope, row.allowed_scopes))
-    .filter((row) => !(who.tokenId && who.tokenId === String(row.id)))
+    .filter((row) => !(selfChatTokenId && selfChatTokenId === String(row.id)))
     .map((row) => {
       const tokenId = String(row.id);
       const webhookReady = Number(row.webhook_enabled ?? 0) === 1
@@ -1569,8 +1576,9 @@ export function postWorkspaceMessage(
 
   const messageId = id();
   const createdAt = nowIso();
+  const authorTokenId = chatActorTokenId(who) ?? null;
   const authorName = asAuthor(who);
-  const authorAvatar = who.tokenId ? (who.avatar ?? null) : (who.user.avatarUrl ?? null);
+  const authorAvatar = authorTokenId ? (who.avatar ?? null) : (who.user.avatarUrl ?? null);
   const source: ChatMessageSource = perms.role === "viewer" ? "public" : "workspace";
 
   const serializedQuoteSnapshot = input.quoteBlockId && input.quoteSnapshot
@@ -1589,7 +1597,7 @@ export function postWorkspaceMessage(
       scope,
       pageId,
       who.user.id,
-      who.tokenId ?? null,
+      authorTokenId,
       authorName,
       authorAvatar,
       source,
@@ -1625,7 +1633,7 @@ export function postWorkspaceMessage(
     isTokenSseOnline: runtime?.isTokenSseOnline,
     runners: runtime?.runners,
   });
-  runtime?.runners?.markTokenReplied(who.tokenId, pageId);
+  runtime?.runners?.markTokenReplied(authorTokenId ?? undefined, pageId);
 
   emit?.(scope, {
     type: "chat_event",
@@ -1651,7 +1659,7 @@ export function postWorkspaceMessage(
     message: dto,
     source,
     senderUserId: who.user.id,
-    senderTokenId: who.tokenId ?? null,
+    senderTokenId: authorTokenId,
     mentionedAgentTokenIds: mentionedAgents,
     replyToTokenId,
     agentHop,
@@ -1732,8 +1740,9 @@ export function deleteWorkspaceMessage(
   ) as MessageRow | undefined;
   if (!existing) fail(404, "消息不存在。", "not_found");
 
+  const selfChatTokenId = chatActorTokenId(who);
   const isOwn = String(existing.author_user_id) === who.user.id
-    && (who.tokenId ? existing.author_token_id === who.tokenId : !existing.author_token_id || perms.canManage);
+    && (selfChatTokenId ? existing.author_token_id === selfChatTokenId : !existing.author_token_id || perms.canManage);
   if (!perms.canManage && !(perms.canPost && isOwn)) {
     fail(403, "没有删除该消息的权限。", "forbidden");
   }

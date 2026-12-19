@@ -365,7 +365,12 @@ export const AGENT_API_ROUTES: Record<string, AgentRouteSpec> = {
   "GET /api/v1/runners": {
     cli: "runner",
     docPath: "/runners",
-    note: "List online local runner devices and reported CLI agents (`heinote runner status` / `heinote agent status`)",
+    note: "List online local runner devices and reported CLI agents (`heinote runner status` / `heinote agent status` / `heinote profile list`)",
+  },
+  "POST /api/v1/runners/profiles": {
+    cli: "profile",
+    docPath: "/runners/profiles",
+    note: "Idempotently create or claim a persistent Agent Profile (`ra_...`) under a device token (`heinote profile create <key>`)",
   },
   "PATCH /api/v1/runners/agents/:agentId": {
     cli: null,

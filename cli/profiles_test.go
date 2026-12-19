@@ -154,3 +154,78 @@ func TestEncodeAvatarDataURLValidation(t *testing.T) {
 		t.Fatalf("expected oversized avatar to fail")
 	}
 }
+
+func TestDeviceTokenSharedAcrossPersistentProfiles(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("HEINOTE_CONFIG_DIR", cfgDir)
+	t.Setenv("HEINOTE_URL", "")
+	t.Setenv("HEINOTE_TOKEN", "")
+	t.Setenv("HEINOTE_INSTANCE", "")
+	t.Setenv("HEINOTE_AGENT", "")
+
+	// 1. Authorize this computer once with a shared instance device token.
+	inst, err := saveInstanceDeviceToken("work", "https://notes.example.com/", "notes_device_shared_1")
+	if err != nil || inst != "work" {
+		t.Fatalf("saveInstanceDeviceToken failed: inst=%q err=%v", inst, err)
+	}
+
+	// 2. Bind two persistent Agent Profiles under the same device token.
+	if _, err := saveAgentProfileBinding("work", "https://notes.example.com", "antigravity", "ra_aaaa1111bbbb2222", &AgentProfile{
+		Name: "Antigravity", DisplayName: "Antigravity", Avatar: "preset:gemini",
+	}, true); err != nil {
+		t.Fatalf("saveAgentProfileBinding antigravity failed: %v", err)
+	}
+	if _, err := saveAgentProfileBinding("work", "https://notes.example.com", "codex", "ra_cccc3333dddd4444", &AgentProfile{
+		Name: "Codex", DisplayName: "Codex", Avatar: "preset:gpt",
+	}, false); err != nil {
+		t.Fatalf("saveAgentProfileBinding codex failed: %v", err)
+	}
+
+	// 3. Dedicated agent token on the same instance still takes precedence without injecting X-HeiNote-Profile.
+	if _, _, err := saveProfileCredential("work", "https://notes.example.com", "custom-bot", &AgentProfile{
+		Name: "CustomBot", DisplayName: "CustomBot",
+	}, "notes_dedicated_bot", ""); err != nil {
+		t.Fatalf("saveProfileCredential failed: %v", err)
+	}
+
+	pc, err := loadProfilesConfig()
+	if err != nil {
+		t.Fatalf("loadProfilesConfig failed: %v", err)
+	}
+
+	// Default agent resolves shared device token + antigravity profile ID.
+	r1, err := resolveClientTarget(map[string]string{}, pc, "", "", "", "", nil)
+	if err != nil {
+		t.Fatalf("resolve default failed: %v", err)
+	}
+	if r1.Token != "notes_device_shared_1" || r1.TokenSource != "device" || r1.ProfileID != "ra_aaaa1111bbbb2222" {
+		t.Fatalf("unexpected default resolution: %+v", r1)
+	}
+
+	// Explicit --agent codex shares the same device token but carries codex's persistent profile ID.
+	r2, err := resolveClientTarget(map[string]string{}, pc, "", "", "", "codex", nil)
+	if err != nil {
+		t.Fatalf("resolve codex failed: %v", err)
+	}
+	if r2.Token != "notes_device_shared_1" || r2.TokenSource != "device" || r2.ProfileID != "ra_cccc3333dddd4444" {
+		t.Fatalf("unexpected codex resolution: %+v", r2)
+	}
+
+	// Dedicated token agent uses its own token and clears ProfileID.
+	r3, err := resolveClientTarget(map[string]string{}, pc, "", "", "", "custom-bot", nil)
+	if err != nil {
+		t.Fatalf("resolve custom-bot failed: %v", err)
+	}
+	if r3.Token != "notes_dedicated_bot" || r3.TokenSource != "profile" || r3.ProfileID != "" {
+		t.Fatalf("unexpected dedicated bot resolution: %+v", r3)
+	}
+
+	// Explicit --token override must not silently attach another profile ID.
+	r4, err := resolveClientTarget(map[string]string{}, pc, "", "notes_override", "", "", nil)
+	if err != nil {
+		t.Fatalf("resolve override failed: %v", err)
+	}
+	if r4.Token != "notes_override" || r4.ProfileID != "" {
+		t.Fatalf("unexpected override resolution: %+v", r4)
+	}
+}

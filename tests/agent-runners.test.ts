@@ -508,3 +508,211 @@ test("ITEM-91: @ 提及上下文增强（引用快照、超窗回复、置顶共
   assert.match(String(dbRun.pageExcerpt), /状态=进行中/);
   runner.sendJson({ type: "run_done", runId: dbRun.runId, finalText: "收到数据库摘要" });
 });
+
+test("device shared token with persistent Agent Profiles: idempotent creation, attribution, scope/access enforcement, and token revoke disconnects runner WS", async (t) => {
+  const { server } = await setupServer(t);
+  const alice = new Browser(() => server.url);
+  expectStatus(await alice.request("/api/auth/register", {
+    method: "POST",
+    body: { handle: "alice_prof", password: "password123", displayName: "Alice" },
+  }), 201);
+  const bob = new Browser(() => server.url);
+  expectStatus(await bob.request("/api/auth/register", {
+    method: "POST",
+    body: { handle: "bob_prof", password: "password123", displayName: "Bob" },
+  }), 201);
+
+  // 1. Mint one write device token, one read-only token, and one personal-only token for Alice.
+  const deviceTokRes = expectStatus(await alice.request("/api/tokens", {
+    method: "POST",
+    body: { name: "Mac-Mini", displayName: "Mac-Mini", access: "write" },
+  }), 201);
+  const deviceToken = String(deviceTokRes.token);
+  const deviceTokenId = String(deviceTokRes.id);
+
+  const readTokRes = expectStatus(await alice.request("/api/tokens", {
+    method: "POST",
+    body: { name: "ReadOnly", access: "read" },
+  }), 201);
+  const readToken = String(readTokRes.token);
+
+  const personalOnlyRes = expectStatus(await alice.request("/api/tokens", {
+    method: "POST",
+    body: { name: "PersonalOnly", access: "write", allowedScopes: ["personal"] },
+  }), 201);
+  const personalOnlyToken = String(personalOnlyRes.token);
+
+  const bobTokRes = expectStatus(await bob.request("/api/tokens", {
+    method: "POST",
+    body: { name: "Bob-PC", access: "write" },
+  }), 201);
+  const bobToken = String(bobTokRes.token);
+
+  const apiWith = async (token: string, path: string, init: { method?: string; body?: unknown; profileId?: string } = {}): Promise<Reply> => {
+    const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+    if (init.body !== undefined) headers["Content-Type"] = "application/json";
+    if (init.profileId) headers["X-HeiNote-Profile"] = init.profileId;
+    const res = await fetch(`${server.url}${path}`, {
+      method: init.method ?? "GET",
+      headers,
+      body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+    });
+    const text = await res.text();
+    let body: Json = {};
+    try { body = text ? JSON.parse(text) as Json : {}; } catch { /* ignore */ }
+    return { status: res.status, body, text, headers: res.headers };
+  };
+
+  // 2. Read-only token CANNOT create a profile (403).
+  const readCreate = await apiWith(readToken, "/api/v1/runners/profiles", {
+    method: "POST",
+    body: { deviceId: "dev_mac_1", key: "antigravity", displayName: "Antigravity" },
+  });
+  assert.equal(readCreate.status, 403);
+
+  // 3. Create a persistent profile under the shared device token (201).
+  const created1 = expectStatus(await apiWith(deviceToken, "/api/v1/runners/profiles", {
+    method: "POST",
+    body: {
+      deviceId: "dev_mac_1",
+      deviceName: "Mac-Mini",
+      key: "antigravity",
+      displayName: "Antigravity",
+      avatar: "preset:gemini",
+    },
+  }), 201);
+  assert.equal(created1.created, true);
+  const agyProfile = created1.profile as Json;
+  const agyId = String(agyProfile.id);
+  assert.ok(agyId.startsWith("ra_"));
+  assert.equal(agyProfile.displayName, "Antigravity");
+  assert.equal(agyProfile.avatar, "preset:gemini");
+
+  // 4. Idempotent re-claim with a drifted name ("AGY") MUST preserve original displayName unless update=true.
+  const reclaimed = expectStatus(await apiWith(deviceToken, "/api/v1/runners/profiles", {
+    method: "POST",
+    body: {
+      deviceId: "dev_mac_1",
+      key: "antigravity",
+      displayName: "AGY",
+      avatar: "preset:gpt",
+    },
+  }), 200);
+  assert.equal(reclaimed.created, false);
+  assert.equal((reclaimed.profile as Json).id, agyId);
+  assert.equal((reclaimed.profile as Json).displayName, "Antigravity");
+  assert.equal((reclaimed.profile as Json).avatar, "preset:gemini");
+
+  // 5. Explicit update=true updates the persistent profile in place under the same stable ID.
+  const updated = expectStatus(await apiWith(deviceToken, "/api/v1/runners/profiles", {
+    method: "POST",
+    body: {
+      deviceId: "dev_mac_1",
+      key: "antigravity",
+      displayName: "斑斑·丰",
+      update: true,
+    },
+  }), 200);
+  assert.equal((updated.profile as Json).id, agyId);
+  assert.equal((updated.profile as Json).displayName, "斑斑·丰");
+
+  // 6. Connect `agent serve` from the same deviceId with `antigravity` -> MUST unify onto the exact same ra_ ID!
+  const runner = await openWs(server.url, deviceToken);
+  t.after(() => runner.ws.close());
+  runner.sendJson({
+    type: "hello",
+    deviceId: "dev_mac_1",
+    deviceName: "Mac-Mini",
+    platform: "darwin/arm64",
+    cliVersion: "0.1.132",
+    agents: [
+      { key: "antigravity", adapter: "antigravity", name: "Antigravity", protocol: "acp" },
+    ],
+  });
+  const welcome = await runner.nextMessage((m) => m.type === "welcome");
+  const reported = (welcome.agents as Json[])[0]!;
+  assert.equal(reported.id, agyId, "CLI profile and runner agent must unify onto one stable ID");
+  assert.equal(reported.displayName, "斑斑·丰", "runner hello must preserve user/profile displayName");
+
+  // 7. Create a page & post a chat message with X-HeiNote-Profile -> attribution uses profile, audit stays on device token.
+  const pageRes = expectStatus(await apiWith(deviceToken, "/api/v1/pages", {
+    method: "POST",
+    profileId: agyId,
+    body: { title: "设备共享令牌测试页", markdown: "由持久 Profile 创建" },
+  }), 201);
+  const pageId = String(pageRes.id);
+
+  // Page checkpoint / versions record author as profile displayName & avatar
+  const checkpoint = expectStatus(await apiWith(deviceToken, `/api/v1/pages/${pageId}/checkpoint`, {
+    method: "POST",
+    profileId: agyId,
+    body: { summary: "profile checkpoint" },
+  }), 200);
+  assert.equal(checkpoint.author_name, "斑斑·丰");
+  assert.equal(checkpoint.author_avatar_url, "preset:gemini");
+  const versions = expectStatus(await apiWith(deviceToken, `/api/v1/pages/${pageId}/versions`), 200);
+  const versionList = (Array.isArray(versions) ? versions : (versions.versions as Json[])) ?? [];
+  assert.ok(versionList.some((v) => String(v.author_name) === "斑斑·丰"), `expected version author_name '斑斑·丰', got ${JSON.stringify(versionList)}`);
+
+  // Chat message carries profile's ra_ ID, displayName, and avatar
+  const msg = expectStatus(await apiWith(deviceToken, `/api/v1/pages/${pageId}/messages`, {
+    method: "POST",
+    profileId: agyId,
+    body: { body: "你好，这是斑斑·丰用共享设备令牌发的消息" },
+  }), 201);
+  assert.equal((msg.author as Json).tokenId, agyId);
+  assert.equal((msg.author as Json).name, "斑斑·丰");
+  assert.equal((msg.author as Json).avatarUrl, "preset:gemini");
+
+  // Device token's audit trail (`token_events`) still records the write under the parent device token!
+  const tokenEvents = expectStatus(await alice.request(`/api/tokens/${deviceTokenId}/activity`), 200);
+  const evList = Array.isArray(tokenEvents) ? tokenEvents : ((tokenEvents.events as Json[]) ?? []);
+  assert.ok(evList.some((e) => String(e.pageId) === pageId && String(e.action) === "create"), "device token audit events must include profile writes");
+
+  // 8. Security boundaries:
+  // 8a. Unknown / arbitrary string profile ID is rejected (no ad-hoc free-text spoofing).
+  const bogus = await apiWith(deviceToken, "/api/v1/pages", { profileId: "ad-hoc-agent-name" });
+  assert.equal(bogus.status, 400);
+  assert.equal(bogus.body.code, "invalid_profile");
+
+  // 8b. Cross-user profile ID is rejected (Bob cannot use Alice's ra_ ID).
+  const crossUser = await apiWith(bobToken, "/api/v1/pages", { profileId: agyId });
+  assert.equal(crossUser.status, 400);
+  assert.equal(crossUser.body.code, "invalid_profile");
+
+  // 8c. Read-only token with valid profile ID can GET but still CANNOT write (403).
+  const readGet = await apiWith(readToken, `/api/v1/pages/${pageId}`, { profileId: agyId });
+  assert.equal(readGet.status, 200);
+  const readWrite = await apiWith(readToken, "/api/v1/pages", {
+    method: "POST",
+    profileId: agyId,
+    body: { title: "should fail" },
+  });
+  assert.equal(readWrite.status, 403);
+
+  // 8d. Scope-restricted token with valid profile ID still CANNOT cross into a shared space (403).
+  const sharedSpace = expectStatus(await alice.request("/api/spaces", {
+    method: "POST",
+    body: { name: "隔离空间" },
+  }), 201);
+  const sharedSpaceId = String(sharedSpace.spaceId ?? sharedSpace.id);
+  const scopeDenied = await apiWith(personalOnlyToken, "/api/v1/pages", {
+    method: "POST",
+    profileId: agyId,
+    body: { title: "越界测试", spaceId: sharedSpaceId },
+  });
+  assert.equal(scopeDenied.status, 403);
+
+  // 9. Revoking the device token IMMEDIATELY disconnects its live runner WebSocket!
+  const closedPromise = new Promise<void>((resolve) => {
+    if (runner.ws.readyState === WebSocket.CLOSED) { resolve(); return; }
+    runner.ws.once("close", () => resolve());
+  });
+  expectStatus(await alice.request(`/api/tokens/${deviceTokenId}`, { method: "DELETE" }), 200);
+  await Promise.race([
+    closedPromise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error("runner WS was not disconnected after token revoke")), 3000)),
+  ]);
+  const afterRevoke = expectStatus(await alice.request("/api/v1/runners"), 200);
+  assert.equal((afterRevoke.devices as Json[]).length, 0, "revoked device token must have 0 online runner devices");
+});

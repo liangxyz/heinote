@@ -290,7 +290,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
         res.setHeader("Access-Control-Allow-Origin", reqOrigin);
         res.setHeader("Vary", "Origin");
         res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
-        res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, X-File-Name");
+        res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, X-File-Name, X-HeiNote-Profile");
         res.setHeader("Access-Control-Max-Age", "600");
         res.status(204).end();
         return;
@@ -441,11 +441,28 @@ export async function startServer(options: { dataDir?: string; host?: string; po
       store.db.prepare("UPDATE tokens SET last_used_at=? WHERE id=?").run(currentTime(), tokenId);
       tracker.touch(user.id, "agent");
       const avatar = String(row.avatar ?? "initial");
-      return { user, tokenId, tokenAccess: row.access as "read" | "write",
+      const baseActor: Actor = {
+        user,
+        tokenId,
+        tokenAccess: row.access as "read" | "write",
         tokenAdminRead: Number(row.admin_read ?? 0) === 1,
         tokenAllowedScopes: parseAllowedScopes(row.allowed_scopes),
         displayName: row.display_name == null ? String(row.name) : String(row.display_name),
-        avatar: tokenAvatarUrl(tokenId, avatar) ?? avatar };
+        avatar: tokenAvatarUrl(tokenId, avatar) ?? avatar,
+      };
+      const rawProfileHeader = req.headers["x-heinote-profile"];
+      const requestedProfileId = typeof rawProfileHeader === "string" ? rawProfileHeader.trim() : "";
+      if (requestedProfileId) {
+        const profile = runners.resolveProfileActor(user.id, requestedProfileId);
+        if (!profile) fail(400, "指定的 Agent Profile 不存在或不属于当前账号。", "invalid_profile");
+        return {
+          ...baseActor,
+          agentProfileId: profile.id,
+          displayName: profile.displayName,
+          avatar: profile.avatar,
+        };
+      }
+      return baseActor;
     }
     const embedded = embed.actorFor(req);
     if (embedded) return embedded;
@@ -1479,6 +1496,7 @@ export async function startServer(options: { dataDir?: string; host?: string; po
       webhooks.disconnectTokenStreams(tokenId);
       store.collaboration.notifyPermissionChange({ tokenId });
     });
+    runners.disconnectByToken(tokenId);
     res.json({ ok: true });
   });
   const ensureShareSlugAvailable = (slug: string | null, excludeShareId?: string) => {

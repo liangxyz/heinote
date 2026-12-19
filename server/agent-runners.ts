@@ -23,6 +23,8 @@ import { parseAllowedScopes, presetForName } from "./token-identity.ts";
 const MAX_CONNECTIONS_GLOBAL = 200;
 const MAX_CONNECTIONS_PER_USER = 10;
 const MAX_AGENTS_PER_DEVICE = 32;
+const MAX_PROFILES_PER_DEVICE = 64;
+const MAX_PROFILES_PER_USER = 256;
 const HEARTBEAT_MS = 30_000;
 const DELEGATED_TOKEN_TTL_MS = 15 * 60_000;
 const MAX_ACTIVE_RUNS_PER_USER = 16;
@@ -514,6 +516,168 @@ export class AgentRunnerHub {
     return out;
   }
 
+  /** Disconnects all active runner WebSocket connections authenticated by a revoked token. */
+  disconnectByToken(tokenId: string): number {
+    let closed = 0;
+    for (const conn of [...this.connections.values()]) {
+      if (conn.tokenId === tokenId) {
+        this.disconnectConnection(conn.id, true);
+        closed += 1;
+      }
+    }
+    return closed;
+  }
+
+  /** Resolves a persisted device Agent Profile (`ra_...`) belonging to `userId` for X-HeiNote-Profile identity binding. */
+  resolveProfileActor(
+    userId: string,
+    profileId: string,
+  ): { id: string; deviceId: string; key: string; displayName: string; avatar: string } | null {
+    if (!profileId || !profileId.startsWith("ra_")) return null;
+    const connId = this.agentToConn.get(profileId);
+    if (connId) {
+      const conn = this.connections.get(connId);
+      if (conn && conn.userId === userId && conn.socket.readyState === WebSocket.OPEN) {
+        for (const a of conn.agents.values()) {
+          if (a.id === profileId) {
+            return {
+              id: a.id,
+              deviceId: a.deviceId,
+              key: a.key,
+              displayName: a.displayName,
+              avatar: a.avatar,
+            };
+          }
+        }
+      }
+    }
+    const row = this.store.one(
+      "SELECT id, device_id, agent_key, display_name, avatar FROM runner_agents WHERE id=? AND user_id=?",
+      profileId,
+      userId,
+    );
+    if (!row) return null;
+    return {
+      id: String(row.id),
+      deviceId: String(row.device_id),
+      key: String(row.agent_key),
+      displayName: String(row.display_name),
+      avatar: String(row.avatar || "initial"),
+    };
+  }
+
+  /** Creates or idempotently claims a persistent Agent Profile under a device for `userId`.
+   *  When the `(userId, deviceId, key)` profile already exists, its saved displayName/avatar
+   *  are preserved unless `input.update === true` so agents do not drift names across sessions. */
+  upsertProfile(
+    userId: string,
+    input: {
+      deviceId: string;
+      deviceName?: string;
+      key: string;
+      displayName?: string;
+      avatar?: string;
+      adapter?: string;
+      update?: boolean;
+    },
+  ) {
+    const deviceId = input.deviceId.trim();
+    const deviceName = (input.deviceName ?? "").trim() || "My-PC";
+    const key = input.key.trim();
+    const adapter = (input.adapter ?? "").trim() || "profile";
+    const agentId = stableRunnerAgentId(userId, deviceId, key);
+    const now = nowIso();
+
+    const existing = this.store.one(
+      "SELECT * FROM runner_agents WHERE id=? AND user_id=?",
+      agentId,
+      userId,
+    );
+
+    if (existing) {
+      let displayName = String(existing.display_name);
+      let avatar = String(existing.avatar || "initial");
+      let nextDeviceName = String(existing.device_name || deviceName);
+      if (input.update) {
+        if (input.displayName !== undefined) {
+          const trimmed = input.displayName.trim();
+          if (!trimmed || trimmed.length > 80) fail(400, "名称须为 1–80 个字符。", "bad_request");
+          displayName = trimmed;
+        }
+        if (input.avatar !== undefined) {
+          avatar = normalizeRunnerAvatar(String(existing.adapter || adapter), displayName, input.avatar);
+        }
+        if (input.deviceName !== undefined && input.deviceName.trim()) {
+          nextDeviceName = input.deviceName.trim();
+        }
+      }
+      this.store.db.prepare(
+        `UPDATE runner_agents
+         SET device_name=?, display_name=?, avatar=?, last_seen_at=?
+         WHERE id=? AND user_id=?`,
+      ).run(nextDeviceName, displayName, avatar, now, agentId, userId);
+
+      // Keep in-memory online runner metadata synchronized if the agent is connected.
+      const connId = this.agentToConn.get(agentId);
+      if (connId) {
+        const conn = this.connections.get(connId);
+        if (conn) {
+          for (const a of conn.agents.values()) {
+            if (a.id === agentId) {
+              a.displayName = displayName;
+              a.avatar = avatar;
+            }
+          }
+        }
+      }
+      if (input.update) this.broadcastAgentsChanged(userId);
+      const profile = this.listRunnersForUser(userId).agents.find((a) => a.id === agentId);
+      return { created: false, profile };
+    }
+
+    const deviceCount = Number(
+      this.store.one(
+        "SELECT COUNT(*) AS n FROM runner_agents WHERE user_id=? AND device_id=?",
+        userId,
+        deviceId,
+      )?.n ?? 0,
+    );
+    if (deviceCount >= MAX_PROFILES_PER_DEVICE) {
+      fail(400, `单台设备最多注册 ${MAX_PROFILES_PER_DEVICE} 个 Agent Profile。`, "limit_exceeded");
+    }
+    const userCount = Number(
+      this.store.one(
+        "SELECT COUNT(*) AS n FROM runner_agents WHERE user_id=?",
+        userId,
+      )?.n ?? 0,
+    );
+    if (userCount >= MAX_PROFILES_PER_USER) {
+      fail(400, `当前账号最多注册 ${MAX_PROFILES_PER_USER} 个本机 Agent Profile。`, "limit_exceeded");
+    }
+
+    const displayName = (input.displayName ?? "").trim() || key;
+    const avatar = normalizeRunnerAvatar(adapter, displayName, input.avatar);
+    this.store.db.prepare(
+      `INSERT INTO runner_agents(
+         id, user_id, device_id, device_name, agent_key, adapter, display_name, avatar, protocol, shared_trigger, created_at, last_seen_at
+       ) VALUES(?,?,?,?,?,?,?,?,?,0,?,?)`,
+    ).run(
+      agentId,
+      userId,
+      deviceId,
+      deviceName,
+      key,
+      adapter,
+      displayName,
+      avatar,
+      "cli",
+      now,
+      now,
+    );
+    const profile = this.listRunnersForUser(userId).agents.find((a) => a.id === agentId);
+    return { created: true, profile };
+  }
+
   private disconnectConnection(connId: string, terminateSocket = false): void {
     const conn = this.connections.get(connId);
     if (!conn) return;
@@ -718,9 +882,10 @@ export class AgentRunnerHub {
       }
 
       const multiDevice = (devicesByUser.get(conn.userId)?.size ?? 0) > 1;
+      const selfActorId = who.agentProfileId ?? who.tokenId;
       for (const agent of conn.agents.values()) {
         if (!isOwn && !agent.sharedTrigger) continue;
-        if (who.tokenId && who.tokenId === agent.id) continue;
+        if (selfActorId && selfActorId === agent.id) continue;
         candidates.push({
           tokenId: agent.id,
           name: multiDevice ? `${agent.displayName} (${conn.deviceName})` : agent.displayName,
@@ -1493,6 +1658,16 @@ const updateRunnerAgentSchema = z.object({
   sharedTrigger: z.boolean().optional(),
 }).strict();
 
+const upsertRunnerProfileSchema = z.object({
+  deviceId: z.string().trim().min(1).max(120).regex(/^[A-Za-z0-9._-]+$/, "deviceId 仅支持字母、数字、点、下划线和连字符。"),
+  deviceName: z.string().trim().min(1).max(100).optional(),
+  key: z.string().trim().min(1).max(64).regex(/^[A-Za-z0-9._-]+$/, "key 仅支持字母、数字、点、下划线和连字符。"),
+  displayName: z.string().trim().min(1).max(80).optional(),
+  avatar: z.string().trim().max(64).optional(),
+  adapter: z.string().trim().min(1).max(64).optional(),
+  update: z.boolean().optional(),
+}).strict();
+
 export function attachAgentRunnerRoutes(
   app: Express,
   deps: {
@@ -1505,6 +1680,18 @@ export function attachAgentRunnerRoutes(
   app.get("/api/v1/runners", (req, res) => {
     const who = actor(req);
     res.json(runners.listRunnersForUser(who.user.id));
+  });
+
+  app.post("/api/v1/runners/profiles", (req, res) => {
+    const who = actor(req);
+    if (who.tokenAccess === "read") fail(403, "只读令牌不能创建或修改 Agent Profile。", "forbidden");
+    if (who.tokenId?.startsWith("ra_")) fail(403, "临时委托令牌不能创建 Agent Profile。", "forbidden");
+    const parsed = upsertRunnerProfileSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      fail(400, parsed.error.issues[0]?.message ?? "请求参数无效。", "bad_request");
+    }
+    const result = runners.upsertProfile(who.user.id, parsed.data);
+    res.status(result.created ? 201 : 200).json(result);
   });
 
   app.patch("/api/v1/runners/agents/:agentId", (req, res) => {
