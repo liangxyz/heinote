@@ -1641,7 +1641,7 @@ function TodoRow({
   );
 }
 
-export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement | null) => void }) {
+export function TodoWorkspace() {
   const mobile = useFold();
   const { createPage, updatePage, saveNow, spaces, activeSpaceId, setPreference } = useWorkspace();
   const pages = useWorkspaceState((s) => s.pages);
@@ -2405,7 +2405,7 @@ export function TodoWorkspace({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElemen
   ) : null;
 
   return (
-    <main ref={onSurfaceRef} className="todo-ws" aria-label="极简待办">
+    <main className="todo-ws" aria-label="极简待办">
       <div className="todo-ws__scroll">
         <div className="todo-ws__col">
           {mobile ? (

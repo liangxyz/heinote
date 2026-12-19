@@ -12,10 +12,6 @@
   transition: transform var(--t-base) var(--e-pop), opacity var(--t-fast) var(--e-out);
 }
 
-.mobile-dock-wrap.is-condensed {
-  justify-content: flex-end;
-}
-
 .mobile-dock-wrap.is-hidden:not(:focus-within) {
   opacity: 0;
   transform: translateY(16px);
@@ -31,26 +27,19 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  width: 100%;
-  max-width: 362px;
+  width: auto;
+  max-width: 100%;
   height: 50px;
   padding: 4px 5px 4px 6px;
   border-radius: 999px;
   background: var(--elevated);
   box-shadow: var(--shadow-pop);
-  transition: width var(--t-base) var(--e-pop), padding var(--t-base) var(--e-pop);
-}
-
-.mobile-dock-wrap.is-condensed .mobile-dock {
-  width: auto;
-  padding: 4px 5px 4px 6px;
 }
 
 .mobile-dock__nav,
 .mobile-dock__memo,
 .mobile-dock__todo,
 .mobile-dock__search,
-.mobile-dock__icon-search,
 .mobile-dock__add {
   flex: none;
   min-height: 42px;
@@ -58,7 +47,12 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  white-space: nowrap;
   transition: background var(--t-fast) var(--e-out), color var(--t-fast) var(--e-out);
+}
+
+.mobile-dock svg {
+  flex: none;
 }
 
 .mobile-dock__nav {
@@ -118,38 +112,14 @@
 
 .mobile-dock__nav:hover,
 .mobile-dock__nav:active,
-.mobile-dock__icon-search:hover,
-.mobile-dock__icon-search:active {
-  background: var(--fill-hover);
-}
-
-.mobile-dock__search {
-  flex: 1;
-  min-width: 0;
-  justify-content: flex-start;
-  gap: 7px;
-  height: 40px;
-  min-height: 40px;
-  padding: 0 12px;
-  background: var(--fill);
-  color: var(--ink-3);
-  font-size: 13.5px;
-  text-align: left;
-}
-
 .mobile-dock__search:hover,
 .mobile-dock__search:active {
   background: var(--fill-hover);
-  color: var(--ink-2);
+  color: var(--ink);
 }
 
-.mobile-dock__search span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.mobile-dock__icon-search {
+.mobile-dock__search {
+  width: 42px;
   min-width: 42px;
   color: var(--ink-2);
 }
@@ -173,10 +143,10 @@
 
 @media (prefers-reduced-motion: reduce) {
   .mobile-dock-wrap,
-  .mobile-dock,
   .mobile-dock__nav,
+  .mobile-dock__memo,
+  .mobile-dock__todo,
   .mobile-dock__search,
-  .mobile-dock__icon-search,
   .mobile-dock__add {
     transition: none;
   }

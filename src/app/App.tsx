@@ -149,7 +149,6 @@ export function App() {
     return () => mq.removeEventListener("change", sync);
   }, []);
   const [historyPreview, setHistoryPreview] = useState<NotePage | null>(null);
-  const [surfaceEl, setSurfaceEl] = useState<HTMLElement | null>(null);
   const mobile = useFold();
   const { keyboardOpen } = useVisualViewport(mobile);
   const previousKeyboardOpen = useRef(false);
@@ -825,7 +824,7 @@ export function App() {
             <>
               <div className="pane-island__body">
                 <Suspense fallback={<div className="page-loading" aria-busy="true"><span className="page-loading__line" /><span className="page-loading__line" /><span className="page-loading__line" /></div>}>
-                  {inMemos ? <MemoStream onSurfaceRef={setSurfaceEl} /> : <TodoWorkspace onSurfaceRef={setSurfaceEl} />}
+                  {inMemos ? <MemoStream /> : <TodoWorkspace />}
                 </Suspense>
               </div>
               {dockedSidePeek}
@@ -853,7 +852,6 @@ export function App() {
               selectedImportJob={selectedImportJob}
               style={{ flex: `${liveSplitRatio} 1 0%` }}
               onHistory={toggleHistoryPanel}
-              onSurfaceRef={setSurfaceEl}
               onConfirmPermanentDelete={setDeleteTargetId}
             />
             <div
@@ -877,7 +875,6 @@ export function App() {
               selectedImportJob={selectedImportJob}
               style={{ flex: `${1 - liveSplitRatio} 1 0%` }}
               onHistory={toggleHistoryPanel}
-              onSurfaceRef={setSurfaceEl}
               onConfirmPermanentDelete={setDeleteTargetId}
             />
           </>
@@ -906,7 +903,6 @@ export function App() {
               </Suspense>
             ) : undefined)}
             onHistory={toggleHistoryPanel}
-            onSurfaceRef={setSurfaceEl}
             onConfirmPermanentDelete={setDeleteTargetId}
           />
         )}
@@ -959,7 +955,7 @@ export function App() {
       />
       <QuickFind />
       <DelegatedTooltip />
-      {mobile ? <MobileDock surface={surfaceEl} historyOpen={historyOpen || chatOpen} /> : null}
+      {mobile ? <MobileDock historyOpen={historyOpen || chatOpen} /> : null}
       {mobile ? <MobileEditBar /> : null}
       {user && accountSettingsOpen ? (
         <Suspense fallback={null}>

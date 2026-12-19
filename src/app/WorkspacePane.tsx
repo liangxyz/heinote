@@ -85,7 +85,6 @@ export function WorkspacePane({
   style,
   sidePanel,
   onHistory,
-  onSurfaceRef,
   onConfirmPermanentDelete,
 }: {
   paneId: PaneId;
@@ -102,7 +101,6 @@ export function WorkspacePane({
   style?: CSSProperties;
   sidePanel?: ReactNode;
   onHistory(): void;
-  onSurfaceRef?(element: HTMLElement | null): void;
   onConfirmPermanentDelete(trashedAt: string): void;
 }) {
   const {
@@ -134,10 +132,6 @@ export function WorkspacePane({
     () => paneState.tabs.filter((tab) => tab.pinned).map((tab) => tab.pageId),
     [paneState.tabs],
   );
-
-  useEffect(() => {
-    if (isFocused) onSurfaceRef?.(surfaceEl);
-  }, [isFocused, onSurfaceRef, surfaceEl]);
 
   const selectedKind = useWorkspaceState((state) => {
     if (!pageId || isPurging(state.pages, pageId)) return null;

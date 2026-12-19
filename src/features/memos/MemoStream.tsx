@@ -404,7 +404,7 @@ type ActiveRecorderTarget =
   | { kind: "comment"; memoId: string }
   | { kind: "edit-comment"; commentId: string };
 
-export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement | null) => void }) {
+export function MemoStream() {
   const { selectPage, setPreference, openLocatedPage, spaces, createPage, applyBlockMutations } = useWorkspace();
   const { offlineSession } = useSession();
   const mobile = useFold();
@@ -521,10 +521,6 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
 
   const loadedOnceRef = useRef(false);
   const surfaceRef = useRef<HTMLElement | null>(null);
-  const attachSurface = useCallback((el: HTMLElement | null) => {
-    surfaceRef.current = el;
-    onSurfaceRef?.(el);
-  }, [onSurfaceRef]);
 
   useEffect(() => {
     if (!streamQuery.trim()) {
@@ -1439,7 +1435,7 @@ export function MemoStream({ onSurfaceRef }: { onSurfaceRef?: (el: HTMLElement |
         )}
       </header>
 
-      <main ref={attachSurface} className="page-surface scroller memo-page-surface" aria-label="闪念卡片流">
+      <main ref={surfaceRef} className="page-surface scroller memo-page-surface" aria-label="闪念卡片流">
         <div className="memo-col">
           <div className="memo-head">
             <h1 className="memo-head__title">{memoTagFilter ? `#${memoTagFilter}` : "闪念"}</h1>

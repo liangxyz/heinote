@@ -111,12 +111,30 @@ test("UC-55 AC-01: 手机阅读态无窄条、悬浮命令坞与抽屉/搜索/�
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await saveShot(page, "01-doc-reading.png");
 
-  // Scroll down condenses MobileDock into circular FAB + pill; scroll back restores it.
+  // Search trigger stays a consistent icon button and dock stays centered & stable across scroll.
+  const dock = page.locator(".mobile-dock");
+  const searchBtn = dock.getByRole("button", { name: "Search", exact: true });
+  await expect(searchBtn).toHaveText("");
+  const dockBefore = await dock.boundingBox();
+  const searchBefore = await searchBtn.boundingBox();
+  const viewportWidth = await page.evaluate(() => window.innerWidth);
+  expect(dockBefore).not.toBeNull();
+  expect(searchBefore).not.toBeNull();
+  expect(Math.abs((dockBefore!.x + dockBefore!.width / 2) - viewportWidth / 2)).toBeLessThanOrEqual(2);
+  expect(searchBefore!.width).toBeGreaterThanOrEqual(40);
+  expect(searchBefore!.width).toBeLessThanOrEqual(46);
+
   const surface = page.locator(".page-surface");
   await surface.evaluate((el) => { el.scrollTop = 260; el.dispatchEvent(new Event("scroll")); });
-  await expect(page.locator(".mobile-dock-wrap")).toHaveClass(/is-condensed/);
-  await surface.evaluate((el) => { el.scrollTop = 0; el.dispatchEvent(new Event("scroll")); });
   await expect(page.locator(".mobile-dock-wrap")).not.toHaveClass(/is-condensed/);
+  const dockAfter = await dock.boundingBox();
+  const searchAfter = await searchBtn.boundingBox();
+  expect(dockAfter).not.toBeNull();
+  expect(searchAfter).not.toBeNull();
+  expect(Math.abs(dockAfter!.x - dockBefore!.x)).toBeLessThanOrEqual(1);
+  expect(Math.abs(dockAfter!.width - dockBefore!.width)).toBeLessThanOrEqual(1);
+  expect(Math.abs(searchAfter!.width - searchBefore!.width)).toBeLessThanOrEqual(1);
+  await surface.evaluate((el) => { el.scrollTop = 0; el.dispatchEvent(new Event("scroll")); });
 
   // Open All pages BottomSheet and verify single-row 44px tab strip + breathing room + zero overflow.
   const allPages = page.getByRole("button", { name: "All pages", exact: true });

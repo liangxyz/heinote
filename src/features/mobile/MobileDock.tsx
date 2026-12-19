@@ -1,5 +1,5 @@
 import { AppWindow, FileText, ListTodo, Menu, Plus, Search, Table2, Zap } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useIsMobileEditing } from "../../app/edit-surface";
 import { useUi } from "../../app/ui-context";
 import { useWorkspace } from "../../app/workspace-context";
@@ -8,15 +8,13 @@ import { MenuItem, MenuList } from "../../components/Menu";
 import type { PageKind } from "../../core/types";
 import "./mobile.css";
 
-/** Direction C floating bottom command pill on mobile (<560px). Holds the
- *  three frequent entry points (All pages, Search, New) within thumb reach,
- *  condenses to the bottom-right corner on downward scroll, and yields whenever
- *  editing or an overlay takes over. */
+/** Direction C floating bottom command pill on mobile (<560px). Keeps the
+ *  frequent entry points (All pages, Memos/Todos in personal space, Search
+ *  icon, New) centered within thumb reach, and yields whenever editing or an
+ *  overlay takes over. */
 export function MobileDock({
-  surface,
   historyOpen,
 }: {
-  surface: HTMLElement | null;
   historyOpen: boolean;
 }) {
   const { activeSpace, createPage, preferences, setPreference } = useWorkspace();
@@ -36,7 +34,6 @@ export function MobileDock({
   const inMemos = inPersonal && preferences.sidebar_view === "memos";
   const inTodos = inPersonal && preferences.sidebar_view === "todos";
   const editing = useIsMobileEditing();
-  const [condensed, setCondensed] = useState(false);
   const [newSheetOpen, setNewSheetOpen] = useState(false);
 
   const writable = !activeSpace
@@ -52,22 +49,6 @@ export function MobileDock({
     || adminOpen
     || newSheetOpen;
 
-  useEffect(() => {
-    setCondensed(false);
-    if (!surface) return;
-    let lastY = Math.max(0, surface.scrollTop);
-    const onScroll = () => {
-      const max = Math.max(0, surface.scrollHeight - surface.clientHeight);
-      const y = Math.max(0, Math.min(surface.scrollTop, max));
-      if (y === lastY) return;
-      if (y > lastY && y > 56) setCondensed(true);
-      else if (y < lastY || y <= 24) setCondensed(false);
-      lastY = y;
-    };
-    surface.addEventListener("scroll", onScroll, { passive: true });
-    return () => surface.removeEventListener("scroll", onScroll);
-  }, [surface]);
-
   const createIn = (kind: PageKind) => {
     if (!writable) return;
     const id = createPage(null, kind, { block: true });
@@ -78,7 +59,7 @@ export function MobileDock({
   return (
     <>
       <div
-        className={`mobile-dock-wrap ${condensed ? "is-condensed" : ""} ${hidden ? "is-hidden" : ""}`}
+        className={`mobile-dock-wrap ${hidden ? "is-hidden" : ""}`}
         inert={hidden ? true : undefined}
         aria-hidden={hidden || undefined}
       >
@@ -88,10 +69,7 @@ export function MobileDock({
             className="mobile-dock__nav"
             aria-label="All pages"
             aria-expanded={drawerOpen}
-            onClick={() => {
-              setCondensed(false);
-              setDrawerOpen(!drawerOpen);
-            }}
+            onClick={() => setDrawerOpen(!drawerOpen)}
           >
             <Menu size={17} aria-hidden="true" />
             <span>目录</span>
@@ -104,10 +82,7 @@ export function MobileDock({
                 className={`mobile-dock__memo ${inMemos ? "is-active" : ""}`}
                 aria-label="Memos"
                 aria-pressed={inMemos}
-                onClick={() => {
-                  setCondensed(false);
-                  setPreference("sidebar_view", inMemos ? "files" : "memos");
-                }}
+                onClick={() => setPreference("sidebar_view", inMemos ? "files" : "memos")}
               >
                 <Zap size={16} aria-hidden="true" />
                 <span>闪念</span>
@@ -117,10 +92,7 @@ export function MobileDock({
                 className={`mobile-dock__todo ${inTodos ? "is-active" : ""}`}
                 aria-label="Todos"
                 aria-pressed={inTodos}
-                onClick={() => {
-                  setCondensed(false);
-                  setPreference("sidebar_view", inTodos ? "files" : "todos");
-                }}
+                onClick={() => setPreference("sidebar_view", inTodos ? "files" : "todos")}
               >
                 <ListTodo size={16} aria-hidden="true" />
                 <span>待办</span>
@@ -128,29 +100,14 @@ export function MobileDock({
             </>
           ) : null}
 
-          {condensed ? (
-            <button
-              type="button"
-              className="mobile-dock__icon-search"
-              aria-label="Search"
-              onClick={() => {
-                setCondensed(false);
-                setQuickFindOpen(true);
-              }}
-            >
-              <Search size={17} aria-hidden="true" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="mobile-dock__search"
-              aria-label="Search"
-              onClick={() => setQuickFindOpen(true)}
-            >
-              <Search size={16} aria-hidden="true" />
-              <span>搜索或跳转…</span>
-            </button>
-          )}
+          <button
+            type="button"
+            className="mobile-dock__search"
+            aria-label="Search"
+            onClick={() => setQuickFindOpen(true)}
+          >
+            <Search size={17} aria-hidden="true" />
+          </button>
 
           <button
             type="button"
@@ -160,7 +117,6 @@ export function MobileDock({
             aria-haspopup={inMemos || inTodos ? undefined : "dialog"}
             aria-expanded={inMemos || inTodos ? undefined : newSheetOpen}
             onClick={() => {
-              setCondensed(false);
               if (inMemos) focusMemoComposer();
               else if (inTodos) focusTodoComposer();
               else setNewSheetOpen(true);
