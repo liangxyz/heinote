@@ -139,6 +139,7 @@ export interface PermissionChangeFilter {
 export interface CommitNotification {
   events: DocumentEvent[];
   scopes: string[];
+  rawScopes?: string[];
   requestId?: string;
 }
 
@@ -164,6 +165,7 @@ export class CollaborationStore {
   private readonly permissionListeners = new Set<(filter: PermissionChangeFilter) => void>();
   private events = new Map<string, DocumentEvent>();
   private scopes = new Set<string>();
+  private rawScopes = new Set<string>();
   private pendingPermissionChanges: PermissionChangeFilter[] = [];
   private requestId: string | undefined;
 
@@ -180,6 +182,7 @@ export class CollaborationStore {
   begin(): void {
     this.events.clear();
     this.scopes.clear();
+    this.rawScopes.clear();
     this.pendingPermissionChanges = [];
     this.requestId = undefined;
   }
@@ -187,6 +190,7 @@ export class CollaborationStore {
   rollback(): void {
     this.events.clear();
     this.scopes.clear();
+    this.rawScopes.clear();
     this.pendingPermissionChanges = [];
     this.requestId = undefined;
   }
@@ -221,9 +225,10 @@ export class CollaborationStore {
   notifyScopeDelta(scope: string): void {
     if (this.store.inTransaction) {
       this.scopes.add(scope);
+      this.rawScopes.add(scope);
       return;
     }
-    const notification: CommitNotification = { events: [], scopes: [scope] };
+    const notification: CommitNotification = { events: [], scopes: [scope], rawScopes: [scope] };
     for (const listener of this.commitListeners) {
       try { listener(notification); }
       catch (error) { console.error("Collaboration scope delta failed", error); }
@@ -232,6 +237,7 @@ export class CollaborationStore {
 
   noteScope(scope: string): void {
     this.scopes.add(scope);
+    this.rawScopes.add(scope);
   }
 
   committed(): void {
@@ -249,11 +255,13 @@ export class CollaborationStore {
     const notification: CommitNotification = {
       events: [...this.events.values()],
       scopes: [...this.scopes],
+      rawScopes: [...this.rawScopes],
       requestId: this.requestId,
     };
     const perms = [...this.pendingPermissionChanges];
     this.events.clear();
     this.scopes.clear();
+    this.rawScopes.clear();
     this.pendingPermissionChanges = [];
     this.requestId = undefined;
 
@@ -345,6 +353,7 @@ export class CollaborationStore {
    *  in the same transaction, preventing silent state divergence (UC-60 H2). */
   handleRawPageMutation(scope: string, pageId: string, action: "created" | "updated" | "deleted"): void {
     this.scopes.add(scope);
+    this.rawScopes.add(scope);
     if (action === "deleted") {
       this.deletePages(scope, [pageId]);
       return;

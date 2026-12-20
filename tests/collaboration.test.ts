@@ -685,3 +685,36 @@ test("row writes land on the database timeline while a row's own block edits sta
   assert.ok(finalDbEvents.some((e) => e.label.includes("删除了一行")));
   assert.ok(!finalDbEvents.some((e) => e.label.includes("删除了页面")));
 });
+
+test("creating a child page under a subscribed parent emits space_delta alongside the parent commit op", { timeout: 15000 }, async (t) => {
+  const s = await shared(t);
+  const feed = await Feed.connect(s.alice);
+  t.after(() => feed.close());
+
+  const initMark = feed.messages.length;
+  feed.subscribeSpace(s.scope);
+  feed.subscribe(s.scope, s.pageId);
+  await feed.message((m) => m.type === "document" && m.snapshot?.pageId === s.pageId, initMark);
+
+  // 1. Plain op on the subscribed parent itself should NOT trigger a redundant space_delta.
+  const base = await snapshot(s.alice, s.scope, s.pageId);
+  const editMark = feed.messages.length;
+  ok(await submitOps(s.bob, base, [{ type: "text", field: s.bodyKey, ops: [{ insert: "普通编辑" }] }]));
+  await feed.message((m) => m.type === "op" && m.pageId === s.pageId, editMark);
+  assert.equal(
+    feed.messages.slice(editMark).some((m) => m.type === "space_delta"),
+    false,
+    "ordinary single-page op on an already-subscribed page should not emit redundant space_delta",
+  );
+
+  // 2. Creating a child page via /api/v1/pages writes the new child AND appends an op to the subscribed parent
+  // in one transaction; the socket MUST still emit space_delta so clients fetch the child page record immediately.
+  const childMark = feed.messages.length;
+  const child = ok(await s.alice.request("/api/v1/pages", {
+    method: "POST",
+    body: { title: "子页面实时可见", parentId: s.pageId, markdown: "正文" },
+  }), 201);
+  assert.ok(child.id);
+  await feed.message((m) => m.type === "op" && m.pageId === s.pageId, childMark);
+  await feed.message((m) => m.type === "space_delta" && Array.isArray(m.scopes) && m.scopes.includes(s.scope), childMark);
+});
