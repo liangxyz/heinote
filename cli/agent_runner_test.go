@@ -408,7 +408,7 @@ func TestEnsureServeClientTokenAutoBootstrap(t *testing.T) {
 	serveAuthPollInterval = 0.02
 	t.Cleanup(func() { serveAuthPollInterval = origPoll })
 
-	var createdName, createdAccess string
+	var createdName, createdAccess, createdDeviceID, createdDeviceName string
 	pollCount := 0
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -418,6 +418,8 @@ func TestEnsureServeClientTokenAutoBootstrap(t *testing.T) {
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			createdName, _ = body["name"].(string)
 			createdAccess, _ = body["access"].(string)
+			createdDeviceID, _ = body["deviceId"].(string)
+			createdDeviceName, _ = body["deviceName"].(string)
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id":              "req-serve-1",
@@ -457,6 +459,9 @@ func TestEnsureServeClientTokenAutoBootstrap(t *testing.T) {
 	if createdName != "MacMini-Studio" || createdAccess != "write" {
 		t.Fatalf("unexpected auth request payload: name=%q access=%q", createdName, createdAccess)
 	}
+	if createdDeviceID == "" || createdDeviceName != "MacMini-Studio" {
+		t.Fatalf("expected deviceId and deviceName in auth request payload, got deviceId=%q deviceName=%q", createdDeviceID, createdDeviceName)
+	}
 	if client.Token != "notes_auto_serve_token_123" {
 		t.Fatalf("expected client.Token populated, got %q", client.Token)
 	}
@@ -464,8 +469,12 @@ func TestEnsureServeClientTokenAutoBootstrap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadProfilesConfig failed: %v", err)
 	}
-	if len(pc.Credentials) == 0 {
-		t.Fatalf("expected saved credential in config.json")
+	inst, ok := pc.Instances[client.InstanceName]
+	if !ok || inst.Token != "notes_auto_serve_token_123" {
+		t.Fatalf("expected saved device token on instance %q in config.json, got %+v", client.InstanceName, pc.Instances)
+	}
+	if client.TokenSource != "device" {
+		t.Fatalf("expected TokenSource=device, got %q", client.TokenSource)
 	}
 }
 

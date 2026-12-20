@@ -214,16 +214,27 @@ func makeRequestID(parts ...any) string {
 }
 
 type Client struct {
-	URL          string
-	URLSource    string
-	InstanceName string
-	AgentName    string
-	AgentSource  string
-	Token        string
-	TokenSource  string
-	AutoUpdate   bool
-	HTTP         *http.Client
-	updateDone   bool
+	URL           string
+	URLSource     string
+	InstanceName  string
+	AgentName     string
+	AgentSource   string
+	Token         string
+	TokenSource   string
+	ProfileID     string
+	ProfileSource string
+	AutoUpdate    bool
+	HTTP          *http.Client
+	updateDone    bool
+}
+
+func (c *Client) applyAuthHeaders(hdr http.Header) {
+	if c.Token != "" {
+		hdr.Set("Authorization", "Bearer "+c.Token)
+	}
+	if c.ProfileID != "" {
+		hdr.Set("X-HeiNote-Profile", c.ProfileID)
+	}
 }
 
 func newClient(requireToken bool) *Client {
@@ -255,15 +266,17 @@ func newClient(requireToken bool) *Client {
 		timeout = 60 * time.Second
 	}
 	return &Client{
-		URL:          resolved.URL,
-		URLSource:    resolved.URLSource,
-		InstanceName: resolved.InstanceName,
-		AgentName:    resolved.AgentName,
-		AgentSource:  resolved.AgentSource,
-		Token:        resolved.Token,
-		TokenSource:  resolved.TokenSource,
-		AutoUpdate:   auto,
-		HTTP:         &http.Client{Timeout: timeout},
+		URL:           resolved.URL,
+		URLSource:     resolved.URLSource,
+		InstanceName:  resolved.InstanceName,
+		AgentName:     resolved.AgentName,
+		AgentSource:   resolved.AgentSource,
+		Token:         resolved.Token,
+		TokenSource:   resolved.TokenSource,
+		ProfileID:     resolved.ProfileID,
+		ProfileSource: resolved.ProfileSource,
+		AutoUpdate:    auto,
+		HTTP:          &http.Client{Timeout: timeout},
 	}
 }
 
@@ -338,9 +351,7 @@ func (c *Client) request(method, path string, body any) (int, any) {
 		if err != nil {
 			die(fmt.Sprintf("构造请求失败: %v", err), 2)
 		}
-		if c.Token != "" {
-			req.Header.Set("Authorization", "Bearer "+c.Token)
-		}
+		c.applyAuthHeaders(req.Header)
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("User-Agent", "heinote-cli/"+Version)
 

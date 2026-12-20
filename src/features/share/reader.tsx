@@ -203,34 +203,39 @@ function BlockBody({ block, context }: { block: Block; context: ReaderContext })
       const diagramLabel = langId === "plantuml" ? "PlantUML diagram" : "Mermaid diagram";
       const diagramSourceLabel = langId === "plantuml" ? "PlantUML 源码" : "Mermaid 源码";
       const staticSvg = isDiagram ? context.diagramSvg?.(block.id, source) : undefined;
-      /* A diagram block reads as its diagram here, the source under it —
-         in static HTML exports, tuck the source inside a zero-JS <details>
-         disclosure when the diagram rendered so the page stays clean while
-         keeping the diagram text copyable. */
-      if (isDiagram && context.staticExport) {
-        if (staticSvg) {
-          return <>
-            <div className={diagramClass} role="region" tabIndex={0} aria-label={diagramLabel}>
-              <div className={diagramHostClass} dangerouslySetInnerHTML={{ __html: staticSvg }} />
-            </div>
+      /* A diagram block reads as its diagram here; keep the raw source tucked
+         inside a collapsed <details> disclosure so the reader sees the diagram
+         without duplicate text while keeping the source copyable on demand. */
+      if (isDiagram) {
+        if (context.staticExport) {
+          if (staticSvg) {
+            return <>
+              <div className={diagramClass} role="region" tabIndex={0} aria-label={diagramLabel}>
+                <div className={diagramHostClass} dangerouslySetInnerHTML={{ __html: staticSvg }} />
+              </div>
+              <details className={diagramSourceClass}>
+                <summary>{diagramSourceLabel}</summary>
+                <ReaderCode source={source} language={block.language} />
+              </details>
+            </>;
+          }
+          return <ReaderCode source={source} language={block.language} />;
+        }
+        return <>
+          {staticSvg
+            ? <div className={diagramClass} role="region" tabIndex={0} aria-label={diagramLabel}><div className={diagramHostClass} dangerouslySetInnerHTML={{ __html: staticSvg }} /></div>
+            : langId === "plantuml"
+              ? <PlantUmlDiagram text={source} eager={context.eagerMedia} onRendered={context.onMediaReady} />
+              : <MermaidDiagram text={source} eager={context.eagerMedia} onRendered={context.onMediaReady} />}
+          {source.trim() ? (
             <details className={diagramSourceClass}>
               <summary>{diagramSourceLabel}</summary>
               <ReaderCode source={source} language={block.language} />
             </details>
-          </>;
-        }
-        return <ReaderCode source={source} language={block.language} />;
+          ) : null}
+        </>;
       }
-      return <>
-        {isDiagram
-          ? (staticSvg
-            ? <div className={diagramClass} role="region" tabIndex={0} aria-label={diagramLabel}><div className={diagramHostClass} dangerouslySetInnerHTML={{ __html: staticSvg }} /></div>
-            : langId === "plantuml"
-              ? <PlantUmlDiagram text={source} eager={context.eagerMedia} onRendered={context.onMediaReady} />
-              : <MermaidDiagram text={source} eager={context.eagerMedia} onRendered={context.onMediaReady} />)
-          : null}
-        <ReaderCode source={source} language={block.language} />
-      </>;
+      return <ReaderCode source={source} language={block.language} />;
     }
     case "equation":
       return <div className="public-reader__equation"><MathView expression={block.content.map((run) => run.text).join("")} display output={context.staticExport ? "mathml" : "htmlAndMathml"} /></div>;

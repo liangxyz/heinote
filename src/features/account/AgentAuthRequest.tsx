@@ -1,3 +1,4 @@
+import { Laptop } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AgentMark } from "../../components/AgentMark";
 import { syncThemeColor } from "../../platform/pwa";
@@ -30,6 +31,7 @@ interface PendingRequest {
   id: string; name: string; displayName?: string;
   avatar?: string | null; avatarData?: string | null;
   requestedScopes?: string[] | null;
+  deviceId?: string | null; deviceName?: string | null;
   access: "read" | "write";
   ip: string; createdAt: string; expiresAt: string;
   webhookUrl?: string | null;
@@ -172,10 +174,12 @@ export function AgentAuthRequest({ requestId, leave }: { requestId: string; leav
   };
 
   const req = view.kind === "pending" ? view.request : null;
+  const isDeviceAuth = Boolean(req?.deviceId);
+  const subjectName = req ? (isDeviceAuth ? (req.deviceName || req.displayName || req.name) : (req.displayName || req.name)) : "";
   const access = req?.access === "read" ? "读" : "写";
   return (
     <main className="agent-auth">
-      <section className="agent-auth__card" aria-label={req ? `授权 ${req.name} 访问` : "授权请求"}>
+      <section className="agent-auth__card" aria-label={req ? (isDeviceAuth ? `授权设备 ${subjectName} 访问` : `授权 ${subjectName} 访问`) : "授权请求"}>
         <div className="agent-auth__brand"><img src="/brand/heinote-icon.png" width="16" height="16" alt="" />小黑笔记</div>
 
         {view.kind === "loading" ? <p className="agent-auth__muted">正在核对链接…</p> : null}
@@ -183,23 +187,37 @@ export function AgentAuthRequest({ requestId, leave }: { requestId: string; leav
         {req ? (
           <>
             <div className="agent-auth__who">
-              {req.avatarData ? (
+              {isDeviceAuth ? (
+                <span className="agent-wb-entity__icon" aria-hidden="true"><Laptop size={18} /></span>
+              ) : req.avatarData ? (
                 <img src={req.avatarData} width={32} height={32} alt="" style={{ borderRadius: "50%", objectFit: "cover" }} />
               ) : (
                 <AgentMark
-                  id={req.avatar?.startsWith("preset:") ? req.avatar.slice("preset:".length) : presetFor(req.displayName || req.name)}
-                  name={req.displayName || req.name}
+                  id={req.avatar?.startsWith("preset:") ? req.avatar.slice("preset:".length) : presetFor(subjectName)}
+                  name={subjectName}
                   size={32}
                 />
               )}
               <div>
-                <div className="agent-auth__name">{req.displayName || req.name}</div>
-                <div className="agent-auth__meta">来源 {req.ip} · {expiresIn(req.expiresAt)}</div>
+                <div className="agent-auth__name">{subjectName}</div>
+                <div className="agent-auth__meta">
+                  {isDeviceAuth ? `本机设备授权 · ${req.deviceId} · ` : ""}来源 {req.ip} · {expiresIn(req.expiresAt)}
+                </div>
               </div>
             </div>
-            <h3 className="agent-auth__title">授权 {req.displayName || req.name} {access}权限？</h3>
+            <h3 className="agent-auth__title">
+              {isDeviceAuth ? `授权这台电脑「${subjectName}」${access}权限？` : `授权 ${subjectName} ${access}权限？`}
+            </h3>
             <p className="agent-auth__body">
-              它可以<b>{req.access === "read" ? "读取你的页面" : "读取、创建和修改你的页面"}</b>。身份自称未验证。
+              {isDeviceAuth ? (
+                <>
+                  批准后，这台电脑可<b>{req.access === "read" ? "读取你的页面" : "读取、创建和修改你的页面"}</b>，本机各 Agent 无需重复审批即可创建或复用持久 Profile 并共享本次权限范围。
+                </>
+              ) : (
+                <>
+                  它可以<b>{req.access === "read" ? "读取你的页面" : "读取、创建和修改你的页面"}</b>。身份自称未验证。
+                </>
+              )}
             </p>
             <div className="agent-auth__webhook">
               <label className="agent-auth__wh-toggle">
@@ -281,15 +299,15 @@ export function AgentAuthRequest({ requestId, leave }: { requestId: string; leav
               </div>
             ) : null}
             <ul className="agent-auth__hint">
-              <li>批准后可在「设置 · 令牌」里随时修改或撤销</li>
-              <li>令牌{req.webhookUrl && webhookEnabled ? "与 Webhook 签名密钥" : ""}只经它的下一次轮询下发一次</li>
+              <li>{isDeviceAuth ? "批准后可在「设置 · Agent · 我的电脑」里随时查看本机 Agent 或一键撤销整台设备" : "批准后可在「设置 · 令牌」里随时修改或撤销"}</li>
+              <li>{isDeviceAuth ? "仅绑定到此电脑设备 ID，无法被普通 API 令牌或其它设备冒用" : `令牌${req.webhookUrl && webhookEnabled ? "与 Webhook 签名密钥" : ""}只经它的下一次轮询下发一次`}</li>
             </ul>
             <div className="agent-auth__act">
               <button type="button" className="btn btn--danger" disabled={Boolean(busy)} onClick={() => void resolve(false)}>
                 {busy === "deny" ? "拒绝中…" : "拒绝"}
               </button>
               <button type="button" className="btn btn--primary agent-auth__approve" disabled={Boolean(busy)} onClick={() => void resolve(true)}>
-                {busy === "approve" ? "批准中…" : "批准访问"}
+                {busy === "approve" ? "批准中…" : (isDeviceAuth ? "批准此电脑" : "批准访问")}
               </button>
             </div>
           </>

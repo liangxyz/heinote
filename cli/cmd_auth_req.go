@@ -48,6 +48,8 @@ func cmdConfig(c *Client, rawArgs []string) {
 			"instance":            c.InstanceName,
 			"agent":               c.AgentName,
 			"agentSource":         c.AgentSource,
+			"profileId":           c.ProfileID,
+			"deviceId":            ensureLocalDeviceID(),
 			"HEINOTE_TOKEN":       tokState,
 			"tokenSource":         c.TokenSource,
 			"HEINOTE_AUTO_UPDATE": c.AutoUpdate,
@@ -73,6 +75,20 @@ func cmdConfig(c *Client, rawArgs []string) {
 			targetURL = c.URL
 		}
 		tok := strings.TrimSpace(a.str("token"))
+		if agentKey == "" && tok != "" {
+			savedInst, saveErr := saveInstanceDeviceToken(instKey, targetURL, tok)
+			if saveErr != nil {
+				die(saveErr.Error(), 2)
+			}
+			fmt.Fprintf(os.Stderr, "# 设备共享令牌已写入 %s (instance=%s)\n", profilesConfigPath(), savedInst)
+			emit(200, map[string]any{
+				"savedTo":  profilesConfigPath(),
+				"instance": savedInst,
+				"device":   true,
+				"url":      normalizeOrigin(targetURL),
+			})
+			return
+		}
 		savedInst, savedAgent, saveErr := saveProfileCredential(instKey, targetURL, agentKey, nil, tok, "")
 		if saveErr != nil {
 			die(saveErr.Error(), 2)
@@ -122,6 +138,9 @@ type authRequestOpts struct {
 	TimeoutSec    int
 	IntervalSec   float64
 	ShouldOpen    bool
+	DeviceLevel   bool
+	DeviceID      string
+	DeviceName    string
 }
 
 type authRequestOutcome struct {
@@ -163,6 +182,14 @@ func runAuthRequestFlow(ctx context.Context, c *Client, opts authRequestOpts) (*
 	reqBody := map[string]any{"name": opts.Name, "access": opts.Access}
 	if opts.DisplayName != "" {
 		reqBody["displayName"] = opts.DisplayName
+	}
+	if opts.DeviceID != "" {
+		reqBody["deviceId"] = opts.DeviceID
+		if opts.DeviceName != "" {
+			reqBody["deviceName"] = opts.DeviceName
+		} else {
+			reqBody["deviceName"] = opts.Name
+		}
 	}
 	if opts.Avatar != "" {
 		reqBody["avatar"] = opts.Avatar
@@ -235,18 +262,29 @@ func runAuthRequestFlow(ctx context.Context, c *Client, opts authRequestOpts) (*
 				return nil, fmt.Errorf("请求已批准但令牌未下发（token 只在首次轮询返回一次）。若你之前已拿过，直接用它；否则请用户在设置里重建。")
 			}
 			ws, _ := polled["webhookSecret"].(string)
-			profile := &AgentProfile{
-				Name:        opts.Name,
-				DisplayName: opts.DisplayName,
-				Avatar:      opts.Avatar,
-				AvatarFile:  opts.AvatarFile,
-				Access:      opts.Access,
+			var savedInst, savedAgent string
+			if opts.DeviceLevel && opts.AgentKey == "" && ws == "" {
+				var saveErr error
+				savedInst, saveErr = saveInstanceDeviceToken(opts.InstanceKey, opts.TargetURL, token)
+				if saveErr != nil {
+					return nil, saveErr
+				}
+				fmt.Fprintf(os.Stderr, "# 设备共享令牌已保存到 %s (instance=%s)，本机各 Agent 可通过 `heinote profile create` 共用\n", profilesConfigPath(), savedInst)
+			} else {
+				profile := &AgentProfile{
+					Name:        opts.Name,
+					DisplayName: opts.DisplayName,
+					Avatar:      opts.Avatar,
+					AvatarFile:  opts.AvatarFile,
+					Access:      opts.Access,
+				}
+				var saveErr error
+				savedInst, savedAgent, saveErr = saveProfileCredential(opts.InstanceKey, opts.TargetURL, opts.AgentKey, profile, token, ws)
+				if saveErr != nil {
+					return nil, saveErr
+				}
+				fmt.Fprintf(os.Stderr, "# 令牌已保存到 %s (instance=%s, agent=%s)\n", profilesConfigPath(), savedInst, savedAgent)
 			}
-			savedInst, savedAgent, saveErr := saveProfileCredential(opts.InstanceKey, opts.TargetURL, opts.AgentKey, profile, token, ws)
-			if saveErr != nil {
-				return nil, saveErr
-			}
-			fmt.Fprintf(os.Stderr, "# 令牌已保存到 %s (instance=%s, agent=%s)\n", profilesConfigPath(), savedInst, savedAgent)
 			wu, _ := polled["webhookUrl"].(string)
 			return &authRequestOutcome{
 				HTTPStatus:    pollSt,
@@ -278,6 +316,7 @@ func cmdAuthRequest(c *Client, rawArgs []string) {
 		{name: "scopes"},
 		{name: "instance"},
 		{name: "agent"},
+		{name: "device", isBool: true},
 		{name: "access"},
 		{name: "webhook-url"},
 		{name: "webhook-events"},
@@ -308,13 +347,19 @@ func cmdAuthRequest(c *Client, rawArgs []string) {
 		}
 	}
 
+	deviceLevel := a.flag("device")
 	agentKey := strings.TrimSpace(a.str("agent"))
-	if agentKey != "" {
-		agentKey = validateProfileKey("Agent", agentKey)
-	} else if globalAgent != "" {
-		agentKey = validateProfileKey("Agent", globalAgent)
-	} else if c.AgentName != "" && c.AgentName != "default" {
-		agentKey = c.AgentName
+	if deviceLevel && agentKey != "" {
+		die("--device 与 --agent 不能同时指定（--device 申请全机共享设备令牌）", 2)
+	}
+	if !deviceLevel {
+		if agentKey != "" {
+			agentKey = validateProfileKey("Agent", agentKey)
+		} else if globalAgent != "" {
+			agentKey = validateProfileKey("Agent", globalAgent)
+		} else if c.AgentName != "" && c.AgentName != "default" {
+			agentKey = c.AgentName
+		}
 	}
 
 	var savedProfile AgentProfile
@@ -327,6 +372,13 @@ func cmdAuthRequest(c *Client, rawArgs []string) {
 	}
 
 	name := strings.TrimSpace(a.str("name"))
+	if name == "" && deviceLevel {
+		if h, hErr := os.Hostname(); hErr == nil && strings.TrimSpace(h) != "" {
+			name = strings.TrimSpace(h)
+		} else {
+			name = "My-PC"
+		}
+	}
 	if name == "" && hasSavedProfile {
 		name = strings.TrimSpace(savedProfile.Name)
 	}
@@ -334,7 +386,7 @@ func cmdAuthRequest(c *Client, rawArgs []string) {
 		name = agentKey
 	}
 	if name == "" {
-		die("auth-request 需要 --name <NAME>（或 --agent <已保存档案>）", 2)
+		die("auth-request 需要 --name <NAME>（或 --device / --agent <已保存档案>）", 2)
 	}
 
 	displayName := strings.TrimSpace(a.str("display-name"))
@@ -411,6 +463,9 @@ func cmdAuthRequest(c *Client, rawArgs []string) {
 		TimeoutSec:    timeoutSec,
 		IntervalSec:   intervalSec,
 		ShouldOpen:    shouldOpen,
+		DeviceLevel:   deviceLevel,
+		DeviceID:      func() string { if deviceLevel { return ensureLocalDeviceID() }; return "" }(),
+		DeviceName:    func() string { if deviceLevel { return name }; return "" }(),
 	})
 	if flowErr != nil {
 		if strings.Contains(flowErr.Error(), "超时未获处理") {
@@ -427,6 +482,7 @@ func cmdAuthRequest(c *Client, rawArgs []string) {
 		"savedTo":  profilesConfigPath(),
 		"instance": outcome.SavedInstance,
 		"agent":    outcome.SavedAgent,
+		"device":   deviceLevel,
 		"url":      normalizeOrigin(targetURL),
 	}
 	if outcome.WebhookSecret != "" {
@@ -494,6 +550,8 @@ func cmdDoctor(c *Client, rawArgs []string) {
 		"urlSource":       c.URLSource,
 		"instance":        c.InstanceName,
 		"agent":           c.AgentName,
+		"profileId":       c.ProfileID,
+		"deviceId":        ensureLocalDeviceID(),
 		"tokenSource":     c.TokenSource,
 		"autoUpdate":      c.AutoUpdate,
 		"tokenConfigured": c.Token != "",
@@ -531,7 +589,7 @@ func cmdDoctor(c *Client, rawArgs []string) {
 		hints = append(hints, "未配置 HEINOTE_TOKEN：运行 `heinote auth-request --name \"MyAgent\"` 一键申请访问令牌。")
 	} else if result["serverReachable"] == true {
 		req, _ := http.NewRequest("GET", c.URL+"/api/v1/spaces", nil)
-		req.Header.Set("Authorization", "Bearer "+c.Token)
+		c.applyAuthHeaders(req.Header)
 		req.Header.Set("User-Agent", "heinote-cli/"+Version)
 		if res, err := httpClient.Do(req); err != nil {
 			result["authError"] = err.Error()

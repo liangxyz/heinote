@@ -41,13 +41,34 @@ test("a mermaid code block draws its diagram and keeps it in step with the sourc
   await expect(code.getByRole("combobox", { name: "Code language" })).toContainText("Mermaid");
 
   // Typing into the block: the diagram appears once Pele's chunk lands.
-  await code.locator('.block__editable[contenteditable="true"]').pressSequentially("flowchart LR\n  Start --> End");
+  const editable = code.locator('.block__editable[contenteditable="true"]');
+  const sourceToggle = code.getByRole("button", { name: "源码", exact: true });
+  await editable.pressSequentially("flowchart LR\n  Start --> End");
   const diagram = code.locator(".mermaid svg");
   await expect(diagram).toBeVisible({ timeout: 20000 });
   await expect(diagram).toContainText("Start");
+  await expect(sourceToggle).toHaveAttribute("aria-pressed", "true");
 
-  // Edits redraw: a node renamed shows up in the SVG.
-  const editable = code.locator('.block__editable[contenteditable="true"]');
+  // Leaving focus collapses the source so only the rendered diagram stays visible.
+  await page.locator(".doc__title").first().click();
+  await expect(diagram).toBeVisible();
+  await expect(code.locator(".block__editable")).toHaveCount(0);
+  await expect(sourceToggle).toHaveAttribute("aria-pressed", "false");
+
+  // Clicking the source toggle re-opens and focuses the editable source.
+  await sourceToggle.click();
+  await expect(editable).toBeVisible();
+  await expect(editable).toBeFocused();
+  await expect(sourceToggle).toHaveAttribute("aria-pressed", "true");
+
+  // Clicking the toggle again collapses it cleanly without re-opening.
+  await sourceToggle.click();
+  await expect(code.locator(".block__editable")).toHaveCount(0);
+  await expect(sourceToggle).toHaveAttribute("aria-pressed", "false");
+
+  // Re-open to verify edits redraw: a node renamed shows up in the SVG.
+  await sourceToggle.click();
+  await expect(editable).toBeVisible();
   await editable.click();
   await page.keyboard.press("Home");
   await page.keyboard.press("ArrowRight");
@@ -64,6 +85,13 @@ test("a mermaid code block draws its diagram and keeps it in step with the sourc
   await editable.press("Enter");
   await editable.pressSequentially("this is not : a diagram -->");
   await expect(code.locator(".pele-error")).toBeVisible({ timeout: 20000 });
+  await expect(editable).toBeVisible();
+
+  // Emptying the code keeps the source visible even after blur so the user can type again.
+  await editable.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Backspace");
+  await page.locator(".doc__title").first().click();
   await expect(editable).toBeVisible();
 });
 
@@ -112,9 +140,18 @@ test("a shared page shows the diagram to a guest", async ({ page, browser }) => 
   const diagram = reader.locator(".mermaid svg");
   await expect(diagram).toBeVisible({ timeout: 30000 });
   await expect(diagram).toContainText("读者");
-  // The reader gets the picture alone: no editor, language picker stays disabled.
+  // The reader gets the picture alone by default: source stays collapsed until toggled,
+  // no editable host is mounted, and the language picker stays disabled.
   await expect(reader.locator('.block__editable[contenteditable="true"]')).toHaveCount(0);
+  await expect(reader.locator(".block--code .block__editable")).toHaveCount(0);
   await expect(reader.locator(".block__code-lang button")).toBeDisabled();
+  const readerToggle = reader.locator(".block--code").first().getByRole("button", { name: "源码", exact: true });
+  await expect(readerToggle).toBeEnabled();
+  await readerToggle.click();
+  await expect(reader.locator(".block--code .block__editable")).toBeVisible();
+  await expect(reader.locator(".block--code .block__editable")).toContainText("sequenceDiagram");
+  await readerToggle.click();
+  await expect(reader.locator(".block--code .block__editable")).toHaveCount(0);
   await guest.close();
 });
 

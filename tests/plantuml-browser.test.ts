@@ -42,14 +42,23 @@ test("a plantuml code block draws sequence & Viz-laid-out class diagrams and kee
 
   // Class diagram exercises Viz.js (Graphviz dot) inside @plantuml/core.
   const editable = code.locator('.block__editable[contenteditable="true"]');
+  const sourceToggle = code.getByRole("button", { name: "源码", exact: true });
   await editable.pressSequentially("@startuml\nclass Author\nclass Note\nAuthor --> Note\n@enduml");
   const diagram = code.locator(".plantuml svg");
   await expect(diagram).toBeVisible({ timeout: 30000 });
   await expect(diagram).toContainText("Author");
   await expect(diagram).toContainText("Note");
 
-  // Edits redraw: select all inside the code block and replace with Memo.
-  await editable.click();
+  // Leaving focus collapses the source so only the rendered PlantUML diagram stays visible.
+  await page.locator(".doc__title").first().click();
+  await expect(diagram).toBeVisible();
+  await expect(code.locator(".block__editable")).toHaveCount(0);
+  await expect(sourceToggle).toHaveAttribute("aria-pressed", "false");
+
+  // Clicking the source toggle re-opens the source for editing and redraws on change.
+  await sourceToggle.click();
+  await expect(editable).toBeVisible();
+  await expect(editable).toBeFocused();
   await page.keyboard.press("ControlOrMeta+a");
   await editable.pressSequentially("@startuml\nclass Author\nclass Memo\nAuthor --> Memo\n@enduml");
   await expect(diagram).toContainText("Memo", { timeout: 20000 });
@@ -99,6 +108,13 @@ test("a shared page and offline HTML export render PlantUML diagrams for guests"
   await expect(diagram).toBeVisible({ timeout: 30000 });
   await expect(diagram).toContainText("读者");
   await expect(reader.locator('.block__editable[contenteditable="true"]')).toHaveCount(0);
+  await expect(reader.locator(".block--code .block__editable")).toHaveCount(0);
+  const readerToggle = reader.locator(".block--code").first().getByRole("button", { name: "源码", exact: true });
+  await readerToggle.click();
+  await expect(reader.locator(".block--code .block__editable")).toBeVisible();
+  await expect(reader.locator(".block--code .block__editable")).toContainText("@startuml");
+  await readerToggle.click();
+  await expect(reader.locator(".block--code .block__editable")).toHaveCount(0);
   await guest.close();
 
   // Also verify offline HTML export embeds pre-rendered PlantUML SVG cleanly.

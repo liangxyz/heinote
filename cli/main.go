@@ -1156,6 +1156,23 @@ func init() {
 		requireToken: false,
 		run:          cmdInstance,
 	})
+	register("profile", commandSpec{
+		group: "认证、诊断与更新",
+		usage: "heinote profile [list [--local] | create <key> [--name N] [--display-name D] [--avatar A] [--update] [--default] | use <key> | remove <key>]",
+		help:  "管理本机共享设备令牌下的持久 Agent Profile（免重复审批，固定身份不漂移）",
+		flags: []flagSpec{
+			{name: "name", valueName: "NAME", help: "新建 Profile 时的显示名（已有同 key Profile 默认幂等复用不覆写）"},
+			{name: "display-name", valueName: "TEXT", help: "与 --name 等价的显示名"},
+			{name: "avatar", valueName: "REF", help: "预设头像（preset:claude/gpt/gemini/cursor/deepseek 或 initial）"},
+			{name: "adapter", valueName: "NAME", help: "可选：适配器标识（默认 profile）"},
+			{name: "device-name", valueName: "NAME", help: "可选：设备显示名（默认取本机主机名）"},
+			{name: "update", isBool: true, help: "当同 key Profile 已存在时显式更新其显示名与头像"},
+			{name: "default", isBool: true, help: "创建后设为本机默认 Agent Profile"},
+			{name: "local", isBool: true, help: "list 时仅列出本地配置，不请求服务端"},
+		},
+		requireToken: false,
+		run:          cmdProfile,
+	})
 	register("agent", commandSpec{
 		group: "认证、诊断与更新",
 		usage: "heinote agent [list | set <key> [--name N] [--display-name D] [--avatar A] [--avatar-file F] [--access read|write] [--default] | use <key> | remove <key>]",
@@ -1197,10 +1214,11 @@ func init() {
 	})
 	register("auth-request", commandSpec{
 		group: "认证、诊断与更新",
-		usage: "heinote auth-request [--name NAME] [--display-name D] [--avatar A] [--avatar-file F] [--scopes S1,S2] [--instance I] [--agent KEY] [--access read|write] [--webhook-url URL] [--webhook-events LIST] [--no-open] [--timeout SEC]",
-		help:  "申请一条 Agent 令牌（自动捎带本地 Agent 档案并按实例保存，不覆盖旧凭证）",
+		usage: "heinote auth-request [--device] [--name NAME] [--display-name D] [--avatar A] [--avatar-file F] [--scopes S1,S2] [--instance I] [--agent KEY] [--access read|write] [--webhook-url URL] [--webhook-events LIST] [--no-open] [--timeout SEC]",
+		help:  "申请一条设备共享令牌（--device）或单 Agent 令牌（自动保存到 config.json，不覆盖旧凭证）",
 		flags: []flagSpec{
-			{name: "name", valueName: "NAME", help: "显示在授权页上的 Agent 自称（使用已保存 --agent 档案时可省）"},
+			{name: "device", isBool: true, help: "申请全机共享设备令牌（一次批准后，本机各 Agent 可用 `heinote profile create` 免审批建持久 Profile）"},
+			{name: "name", valueName: "NAME", help: "显示在授权页上的 Agent/设备自称（--device 或已保存 --agent 档案时可省）"},
 			{name: "display-name", valueName: "TEXT", help: "可选：Agent 显示名（缺省取本地档案或 --name）"},
 			{name: "avatar", valueName: "REF", help: "可选：预设头像（preset:<id> 或 initial）"},
 			{name: "avatar-file", valueName: "FILE", help: "可选：本地头像图片（PNG/JPEG/WebP，≤ 64 KiB）"},

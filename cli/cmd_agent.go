@@ -206,16 +206,16 @@ func ensureServeClientToken(ctx context.Context, c *Client, deviceName string, n
 		return nil
 	}
 	agentKey := ""
+	deviceLevel := true
 	if globalAgent != "" {
 		agentKey = validateProfileKey("Agent", globalAgent)
-	} else if c.AgentName != "" && c.AgentName != "default" {
-		agentKey = c.AgentName
+		deviceLevel = false
 	}
 	reqName := strings.TrimSpace(deviceName)
 	if reqName == "" {
 		reqName = "My-PC"
 	}
-	fmt.Fprintf(os.Stderr, "# 实例 %s 尚未配置访问令牌，正在为本机设备「%s」自动发起授权请求…\n", c.URL, reqName)
+	fmt.Fprintf(os.Stderr, "# 实例 %s 尚未配置访问令牌，正在为本机设备「%s」自动发起设备授权请求…\n", c.URL, reqName)
 	shouldOpen := c.URLSource != "desktop_runtime" && !noOpen
 	outcome, err := runAuthRequestFlow(ctx, c, authRequestOpts{
 		TargetURL:   c.URL,
@@ -228,6 +228,9 @@ func ensureServeClientToken(ctx context.Context, c *Client, deviceName string, n
 		TimeoutSec:  timeoutSec,
 		IntervalSec: serveAuthPollInterval,
 		ShouldOpen:  shouldOpen,
+		DeviceLevel: deviceLevel,
+		DeviceID:    func() string { if deviceLevel { return ensureLocalDeviceID() }; return "" }(),
+		DeviceName:  func() string { if deviceLevel { return reqName }; return "" }(),
 	})
 	if err != nil {
 		return err
@@ -236,7 +239,11 @@ func ensureServeClientToken(ctx context.Context, c *Client, deviceName string, n
 		return fmt.Errorf("授权未通过（HTTP %d）：%v", outcome.HTTPStatus, outcome.RawPayload)
 	}
 	c.Token = outcome.Token
-	c.TokenSource = "profile"
+	if deviceLevel {
+		c.TokenSource = "device"
+	} else {
+		c.TokenSource = "profile"
+	}
 	if outcome.SavedInstance != "" {
 		c.InstanceName = outcome.SavedInstance
 	}

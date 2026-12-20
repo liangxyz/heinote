@@ -15,6 +15,48 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.135",
+    "date": "2026-12-20",
+    "items": [
+      {
+        "category": "fix",
+        "text": "修复 Mermaid / PlantUML 图表代码块渲染后原始源码仍重复显示在图表下方的问题（#23）：文档、待办详情备注与公开分享页的图表代码块默认只展示渲染后的图表，右上角新增「源码」切换按钮（编辑态点击或双击图表即可展开编辑，焦点离开自动收起，空代码块保持源码可见以便输入）；画布只读视图的图表源码同步收进默认折叠的 `<details>`。"
+      }
+    ]
+  },
+  {
+    "version": "0.1.134",
+    "date": "2026-12-20",
+    "items": [
+      {
+        "category": "feature",
+        "text": "将设备授权升级为服务端与界面的一等实体（数据库迁移 023）：`heinote auth-request --device` 与 `heinote agent serve` 自动授权会向服务端申报持久 `deviceId` 与 `deviceName`，网页审批页明确显示为「授权这台电脑」，批准后直接归入「设置 → Agent → 我的电脑」统一管理与一键撤销（不再混入普通 API 令牌或聊天室 `@` 列表）；服务端强制校验持久 Agent Profile 的同设备归属，禁止普通单用途 API 令牌或其它设备冒用。"
+      },
+      {
+        "category": "fix",
+        "text": "从源头根治发版后浏览器 Service Worker 预缓存引发的瞬时并发风暴与反代限流：将 `lucide-react` 44 个百字节碎图标合并为单个 `lucide-icons` chunk（预缓存 URL 从 86 个降至 43 个），并将 `sw.js` 安装预缓存改为复用旧缓存中未变更的内容哈希文件、取消 `cache: \"reload\"` 穿透及限制为 4 并发温和拉取。"
+      }
+    ]
+  },
+  {
+    "version": "0.1.133",
+    "date": "2026-12-20",
+    "items": [
+      {
+        "category": "feature",
+        "text": "支持「一机一把设备共享令牌 + 持久 Agent Profile」：电脑只需通过 `heinote auth-request --device` 或 `heinote agent serve` 授权一次，本机各 Agent 可用 `heinote profile list / create / use` 免重复审批创建或认领稳定 Profile（与 `agent serve` 扫出的同设备同 `key` Agent 共用同一实体，重复认领默认保留原显示名与头像防漂移）；后续请求通过 `X-HeiNote-Profile` 固定署名，读写权限、空间白名单与审计轨迹仍完全受原设备令牌约束；撤销令牌同时立即断开对应的本机中转 WebSocket 连接。"
+      },
+      {
+        "category": "improvement",
+        "text": "引入 SQLite FTS5 增量全文搜索索引，消除全库扫描，显著提升跨空间页面、闪念与待办的搜索速度。"
+      },
+      {
+        "category": "fix",
+        "text": "统一移动端底栏搜索入口为居中稳定图标，优化窄屏触控与视觉一致性。"
+      }
+    ]
+  },
+  {
     "version": "0.1.132",
     "date": "2026-12-18",
     "items": [

@@ -18,12 +18,12 @@ import (
 	"time"
 )
 
-func putRawChunk(endpoint, token string, data []byte) (int, any, error) {
+func putRawChunk(endpoint string, c *Client, data []byte) (int, any, error) {
 	req, err := http.NewRequest("PUT", endpoint, bytes.NewReader(data))
 	if err != nil {
 		return 0, nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	c.applyAuthHeaders(req.Header)
 	req.Header.Set("Content-Type", "application/octet-stream")
 	req.Header.Set("User-Agent", "heinote-cli/"+Version)
 	httpClient := &http.Client{Timeout: 120 * time.Second}
@@ -426,7 +426,7 @@ func cmdImport(c *Client, rawArgs []string) {
 					var lastErr string
 					okUpload := false
 					for attempt := 0; attempt < 3; attempt++ {
-						stCode, resp, uerr := putRawChunk(endpoint, c.Token, chunk)
+						stCode, resp, uerr := putRawChunk(endpoint, c, chunk)
 						if uerr == nil && stCode < 400 {
 							okUpload = true
 							break

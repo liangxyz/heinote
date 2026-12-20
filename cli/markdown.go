@@ -93,7 +93,7 @@ func uploadFile(c *Client, scope, filePath, remotePath, name, contentType string
 		die(fmt.Sprintf("构造上传请求失败: %v", err), 2)
 	}
 	req.ContentLength = info.Size()
-	req.Header.Set("Authorization", "Bearer "+c.Token)
+	c.applyAuthHeaders(req.Header)
 	req.Header.Set("Content-Type", media)
 	req.Header.Set("User-Agent", "heinote-cli/"+Version)
 
@@ -161,7 +161,7 @@ func uploadFileChunked(c *Client, scope, localPath string, size int64, remotePat
 		if err != nil {
 			die(fmt.Sprintf("构造分片请求失败: %v", err), 2)
 		}
-		req.Header.Set("Authorization", "Bearer "+c.Token)
+		c.applyAuthHeaders(req.Header)
 		req.Header.Set("Content-Type", "application/octet-stream")
 		req.Header.Set("User-Agent", "heinote-cli/"+Version)
 		res, err := httpClient.Do(req)

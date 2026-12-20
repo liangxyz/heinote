@@ -35,9 +35,7 @@ func exportZipE(c *Client, space, outPath string, stdout io.Writer) (int, any, e
 	if err != nil {
 		return 0, nil, fmt.Errorf("构造导出请求失败: %w", err)
 	}
-	if c.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.Token)
-	}
+	c.applyAuthHeaders(req.Header)
 	req.Header.Set("User-Agent", "heinote-cli/"+Version)
 
 	httpClient := c.HTTP

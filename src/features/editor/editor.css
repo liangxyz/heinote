@@ -1570,16 +1570,48 @@ pre.block__editable {
 
 .block__code-lang { max-width: min(100%, 240px); }
 
+.block__code-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.block__code-source-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1;
+  transition: background var(--t-tap) var(--e-out), color var(--t-tap) var(--e-out);
+}
+
+.block__code-source-toggle:hover,
+.block__code-source-toggle:focus-visible,
+.block__code-source-toggle.is-active {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
 .block__code-bar .icon-btn {
   width: 22px;
   height: 22px;
-  margin-left: auto;
   opacity: 0;
 }
 
 .block--code:hover .block__code-bar .icon-btn,
 .block__code-bar .icon-btn:focus-visible {
   opacity: 1;
+}
+
+.block__code--diagram.is-source-open:not(.is-diagram-empty) .block__code-source {
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hairline);
 }
 
 /* Mermaid styles live in `src/styles/content-rich.css`. */

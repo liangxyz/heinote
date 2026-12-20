@@ -144,6 +144,21 @@ export default defineConfig({
     },
   },
   build: {
-    rollupOptions: { input: { app: "index.html", select: "components/select.html" } },
+    rolldownOptions: {
+      input: { app: "index.html", select: "components/select.html" },
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              // Merge dozens of tiny (~120 B–2 KB) Lucide icon chunks into a single
+              // cacheable bundle so PWA precaching & page loads avoid HTTP/2 request storms.
+              name: "lucide-icons",
+              test: /[\\/]node_modules[\\/]lucide-react[\\/]/,
+              priority: 20,
+            },
+          ],
+        },
+      },
+    },
   },
 });

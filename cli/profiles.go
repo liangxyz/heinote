@@ -20,15 +20,17 @@ const (
 )
 
 type InstanceEntry struct {
-	URL string `json:"url"`
+	URL   string `json:"url"`
+	Token string `json:"token,omitempty"`
 }
 
 type AgentProfile struct {
-	Name        string `json:"name"`
-	DisplayName string `json:"displayName,omitempty"`
-	Avatar      string `json:"avatar,omitempty"`
-	AvatarFile  string `json:"avatarFile,omitempty"`
-	Access      string `json:"access,omitempty"`
+	Name        string            `json:"name"`
+	DisplayName string            `json:"displayName,omitempty"`
+	Avatar      string            `json:"avatar,omitempty"`
+	AvatarFile  string            `json:"avatarFile,omitempty"`
+	Access      string            `json:"access,omitempty"`
+	ProfileIDs  map[string]string `json:"profileIds,omitempty"`
 }
 
 type CredentialEntry struct {
@@ -250,13 +252,48 @@ func defaultCursorFilePath(c *Client) string {
 }
 
 type resolvedTarget struct {
-	URL          string
-	URLSource    string
-	InstanceName string
-	AgentName    string
-	AgentSource  string
-	Token        string
-	TokenSource  string
+	URL           string
+	URLSource     string
+	InstanceName  string
+	AgentName     string
+	AgentSource   string
+	Token         string
+	TokenSource   string
+	ProfileID     string
+	ProfileSource string
+}
+
+func sharedInstanceToken(pc *ProfilesConfig, instanceName string) (string, string) {
+	if pc == nil || instanceName == "" {
+		return "", ""
+	}
+	if tok := strings.TrimSpace(pc.Instances[instanceName].Token); tok != "" {
+		return tok, "device"
+	}
+	creds := pc.Credentials[instanceName]
+	if len(creds) == 0 {
+		return "", ""
+	}
+	if pc.DefaultAgent != "" {
+		if tok := strings.TrimSpace(creds[pc.DefaultAgent].Token); tok != "" {
+			return tok, "instance_shared"
+		}
+	}
+	var found string
+	for _, entry := range creds {
+		tok := strings.TrimSpace(entry.Token)
+		if tok == "" {
+			continue
+		}
+		if found != "" && found != tok {
+			return "", ""
+		}
+		found = tok
+	}
+	if found != "" {
+		return found, "instance_shared"
+	}
+	return "", ""
 }
 
 func resolveClientTarget(
@@ -366,7 +403,14 @@ func resolveClientTarget(
 		}
 	}
 
-	// Token resolution: explicit flag/env > profile (instance, agent) > legacy env (only when URL matches legacy or no explicit instance/agent override).
+	// Token resolution: explicit flag/env > dedicated (instance, agent) token > instance device token > shared instance token (when bound profileId exists) > legacy env.
+	boundProfileID := ""
+	if out.InstanceName != "" && out.AgentName != "" {
+		if p, ok := pc.Agents[out.AgentName]; ok && p.ProfileIDs != nil {
+			boundProfileID = strings.TrimSpace(p.ProfileIDs[out.InstanceName])
+		}
+	}
+
 	switch {
 	case strings.TrimSpace(flagToken) != "":
 		out.Token = strings.TrimSpace(flagToken)
@@ -377,6 +421,14 @@ func resolveClientTarget(
 	case out.InstanceName != "" && pc.Credentials[out.InstanceName] != nil && strings.TrimSpace(pc.Credentials[out.InstanceName][out.AgentName].Token) != "":
 		out.Token = strings.TrimSpace(pc.Credentials[out.InstanceName][out.AgentName].Token)
 		out.TokenSource = "profile"
+	case out.InstanceName != "" && strings.TrimSpace(pc.Instances[out.InstanceName].Token) != "":
+		out.Token = strings.TrimSpace(pc.Instances[out.InstanceName].Token)
+		out.TokenSource = "device"
+	case boundProfileID != "":
+		if tok, src := sharedInstanceToken(pc, out.InstanceName); tok != "" {
+			out.Token = tok
+			out.TokenSource = src
+		}
 	default:
 		legacyToken := strings.TrimSpace(legacyCfg["HEINOTE_TOKEN"])
 		legacyURL := normalizeOrigin(legacyCfg["HEINOTE_URL"])
@@ -389,7 +441,102 @@ func resolveClientTarget(
 		}
 	}
 
+	if boundProfileID != "" && out.Token != "" && out.TokenSource != "profile" && out.TokenSource != "flag" {
+		out.ProfileID = boundProfileID
+		out.ProfileSource = "profile"
+	}
+
 	return out, nil
+}
+
+func resolveOrCreateInstanceKey(pc *ProfilesConfig, instanceKey, normURL string) string {
+	if instanceKey != "" {
+		return instanceKey
+	}
+	if matched, ok := findInstanceByURL(pc, normURL); ok {
+		return matched
+	}
+	base := deriveInstanceName(normURL)
+	candidate := base
+	for suffix := 2; ; suffix++ {
+		existing, exists := pc.Instances[candidate]
+		if !exists || normalizeOrigin(existing.URL) == normURL {
+			return candidate
+		}
+		candidate = fmt.Sprintf("%s-%d", base, suffix)
+	}
+}
+
+func saveInstanceDeviceToken(instanceKey, instanceURL, token string) (string, error) {
+	pc, err := loadProfilesConfig()
+	if err != nil {
+		return "", err
+	}
+	normURL := normalizeOrigin(instanceURL)
+	instanceKey = resolveOrCreateInstanceKey(pc, instanceKey, normURL)
+	entry := pc.Instances[instanceKey]
+	entry.URL = normURL
+	if strings.TrimSpace(token) != "" {
+		entry.Token = strings.TrimSpace(token)
+	}
+	pc.Instances[instanceKey] = entry
+	if pc.DefaultInstance == "" {
+		pc.DefaultInstance = instanceKey
+	}
+	if err := saveProfilesConfig(pc); err != nil {
+		return "", err
+	}
+	return instanceKey, nil
+}
+
+func saveAgentProfileBinding(instanceKey, instanceURL, agentKey, profileID string, profile *AgentProfile, setDefault bool) (string, error) {
+	pc, err := loadProfilesConfig()
+	if err != nil {
+		return "", err
+	}
+	normURL := normalizeOrigin(instanceURL)
+	instanceKey = resolveOrCreateInstanceKey(pc, instanceKey, normURL)
+	entry := pc.Instances[instanceKey]
+	entry.URL = normURL
+	pc.Instances[instanceKey] = entry
+	if pc.DefaultInstance == "" {
+		pc.DefaultInstance = instanceKey
+	}
+	prev := pc.Agents[agentKey]
+	if profile != nil {
+		if profile.Name != "" {
+			prev.Name = profile.Name
+		}
+		if profile.DisplayName != "" {
+			prev.DisplayName = profile.DisplayName
+		}
+		if profile.Avatar != "" {
+			prev.Avatar = profile.Avatar
+		}
+		if profile.AvatarFile != "" {
+			prev.AvatarFile = profile.AvatarFile
+		}
+		if profile.Access != "" {
+			prev.Access = profile.Access
+		}
+	}
+	if prev.Name == "" {
+		prev.Name = agentKey
+	}
+	if prev.ProfileIDs == nil {
+		prev.ProfileIDs = map[string]string{}
+	}
+	if strings.TrimSpace(profileID) != "" {
+		prev.ProfileIDs[instanceKey] = strings.TrimSpace(profileID)
+	}
+	pc.Agents[agentKey] = prev
+	if setDefault || pc.DefaultAgent == "" {
+		pc.DefaultAgent = agentKey
+	}
+	if err := saveProfilesConfig(pc); err != nil {
+		return "", err
+	}
+	return instanceKey, nil
 }
 
 func saveProfileCredential(instanceKey, instanceURL, agentKey string, profile *AgentProfile, token, webhookSecret string) (string, string, error) {
@@ -420,7 +567,9 @@ func saveProfileCredential(instanceKey, instanceURL, agentKey string, profile *A
 			agentKey = "default"
 		}
 	}
-	pc.Instances[instanceKey] = InstanceEntry{URL: normURL}
+	entry := pc.Instances[instanceKey]
+	entry.URL = normURL
+	pc.Instances[instanceKey] = entry
 	if pc.DefaultInstance == "" {
 		pc.DefaultInstance = instanceKey
 	}
@@ -514,10 +663,11 @@ func cmdInstance(_ *Client, rawArgs []string) {
 			}
 			sort.Strings(agentKeys)
 			items = append(items, map[string]any{
-				"name":      k,
-				"url":       pc.Instances[k].URL,
-				"isDefault": k == pc.DefaultInstance,
-				"agents":    agentKeys,
+				"name":           k,
+				"url":            pc.Instances[k].URL,
+				"isDefault":      k == pc.DefaultInstance,
+				"hasDeviceToken": strings.TrimSpace(pc.Instances[k].Token) != "",
+				"agents":         agentKeys,
 			})
 		}
 		emit(200, map[string]any{
@@ -538,7 +688,9 @@ func cmdInstance(_ *Client, rawArgs []string) {
 		if !strings.HasPrefix(normURL, "http://") && !strings.HasPrefix(normURL, "https://") {
 			die("实例地址必须以 http:// 或 https:// 开头", 2)
 		}
-		pc.Instances[name] = InstanceEntry{URL: normURL}
+		entry := pc.Instances[name]
+		entry.URL = normURL
+		pc.Instances[name] = entry
 		if a.flag("default") || pc.DefaultInstance == "" {
 			pc.DefaultInstance = name
 		}
@@ -643,6 +795,7 @@ func cmdAgent(_ *Client, rawArgs []string) {
 				"avatar":      p.Avatar,
 				"avatarFile":  p.AvatarFile,
 				"access":      p.Access,
+				"profileIds":  p.ProfileIDs,
 				"isDefault":   k == pc.DefaultAgent,
 				"instances":   insts,
 			})

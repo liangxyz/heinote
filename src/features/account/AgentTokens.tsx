@@ -41,6 +41,8 @@ interface AgentToken {
   embed: boolean;
   adminRead?: boolean;
   allowedScopes?: string[] | null;
+  deviceId?: string | null;
+  deviceName?: string | null;
   createdAt: string;
   lastUsedAt: string | null;
   webhook: WebhookConfig | null;
@@ -118,6 +120,9 @@ interface TokenEvent {
 interface PendingAgentRequest {
   id: string;
   name: string;
+  displayName?: string;
+  deviceId?: string | null;
+  deviceName?: string | null;
   access: "read" | "write";
   ip: string;
   webhookUrl: string | null;
@@ -705,7 +710,10 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
     });
   };
 
-  // Group online devices and offline historical runner agent records by deviceId.
+  const regularTokens = items.filter((item) => !item.deviceId);
+  const deviceTokens = items.filter((item) => Boolean(item.deviceId));
+
+  // Group online devices, authorized device tokens, and persisted runner/CLI agent profiles by deviceId.
   const deviceGroups = (() => {
     const map = new Map<string, {
       deviceId: string;
@@ -714,6 +722,7 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
       cliVersion: string;
       online: boolean;
       agents: RunnerAgentItem[];
+      tokens: AgentToken[];
     }>();
     for (const dev of runnerDevices) {
       map.set(dev.deviceId, {
@@ -723,7 +732,25 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
         cliVersion: dev.cliVersion,
         online: true,
         agents: [],
+        tokens: [],
       });
+    }
+    for (const tok of deviceTokens) {
+      const did = tok.deviceId!;
+      let group = map.get(did);
+      if (!group) {
+        group = {
+          deviceId: did,
+          deviceName: tok.deviceName || tok.displayName || tok.name,
+          platform: "",
+          cliVersion: "",
+          online: false,
+          agents: [],
+          tokens: [],
+        };
+        map.set(did, group);
+      }
+      group.tokens.push(tok);
     }
     for (const ra of runnerAgents) {
       let group = map.get(ra.deviceId);
@@ -735,6 +762,7 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
           cliVersion: "",
           online: ra.online,
           agents: [],
+          tokens: [],
         };
         map.set(ra.deviceId, group);
       }
@@ -743,9 +771,34 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
     }
     return [...map.values()].sort((a, b) => {
       if (a.online !== b.online) return a.online ? -1 : 1;
+      if ((a.tokens.length > 0) !== (b.tokens.length > 0)) return a.tokens.length > 0 ? -1 : 1;
       return a.deviceName.localeCompare(b.deviceName, "zh-CN");
     });
   })();
+
+  const revokeDeviceAuth = async (dev: (typeof deviceGroups)[number]) => {
+    if (!dev.tokens.length) return;
+    setPending(`revoke-device:${dev.deviceId}`);
+    onBusyChange(true);
+    setError("");
+    setNotice("");
+    try {
+      for (const tok of dev.tokens) {
+        await api(`/api/tokens/${encodeURIComponent(tok.id)}`, { method: "DELETE" });
+      }
+      const revokedIds = new Set(dev.tokens.map((t) => t.id));
+      setItems((current) => current.filter((token) => !revokedIds.has(token.id)));
+      setConfirming("");
+      await fetchRunners();
+      setNotice(`已撤销电脑「${dev.deviceName}」的设备授权，旗下所有 Agent 与中转连接已立即失效`);
+    } catch (reason) {
+      setError(errorMessage(reason));
+      if (!(reason instanceof ApiError) || reason.status >= 500) retry();
+    } finally {
+      setPending("");
+      onBusyChange(false);
+    }
+  };
 
   const effectiveKey = (() => {
     if (creating) return "create";
@@ -756,10 +809,10 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
     }
     if (selectedKey.startsWith("token:")) {
       const tid = selectedKey.slice("token:".length);
-      if (items.some((t) => t.id === tid)) return selectedKey;
+      if (regularTokens.some((t) => t.id === tid)) return selectedKey;
     }
     if (deviceGroups.length > 0) return `device:${deviceGroups[0]!.deviceId}`;
-    if (items.length > 0) return `token:${items[0]!.id}`;
+    if (regularTokens.length > 0) return `token:${regularTokens[0]!.id}`;
     return "connect";
   })();
 
@@ -767,7 +820,7 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
     ? deviceGroups.find((g) => g.deviceId === effectiveKey.slice("device:".length)) ?? null
     : null;
   const selectedToken = effectiveKey.startsWith("token:")
-    ? items.find((t) => t.id === effectiveKey.slice("token:".length)) ?? null
+    ? regularTokens.find((t) => t.id === effectiveKey.slice("token:".length)) ?? null
     : null;
 
   useEffect(() => {
@@ -786,20 +839,25 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
         </div>
         <ul className="agent-pending__list">
           {pendingRequests.map((req) => {
-            const matchedPreset = presetFor(req.name);
+            const isDeviceReq = Boolean(req.deviceId);
+            const label = isDeviceReq ? (req.deviceName || req.displayName || req.name) : (req.displayName || req.name);
+            const matchedPreset = isDeviceReq ? "" : presetFor(label);
             const busyThis = resolvingReq.startsWith(`${req.id}:`);
             return (
               <li key={req.id} className="agent-pending__item">
-                {matchedPreset
-                  ? <AgentMark id={matchedPreset} name={req.name} size={28} />
-                  : <TokenAvatar tokenId={req.id} avatar="initial" name={req.name} size={28} />}
+                {isDeviceReq
+                  ? <span className="agent-wb-entity__icon" aria-hidden="true"><Laptop size={15} /></span>
+                  : matchedPreset
+                    ? <AgentMark id={matchedPreset} name={label} size={28} />
+                    : <TokenAvatar tokenId={req.id} avatar="initial" name={label} size={28} />}
                 <div className="agent-pending__meta">
                   <div className="agent-pending__row">
-                    <strong>{req.name}</strong>
+                    <strong>{label}</strong>
+                    {isDeviceReq ? <span className="tag">本机设备</span> : null}
                     <span className="tag">{req.access === "write" ? "读写" : "只读"}</span>
                   </div>
                   <small>
-                    来源 {formatRequesterIp(req.ip)} · {expiresIn(req.expiresAt)}
+                    {isDeviceReq ? `${req.deviceId} · ` : ""}来源 {formatRequesterIp(req.ip)} · {expiresIn(req.expiresAt)}
                   </small>
                   {req.webhookUrl ? <small className="agent-pending__wh">Webhook：{req.webhookUrl}</small> : null}
                 </div>
@@ -1041,6 +1099,14 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
 
   const renderDeviceDetail = (dev: (typeof deviceGroups)[number]) => {
     const liveDev = runnerDevices.find((d) => d.deviceId === dev.deviceId);
+    const primaryTok = dev.tokens[0] ?? null;
+    const isConfirmingDevice = confirming === `device:${dev.deviceId}`;
+    const revokingThis = pending === `revoke-device:${dev.deviceId}`;
+    const lastUsed = dev.tokens
+      .map((t) => t.lastUsedAt)
+      .filter((v): v is string => Boolean(v))
+      .sort()
+      .pop() ?? null;
     return (
       <div className="agent-wb-section">
         <div className="agent-wb-entity">
@@ -1049,9 +1115,11 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
             <h2 className="agent-wb-head__title">{dev.deviceName}</h2>
             <p className="agent-wb-head__sub">
               <span className={`chat-agent-dot ${dev.online ? "is-online" : "is-offline"}`} style={{ display: "inline-block", marginRight: 6, verticalAlign: "1px" }} />
-              {dev.online ? "长连接在线" : "当前离线"}
+              {dev.online ? "中转在线" : dev.tokens.length > 0 ? "已授权设备" : "当前离线"}
+              {primaryTok ? ` · ${primaryTok.access === "write" ? "读写" : "只读"}` : ""}
               {dev.platform ? ` · ${dev.platform}` : ""}
               {dev.cliVersion ? ` · v${dev.cliVersion.replace(/^v/i, "")}` : ""}
+              {lastUsed ? ` · 最近活跃 ${formatTime(lastUsed)}` : ""}
             </p>
           </div>
           <div className="agent-wb-entity__actions">
@@ -1069,22 +1137,40 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
                 <Copy size={13} aria-hidden="true" />复制启动命令
               </button>
             )}
+            {dev.tokens.length > 0 ? (
+              isConfirmingDevice ? (
+                <>
+                  <button type="button" className="btn btn--danger" disabled={Boolean(pending)} onClick={() => void revokeDeviceAuth(dev)}>
+                    {revokingThis ? "撤销中…" : "确认撤销"}
+                  </button>
+                  <button type="button" className="btn" disabled={Boolean(pending)} onClick={() => setConfirming("")}>取消</button>
+                </>
+              ) : (
+                <button type="button" className="btn btn--danger" disabled={Boolean(pending)} onClick={() => setConfirming(`device:${dev.deviceId}`)}>
+                  撤销设备授权
+                </button>
+              )
+            ) : null}
           </div>
         </div>
 
         <div className="agent-wb-inset">
           <div className="agent-wb-inset__row">
             <div className="agent-wb-inset__text">
-              <strong>隔离与安全策略</strong>
-              <p>每次 @ 唤起仅签发单空间短时凭证（结束即吊销）；默认仅放行小黑笔记操作，拦截本机写盘与 Shell。</p>
+              <strong>设备授权与安全边界</strong>
+              <p>
+                {dev.tokens.length > 0
+                  ? `设备 ID：${dev.deviceId}（已绑定 ${dev.tokens.length} 条设备授权）。本机各 Agent 通过持久 Profile 共享此电脑的权限边界，其它设备或普通 API 令牌无法冒用；撤销设备授权将立即断开中转并使整机失效。`
+                  : "每次 @ 唤起仅签发单空间短时凭证（结束即吊销）；默认仅放行小黑笔记操作，拦截本机写盘与 Shell。"}
+              </p>
             </div>
-            <span className="tag">{dev.online ? "ACP / 原生双向" : "离线缓存"}</span>
+            <span className="tag">{dev.tokens.length > 0 ? "已绑定设备" : (dev.online ? "ACP / 原生双向" : "离线缓存")}</span>
           </div>
         </div>
 
         <div className="agent-wb-subhead">
-          <span>已自动上报的 Agent</span>
-          <span className="account-muted">{dev.agents.length} 个 · {dev.online ? "聊天室可直接 @" : "设备上线后恢复"}</span>
+          <span>本机 Agent 与持久 Profile</span>
+          <span className="account-muted">{dev.agents.length} 个 · {dev.online ? "在线项可在聊天室直接 @" : "可通过 heinote profile 复用"}</span>
         </div>
 
         {dev.agents.length > 0 ? (
@@ -1549,11 +1635,11 @@ export function AgentTokens({ onBusyChange, active, secret, onSecretChange: setS
           <div className="agent-wb-group">
             <div className="agent-wb-group__title">
               <span>API 令牌</span>
-              <span>{items.length}</span>
+              <span>{regularTokens.length}</span>
             </div>
-            {items.length > 0 ? (
+            {regularTokens.length > 0 ? (
               <ul className="agent-wb-tokens" aria-label="Agent 令牌" aria-busy={loading || Boolean(pending)}>
-                {items.map((item) => {
+                {regularTokens.map((item) => {
                   const activeConn = Boolean(item.sseOnline) || Boolean(item.webhook?.enabled);
                   return (
                     <li key={item.id}>

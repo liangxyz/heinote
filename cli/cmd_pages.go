@@ -897,7 +897,7 @@ func cmdDownload(c *Client, rawArgs []string) {
 	if err != nil {
 		die(fmt.Sprintf("构造下载请求失败: %v", err), 2)
 	}
-	req.Header.Set("Authorization", "Bearer "+c.Token)
+	c.applyAuthHeaders(req.Header)
 	req.Header.Set("User-Agent", "heinote-cli/"+Version)
 
 	httpClient := &http.Client{Timeout: 600 * time.Second}
