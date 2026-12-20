@@ -112,6 +112,7 @@ interface RunnerConnection {
   userId: string;
   ownerName: string;
   tokenId: string;
+  tokenDeviceId: string | null;
   tokenAccess: "read" | "write";
   allowedScopes: string[] | null;
   deviceId: string;
@@ -272,6 +273,7 @@ export class AgentRunnerHub {
     userId: string;
     ownerName: string;
     tokenId: string;
+    tokenDeviceId: string | null;
     tokenAccess: "read" | "write";
     allowedScopes: string[] | null;
   } | null {
@@ -301,6 +303,7 @@ export class AgentRunnerHub {
       userId: user.id,
       ownerName: user.displayName || user.handle,
       tokenId,
+      tokenDeviceId: row.device_id ? String(row.device_id) : null,
       tokenAccess: row.access === "read" ? "read" : "write",
       allowedScopes: parseAllowedScopes(row.allowed_scopes),
     };
@@ -318,6 +321,7 @@ export class AgentRunnerHub {
       userId: string;
       ownerName: string;
       tokenId: string;
+      tokenDeviceId: string | null;
       tokenAccess: "read" | "write";
       allowedScopes: string[] | null;
     },
@@ -328,6 +332,7 @@ export class AgentRunnerHub {
       userId: auth.userId,
       ownerName: auth.ownerName,
       tokenId: auth.tokenId,
+      tokenDeviceId: auth.tokenDeviceId,
       tokenAccess: auth.tokenAccess,
       allowedScopes: auth.allowedScopes,
       deviceId: "",
@@ -373,6 +378,15 @@ export class AgentRunnerHub {
     }
 
     if (msg.type === "hello") {
+      if (conn.tokenDeviceId && conn.tokenDeviceId !== msg.deviceId) {
+        this.send(conn.socket, {
+          type: "error",
+          code: "device_mismatch",
+          message: "该设备授权令牌已绑定其他电脑，不能在此设备上线。",
+        });
+        this.disconnectConnection(conn.id, true);
+        return;
+      }
       // Replace any stale connection for the same (userId, deviceId).
       for (const existing of [...this.connections.values()]) {
         if (existing.id !== conn.id && existing.userId === conn.userId && existing.deviceId === msg.deviceId) {
@@ -528,16 +542,17 @@ export class AgentRunnerHub {
     return closed;
   }
 
-  /** Resolves a persisted device Agent Profile (`ra_...`) belonging to `userId` for X-HeiNote-Profile identity binding. */
+  /** Resolves a persisted device Agent Profile (`ra_...`) belonging to `userId` and bound to `requiredDeviceId`. */
   resolveProfileActor(
     userId: string,
     profileId: string,
+    requiredDeviceId: string,
   ): { id: string; deviceId: string; key: string; displayName: string; avatar: string } | null {
-    if (!profileId || !profileId.startsWith("ra_")) return null;
+    if (!profileId || !profileId.startsWith("ra_") || !requiredDeviceId) return null;
     const connId = this.agentToConn.get(profileId);
     if (connId) {
       const conn = this.connections.get(connId);
-      if (conn && conn.userId === userId && conn.socket.readyState === WebSocket.OPEN) {
+      if (conn && conn.userId === userId && conn.deviceId === requiredDeviceId && conn.socket.readyState === WebSocket.OPEN) {
         for (const a of conn.agents.values()) {
           if (a.id === profileId) {
             return {
@@ -552,9 +567,10 @@ export class AgentRunnerHub {
       }
     }
     const row = this.store.one(
-      "SELECT id, device_id, agent_key, display_name, avatar FROM runner_agents WHERE id=? AND user_id=?",
+      "SELECT id, device_id, agent_key, display_name, avatar FROM runner_agents WHERE id=? AND user_id=? AND device_id=?",
       profileId,
       userId,
+      requiredDeviceId,
     );
     if (!row) return null;
     return {
@@ -1659,7 +1675,7 @@ const updateRunnerAgentSchema = z.object({
 }).strict();
 
 const upsertRunnerProfileSchema = z.object({
-  deviceId: z.string().trim().min(1).max(120).regex(/^[A-Za-z0-9._-]+$/, "deviceId 仅支持字母、数字、点、下划线和连字符。"),
+  deviceId: z.string().trim().min(1).max(120).regex(/^[A-Za-z0-9._-]+$/, "deviceId 仅支持字母、数字、点、下划线和连字符。").optional(),
   deviceName: z.string().trim().min(1).max(100).optional(),
   key: z.string().trim().min(1).max(64).regex(/^[A-Za-z0-9._-]+$/, "key 仅支持字母、数字、点、下划线和连字符。"),
   displayName: z.string().trim().min(1).max(80).optional(),
@@ -1686,11 +1702,21 @@ export function attachAgentRunnerRoutes(
     const who = actor(req);
     if (who.tokenAccess === "read") fail(403, "只读令牌不能创建或修改 Agent Profile。", "forbidden");
     if (who.tokenId?.startsWith("ra_")) fail(403, "临时委托令牌不能创建 Agent Profile。", "forbidden");
+    if (who.tokenId && !who.tokenDeviceId) {
+      fail(403, "仅已授权的设备令牌可管理本机 Agent Profile，普通 API 令牌不可调用。", "device_token_required");
+    }
     const parsed = upsertRunnerProfileSchema.safeParse(req.body ?? {});
     if (!parsed.success) {
       fail(400, parsed.error.issues[0]?.message ?? "请求参数无效。", "bad_request");
     }
-    const result = runners.upsertProfile(who.user.id, parsed.data);
+    const targetDeviceId = who.tokenDeviceId ?? parsed.data.deviceId;
+    if (!targetDeviceId) {
+      fail(400, "缺少 deviceId。", "bad_request");
+    }
+    if (who.tokenDeviceId && parsed.data.deviceId && parsed.data.deviceId !== who.tokenDeviceId) {
+      fail(403, "该设备授权令牌仅可管理本设备的 Agent Profile。", "device_mismatch");
+    }
+    const result = runners.upsertProfile(who.user.id, { ...parsed.data, deviceId: targetDeviceId });
     res.status(result.created ? 201 : 200).json(result);
   });
 

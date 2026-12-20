@@ -139,6 +139,8 @@ type authRequestOpts struct {
 	IntervalSec   float64
 	ShouldOpen    bool
 	DeviceLevel   bool
+	DeviceID      string
+	DeviceName    string
 }
 
 type authRequestOutcome struct {
@@ -180,6 +182,14 @@ func runAuthRequestFlow(ctx context.Context, c *Client, opts authRequestOpts) (*
 	reqBody := map[string]any{"name": opts.Name, "access": opts.Access}
 	if opts.DisplayName != "" {
 		reqBody["displayName"] = opts.DisplayName
+	}
+	if opts.DeviceID != "" {
+		reqBody["deviceId"] = opts.DeviceID
+		if opts.DeviceName != "" {
+			reqBody["deviceName"] = opts.DeviceName
+		} else {
+			reqBody["deviceName"] = opts.Name
+		}
 	}
 	if opts.Avatar != "" {
 		reqBody["avatar"] = opts.Avatar
@@ -454,6 +464,8 @@ func cmdAuthRequest(c *Client, rawArgs []string) {
 		IntervalSec:   intervalSec,
 		ShouldOpen:    shouldOpen,
 		DeviceLevel:   deviceLevel,
+		DeviceID:      func() string { if deviceLevel { return ensureLocalDeviceID() }; return "" }(),
+		DeviceName:    func() string { if deviceLevel { return name }; return "" }(),
 	})
 	if flowErr != nil {
 		if strings.Contains(flowErr.Error(), "超时未获处理") {

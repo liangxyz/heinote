@@ -39,6 +39,8 @@ const requestBodySchema = z.object({
   avatar: z.string().trim().max(100).optional(),
   avatarData: z.string().max(140_000).optional(),
   requestedScopes: z.array(z.string().trim().min(1).max(128)).max(100).optional(),
+  deviceId: z.string().trim().min(1).max(120).regex(/^[A-Za-z0-9._-]+$/, "deviceId 仅支持字母、数字、点、下划线和连字符。").optional(),
+  deviceName: z.string().trim().min(1).max(100).optional(),
   access: z.enum(["read", "write"]).default("write"),
   webhookUrl: z.string().trim().min(1).max(2048).optional(),
   webhookEvents: webhookEventsSchema.optional(),
@@ -113,6 +115,8 @@ interface AuthRequestRow extends Row {
   avatar: string | null;
   avatar_data: string | null;
   requested_scopes: string | null;
+  device_id: string | null;
+  device_name: string | null;
   access: string;
   ip: string;
   status: "pending" | "approved" | "denied";
@@ -139,6 +143,7 @@ const agentDto = (row: AuthRequestRow, includeSecrets: boolean) => ({
   name: String(row.name),
   displayName: row.display_name ? String(row.display_name) : String(row.name),
   ...(row.avatar ? { avatar: String(row.avatar) } : {}),
+  ...(row.device_id ? { deviceId: String(row.device_id), deviceName: row.device_name ? String(row.device_name) : String(row.display_name || row.name) } : {}),
   access: String(row.access),
   createdAt: String(row.created_at),
   expiresAt: new Date(Number(row.expires)).toISOString(),
@@ -158,6 +163,8 @@ const pendingDto = (row: AuthRequestRow) => ({
   avatar: row.avatar ? String(row.avatar) : null,
   avatarData: row.avatar_data ? String(row.avatar_data) : null,
   requestedScopes: parseAllowedScopes(row.requested_scopes),
+  deviceId: row.device_id ? String(row.device_id) : null,
+  deviceName: row.device_name ? String(row.device_name) : (row.device_id ? String(row.display_name || row.name) : null),
   access: String(row.access),
   ip: String(row.ip),
   webhookUrl: row.webhook_url ? String(row.webhook_url) : null,
@@ -213,13 +220,16 @@ export function attachAgentAuthRequests(
       ? JSON.stringify(input.webhookEvents ?? DEFAULT_WEBHOOK_EVENTS)
       : null;
 
+    const deviceId = input.deviceId ?? null;
+    const deviceName = deviceId ? (input.deviceName ?? input.displayName ?? input.name) : null;
+
     const requestId = id();
     const expires = Date.now() + ttlMs;
     store.db.prepare(
       `INSERT INTO agent_auth_requests(
-        id, name, display_name, avatar, avatar_data, requested_scopes, access, ip, status,
+        id, name, display_name, avatar, avatar_data, requested_scopes, device_id, device_name, access, ip, status,
         webhook_url, webhook_events, created_at, expires
-      ) VALUES(?,?,?,?,?,?,?,?,'pending',?,?,?,?)`,
+      ) VALUES(?,?,?,?,?,?,?,?,?,?,'pending',?,?,?,?)`,
     ).run(
       requestId,
       input.name,
@@ -227,6 +237,8 @@ export function attachAgentAuthRequests(
       avatarRef,
       normalizedAvatarData,
       requestedScopes ? JSON.stringify(requestedScopes) : null,
+      deviceId,
+      deviceName,
       input.access,
       ip,
       normalizedWebhookUrl,
@@ -245,6 +257,7 @@ export function attachAgentAuthRequests(
       expiresAt: new Date(expires).toISOString(),
       ...(input.displayName ? { displayName: input.displayName } : {}),
       ...(avatarRef ? { avatar: avatarRef } : {}),
+      ...(deviceId ? { deviceId, deviceName } : {}),
       ...(normalizedWebhookUrl ? {
         webhookUrl: normalizedWebhookUrl,
         webhookEvents: input.webhookEvents ?? DEFAULT_WEBHOOK_EVENTS,
@@ -339,11 +352,15 @@ export function attachAgentAuthRequests(
       const webhookEnabled = hasWebhook ? 1 : 0;
       const webhookSharedTrigger = approveOpts.webhookSharedTrigger === false ? 0 : 1;
 
+      const deviceId = again.device_id ? String(again.device_id) : null;
+      const deviceName = deviceId ? String(again.device_name || displayName) : null;
+
       store.db.prepare(
         `INSERT INTO tokens(
           id, hash, user_id, name, display_name, avatar, access, created_at, allowed_scopes,
+          device_id, device_name,
           webhook_url, webhook_secret, webhook_events, webhook_enabled, webhook_shared_trigger
-        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       ).run(
         tokenId,
         hash(token),
@@ -354,6 +371,8 @@ export function attachAgentAuthRequests(
         again.access,
         now(),
         allowedScopes ? JSON.stringify(allowedScopes) : null,
+        deviceId,
+        deviceName,
         webhookUrl,
         webhookSecret,
         webhookEvents,
@@ -365,7 +384,7 @@ export function attachAgentAuthRequests(
          SET status='approved', user_id=?, token_id=?, granted_token=?, granted_webhook_secret=?, resolved_at=?
          WHERE id=?`,
       ).run(who.user.id, tokenId, token, webhookSecret, now(), row.id);
-      return { status: "approved", tokenId, displayName, avatar, allowedScopes };
+      return { status: "approved", tokenId, displayName, avatar, allowedScopes, deviceId, deviceName };
     });
   };
 

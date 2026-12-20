@@ -1084,6 +1084,7 @@ export function listDiscoverableAgents(
          FROM tokens t
          JOIN users u ON u.id = t.user_id
          WHERE t.user_id = ?
+           AND t.device_id IS NULL
          ORDER BY t.created_at ASC`,
         ownerId,
       );
@@ -1095,7 +1096,8 @@ export function listDiscoverableAgents(
          FROM tokens t
          JOIN members m ON m.user_id = t.user_id AND m.space_id = ?
          JOIN users u ON u.id = t.user_id
-         WHERE (t.user_id = ? OR t.webhook_shared_trigger = 1)
+         WHERE t.device_id IS NULL
+           AND (t.user_id = ? OR t.webhook_shared_trigger = 1)
          ORDER BY CASE WHEN t.user_id = ? THEN 0 ELSE 1 END, t.created_at ASC`,
         canonicalScope,
         who.user.id,
@@ -1197,6 +1199,7 @@ export function listMentionableAgentsForScope(
        FROM tokens t
        JOIN users u ON u.id = t.user_id
        WHERE t.user_id = ?
+         AND t.device_id IS NULL
          AND COALESCE(t.embed, 0) = 0
          AND NOT EXISTS (SELECT 1 FROM oauth_grants g WHERE g.token_id = t.id)
        ORDER BY t.created_at ASC`,
@@ -1210,7 +1213,8 @@ export function listMentionableAgentsForScope(
        FROM tokens t
        JOIN members m ON m.user_id = t.user_id AND m.space_id = ?
        JOIN users u ON u.id = t.user_id
-       WHERE COALESCE(t.embed, 0) = 0
+       WHERE t.device_id IS NULL
+         AND COALESCE(t.embed, 0) = 0
          AND NOT EXISTS (SELECT 1 FROM oauth_grants g WHERE g.token_id = t.id)
          AND (t.user_id = ? OR t.webhook_shared_trigger = 1)
        ORDER BY CASE WHEN t.user_id = ? THEN 0 ELSE 1 END, t.created_at ASC`,

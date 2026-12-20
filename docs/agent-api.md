@@ -15,7 +15,7 @@ X-HeiNote-Profile: ra_...   # 可选：一机共享设备令牌时指定已注�
 
 只读令牌可调用 GET 和数据库的只读 `POST /databases/:id/query`。读写令牌可修改获准内容。账号的空间角色继续生效。只读空间中的用户不能通过读写令牌修改内容。
 
-**设备共享令牌 + 持久 Agent Profile**：一台电脑只需授权一次设备令牌，本机各 Agent 首次使用时通过 `POST /api/v1/runners/profiles` 创建或幂等认领一个持久 Profile（返回稳定 ID `ra_...`，并与 `heinote agent serve` 上报的同设备同 `key` Agent 共享同一实体），后续请求携带 `X-HeiNote-Profile: ra_...` 即可固定以该 Profile 的显示名与头像署名（版本历史、页面聊天室均归属该 Profile；写操作审计仍完整记录在原设备令牌名下）。服务端拒绝未注册或跨账号的 Profile ID（`400 invalid_profile`），且绝不扩大原令牌的读写权限、空间白名单或运维只读权限。
+**一等设备授权 + 持久 Agent Profile**：一台电脑通过 `POST /api/v1/auth/requests` 携带 `deviceId` 与 `deviceName` 发起设备授权请求（网页审批页明确显示为「授权这台电脑」，批准后归入「设置 → Agent → 我的电脑」管理而非混在普通 API 令牌中）。本机各 Agent 首次使用时通过 `POST /api/v1/runners/profiles` 创建或幂等认领绑定到该 `deviceId` 的持久 Profile（返回稳定 ID `ra_...`，并与 `heinote agent serve` 上报的同设备同 `key` Agent 共用同一实体），后续请求携带 `X-HeiNote-Profile: ra_...` 即可固定以该 Profile 的显示名与头像署名（版本历史、页面聊天室均归属该 Profile；写操作审计仍完整记录在原设备授权名下）。服务端严格校验设备归属：普通单用途 API 令牌调用 `/runners/profiles` 或携带 `X-HeiNote-Profile` 一律返回 `403 device_token_required`，跨设备或跨账号的 Profile ID 返回 `400 invalid_profile` / `403 device_mismatch`，且绝不扩大原设备授权的读写权限、空间白名单或运维只读权限。
 
 令牌不支持账号管理、成员管理、知识库生命周期管理和令牌管理。撤销令牌后，后续请求返回 401，且服务端立即断开该令牌建立的本机中转 WebSocket 连接。归档知识库只允许读取，即使令牌具有读写权限。
 
@@ -859,7 +859,7 @@ Agent 可以向站点申请一次授权。未持凭据的 Agent 也能发起，�
 
 ### 配置入口
 
-1. **授权申请时声明（支持档案捎带与期望空间）**：`POST /api/v1/auth/requests` 可选携带 `displayName`、`avatar`（`preset:<id>` / `initial`）、`avatarData`（≤ 64 KiB 的 PNG/JPEG/WebP Base64 Data URL）、`requestedScopes`（期望空间白名单，如 `["personal", "<spaceId>"]`）、`webhookUrl` 与 `webhookEvents`（默认 `["chat.mention"]`）。用户在授权页确认后（可勾选或调整空间白名单 `allowedScopes`），首次轮询 `GET /api/v1/auth/requests/:id` 随 `token` 一次性返回 `webhookSecret`（`whsec_` 前缀）。
+1. **授权申请时声明（支持设备绑定、档案捎带与期望空间）**：`POST /api/v1/auth/requests` 可选携带 `deviceId` 与 `deviceName`（声明本机设备级授权，审批页与设置页按「我的电脑」呈现并与该设备严格绑定），以及 `displayName`、`avatar`（`preset:<id>` / `initial`）、`avatarData`（≤ 64 KiB 的 PNG/JPEG/WebP Base64 Data URL）、`requestedScopes`（期望空间白名单，如 `["personal", "<spaceId>"]`）、`webhookUrl` 与 `webhookEvents`（默认 `["chat.mention"]`）。用户在授权页确认后（可勾选或调整空间白名单 `allowedScopes`），首次轮询 `GET /api/v1/auth/requests/:id` 随 `token` 一次性返回 `webhookSecret`（`whsec_` 前缀）。
 2. **令牌空间白名单（`allowedScopes`）**：用户创建/审批/编辑令牌时可勾选限制可访问空间（`null` 表示不限，兼容账号全部空间；非空数组仅允许读取、搜索、写入及接收白名单空间内的事件，越界访问返回 `403` `code: "scope_forbidden"`）。
 3. **令牌自助管理**：Agent 可持 Bearer 令牌（含 `read` 权限令牌）自主管理当前令牌自身的 Webhook；所有变更均写入令牌活动审计日志，用户可在设置页随时审查、修改或暂停。
 4. **设置页人工管理**：用户可在「设置 → Agent 令牌」配置空间白名单、回调地址、勾选事件、开关「允许同空间成员 @ 唤醒」、发送测试通知（`ping`）、轮换密钥、查看投递日志与重试。
@@ -868,7 +868,7 @@ Agent 可以向站点申请一次授权。未持凭据的 Agent 也能发起，�
 | --- | --- | --- |
 | GET | `/events` | 建立令牌级 SSE 实时事件流（支持 `events`、`space`、`database`、`property`、`value`、`tag`、`sharedTrigger`、`once`、`after` 与 `Last-Event-ID` 跨重启持久化重放，无需回调地址与公网端口） |
 | GET | `/runners` | 查看当前账号在线的本机中转设备（`heinote runner serve` / `heinote agent serve`）与自动扫描上报的本机 CLI Agent / 持久 Profile 清单 |
-| POST | `/runners/profiles` | 在已授权设备下幂等创建或认领持久 Agent Profile（`{ deviceId, deviceName?, key, displayName?, avatar?, adapter?, update? }`，返回稳定 `ra_...` ID；同 `(deviceId, key)` 已存在时默认保留原显示名与头像防漂移，仅 `update: true` 时更新；只读令牌不可调用） |
+| POST | `/runners/profiles` | 在已授权设备下幂等创建或认领持久 Agent Profile（`{ deviceId?, deviceName?, key, displayName?, avatar?, adapter?, update? }`，返回稳定 `ra_...` ID；仅绑定同一 `deviceId` 的读写设备令牌或登录会话可调用，普通 API 令牌返回 `403 device_token_required`，同 `(deviceId, key)` 已存在时默认保留原显示名与头像防漂移，仅 `update: true` 时更新） |
 | PATCH | `/runners/agents/:agentId` | 更新本机上报 Agent 的展示名、头像或同空间共享触发开关（`sharedTrigger`，仅登录用户本人） |
 | DELETE | `/runners/agents/:agentId` | 移除不再使用的本机 Agent 离线记录（仅登录用户本人） |
 | POST | `/runners/runs/:runId/cancel` | 停止正在执行的本机 Agent 任务并立即吊销其短时委派凭证 |

@@ -441,9 +441,11 @@ export async function startServer(options: { dataDir?: string; host?: string; po
       store.db.prepare("UPDATE tokens SET last_used_at=? WHERE id=?").run(currentTime(), tokenId);
       tracker.touch(user.id, "agent");
       const avatar = String(row.avatar ?? "initial");
+      const tokenDeviceId = row.device_id ? String(row.device_id) : null;
       const baseActor: Actor = {
         user,
         tokenId,
+        tokenDeviceId,
         tokenAccess: row.access as "read" | "write",
         tokenAdminRead: Number(row.admin_read ?? 0) === 1,
         tokenAllowedScopes: parseAllowedScopes(row.allowed_scopes),
@@ -453,8 +455,11 @@ export async function startServer(options: { dataDir?: string; host?: string; po
       const rawProfileHeader = req.headers["x-heinote-profile"];
       const requestedProfileId = typeof rawProfileHeader === "string" ? rawProfileHeader.trim() : "";
       if (requestedProfileId) {
-        const profile = runners.resolveProfileActor(user.id, requestedProfileId);
-        if (!profile) fail(400, "指定的 Agent Profile 不存在或不属于当前账号。", "invalid_profile");
+        if (!tokenDeviceId) {
+          fail(403, "仅已授权的设备令牌可切换持久 Agent Profile，普通 API 令牌不可指定其他身份。", "device_token_required");
+        }
+        const profile = runners.resolveProfileActor(user.id, requestedProfileId, tokenDeviceId);
+        if (!profile) fail(400, "指定的 Agent Profile 不存在或不属于当前已授权设备。", "invalid_profile");
         return {
           ...baseActor,
           agentProfileId: profile.id,
@@ -1301,6 +1306,8 @@ export async function startServer(options: { dataDir?: string; host?: string; po
       embed: z.boolean().optional(),
       adminRead: z.boolean().optional(),
       allowedScopes: z.array(z.string().trim().min(1).max(128)).max(100).nullable().optional(),
+      deviceId: z.string().trim().min(1).max(120).regex(/^[A-Za-z0-9._-]+$/, "deviceId 仅支持字母、数字、点、下划线和连字符。").optional(),
+      deviceName: z.string().trim().min(1).max(100).optional(),
       webhookUrl: z.string().trim().min(1).max(2048).optional(),
       webhookEvents: webhookEventsSchema.optional(),
       webhookSharedTrigger: z.boolean().optional(),
@@ -1323,15 +1330,19 @@ export async function startServer(options: { dataDir?: string; host?: string; po
     const webhookEventsJson = JSON.stringify(input.webhookEvents ?? DEFAULT_WEBHOOK_EVENTS);
     const webhookEnabled = normalizedWebhookUrl ? 1 : 0;
     const webhookSharedTrigger = input.webhookSharedTrigger === false ? 0 : 1;
+    const deviceId = input.deviceId ?? null;
+    const deviceName = deviceId ? (input.deviceName ?? input.displayName ?? input.name) : null;
     const tokenId = id(); const token = `notes_${secret()}`; const createdAt = currentTime();
     store.db.prepare(
       `INSERT INTO tokens(
         id, hash, user_id, name, display_name, avatar, access, created_at, last_used_at, embed, admin_read, allowed_scopes,
+        device_id, device_name,
         webhook_url, webhook_secret, webhook_events, webhook_enabled, webhook_shared_trigger
-      ) VALUES(?,?,?,?,?,?,?,?,NULL,?,?,?,?,?,?,?,?)`,
+      ) VALUES(?,?,?,?,?,?,?,?,NULL,?,?,?,?,?,?,?,?,?,?)`,
     ).run(
       tokenId, hash(token), who.user.id, input.name, input.displayName ?? null, avatar, input.access, createdAt, input.embed ? 1 : 0, input.adminRead ? 1 : 0,
       allowedScopes ? JSON.stringify(allowedScopes) : null,
+      deviceId, deviceName,
       normalizedWebhookUrl, webhookSecret, webhookEventsJson, webhookEnabled, webhookSharedTrigger,
     );
     res.status(201).json({

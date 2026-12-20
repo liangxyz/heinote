@@ -229,6 +229,8 @@ func ensureServeClientToken(ctx context.Context, c *Client, deviceName string, n
 		IntervalSec: serveAuthPollInterval,
 		ShouldOpen:  shouldOpen,
 		DeviceLevel: deviceLevel,
+		DeviceID:    func() string { if deviceLevel { return ensureLocalDeviceID() }; return "" }(),
+		DeviceName:  func() string { if deviceLevel { return reqName }; return "" }(),
 	})
 	if err != nil {
 		return err

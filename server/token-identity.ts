@@ -112,6 +112,8 @@ export function tokenDto(row: Row) {
     embed: Number(row.embed) === 1,
     adminRead: Number(row.admin_read ?? 0) === 1,
     allowedScopes: parseAllowedScopes(row.allowed_scopes),
+    deviceId: row.device_id == null ? null : String(row.device_id),
+    deviceName: row.device_name == null ? null : String(row.device_name),
     webhook: webhookConfigFromRow(row),
   };
 }
