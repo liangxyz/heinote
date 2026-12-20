@@ -603,3 +603,71 @@ test("todos Option B background coloring: all 9 colors, inline type rename, filt
 
   expect(errors).toEqual([]);
 });
+
+test("todo detail mermaid diagram hides source after blur and re-opens via source toggle", async ({ page, app }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+
+  await register(page, app, "todo_mermaid", "待办流程图验收");
+  await todoRailTab(page).click();
+  const main = page.getByRole("main");
+
+  const composer = main.getByRole("textbox", { name: "新建待办", exact: true });
+  await composer.fill("梳理发布流程");
+  await composer.press("Enter");
+
+  const row = main.locator(".todo-row", { hasText: "梳理发布流程" }).first();
+  await expect(row).toBeVisible();
+  await row.hover();
+  await row.getByRole("button", { name: /展开备注 梳理发布流程/ }).click();
+
+  const detailEditor = row.locator(".todo-row__editor");
+  const paragraph = detailEditor.locator('.block__editable[contenteditable="true"]').first();
+  await paragraph.click();
+  await paragraph.pressSequentially("```mermaid ");
+
+  const code = detailEditor.locator(".block--code").first();
+  await expect(code.getByRole("combobox", { name: "Code language" })).toContainText("Mermaid");
+  const editable = code.locator('.block__editable[contenteditable="true"]');
+  const sourceToggle = code.getByRole("button", { name: "源码", exact: true });
+
+  await editable.pressSequentially("flowchart LR\n  开始 --> 结束");
+  const diagram = code.locator(".mermaid svg");
+  await expect(diagram).toBeVisible({ timeout: 30000 });
+  await expect(diagram).toContainText("开始");
+  await expect(diagram).toContainText("结束");
+
+  // Blurring out of the detail editor collapses the raw Mermaid source and saves the todo detail.
+  await composer.click();
+  await expect(diagram).toBeVisible();
+  await expect(code.locator(".block__editable")).toHaveCount(0);
+  await expect(sourceToggle).toHaveAttribute("aria-pressed", "false");
+
+  // Re-open the source via the toggle button, update the diagram, and collapse again on blur.
+  await sourceToggle.click();
+  await expect(editable).toBeVisible();
+  await expect(editable).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+a");
+  await editable.pressSequentially("flowchart LR\n  开始 --> 完成");
+  await expect(diagram).toContainText("完成", { timeout: 20000 });
+
+  await composer.click();
+  await expect(code.locator(".block__editable")).toHaveCount(0);
+  await expect(diagram).toBeVisible();
+
+  // Wait briefly for debounced/blur detail persistence, then reload and confirm source stays collapsed by default.
+  await page.waitForTimeout(800);
+  await page.reload();
+  await todoRailTab(page).click();
+  const reloadedRow = main.locator(".todo-row", { hasText: "梳理发布流程" }).first();
+  await expect(reloadedRow).toBeVisible();
+  await reloadedRow.hover();
+  await reloadedRow.getByRole("button", { name: /展开备注 梳理发布流程/ }).click();
+
+  const reloadedCode = reloadedRow.locator(".todo-row__editor .block--code").first();
+  await expect(reloadedCode.locator(".mermaid svg")).toBeVisible({ timeout: 30000 });
+  await expect(reloadedCode.locator(".mermaid svg")).toContainText("完成");
+  await expect(reloadedCode.locator(".block__editable")).toHaveCount(0);
+
+  expect(errors).toEqual([]);
+});

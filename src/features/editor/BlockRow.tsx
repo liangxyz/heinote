@@ -1,5 +1,16 @@
-import { Check, ChevronRight, Copy, GripVertical, MessageSquareText, Plus } from "lucide-react";
-import { memo, type CSSProperties, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
+import { Check, ChevronRight, Code2, Copy, GripVertical, MessageSquareText, Plus } from "lucide-react";
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ClipboardEvent,
+  type DragEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import type { AnchorRect } from "../../hooks/useAnchoredPosition";
 import { rectOf } from "../../hooks/useAnchoredPosition";
 import { Select } from "../../components/Select";
@@ -9,13 +20,14 @@ import type { Block, InlineContent } from "../../core/types";
 import { blockField } from "../../collaboration/protocol";
 import { blockRecordId } from "../../platform/record-ids";
 import { blockDefinition } from "./block-registry";
-import { CODE_LANGUAGES, codeLanguage } from "./code-highlight";
+import { CODE_LANGUAGES, codeLanguage, isDiagramLanguage } from "./code-highlight";
 import { MermaidDiagram } from "./MermaidDiagram";
 import { PlantUmlDiagram } from "./PlantUmlDiagram";
 import { EquationBlock } from "./EquationBlock";
 import { InlineEditor } from "./InlineEditor";
 import { EmbedBlock, type EmbedActions } from "./EmbedBlock";
 import { FileBlock, type MediaActions, type UploadState } from "./MediaBlocks";
+import { focusAtEnd } from "./selection";
 import { SimpleTable, type TableActions } from "./SimpleTable";
 
 const BULLETS = ["•", "◦", "▪"];
@@ -214,6 +226,155 @@ function RowMark({
   );
 }
 
+function CodeBlock({
+  block,
+  readOnly,
+  editableProp,
+  editable,
+  actions,
+}: {
+  block: Block;
+  readOnly: boolean;
+  editableProp?: boolean;
+  editable: ReactNode;
+  actions: BlockActions;
+}) {
+  const langId = codeLanguage(block.language).id;
+  const isDiagram = isDiagramLanguage(langId);
+  const sourceText = inlinePlainText(block.content);
+  const sourceEmpty = !sourceText.trim();
+  const canEditSource = !readOnly && editableProp !== false;
+  const keepOpenForInput = isDiagram && !readOnly && sourceEmpty;
+
+  const [sourceOpen, setSourceOpen] = useState(false);
+  const [sourceFocused, setSourceFocused] = useState(false);
+  const sourceWrapRef = useRef<HTMLDivElement | null>(null);
+  const pendingFocusRef = useRef(false);
+
+  const showSource = !isDiagram || keepOpenForInput || sourceOpen || sourceFocused;
+
+  useEffect(() => {
+    if (!isDiagram) {
+      setSourceOpen(false);
+      setSourceFocused(false);
+      pendingFocusRef.current = false;
+    }
+  }, [isDiagram]);
+
+  useLayoutEffect(() => {
+    if (!showSource || !pendingFocusRef.current) return;
+    pendingFocusRef.current = false;
+    if (!canEditSource) return;
+    const target = sourceWrapRef.current?.querySelector<HTMLElement>(".block__editable");
+    if (target) focusAtEnd(target);
+  }, [showSource, canEditSource]);
+
+  const openSourceForEdit = () => {
+    if (canEditSource) {
+      const existing = sourceWrapRef.current?.querySelector<HTMLElement>(".block__editable");
+      if (existing) {
+        focusAtEnd(existing);
+        return;
+      }
+      pendingFocusRef.current = true;
+    }
+    setSourceOpen(true);
+  };
+
+  const toggleSource = () => {
+    if (showSource) {
+      if (keepOpenForInput) {
+        openSourceForEdit();
+        return;
+      }
+      setSourceOpen(false);
+      setSourceFocused(false);
+      pendingFocusRef.current = false;
+      return;
+    }
+    openSourceForEdit();
+  };
+
+  const showToggleButton = isDiagram && !(readOnly && sourceEmpty);
+
+  return (
+    <div
+      className={[
+        "block__code",
+        isDiagram ? "block__code--diagram" : "",
+        isDiagram && showSource ? "is-source-open" : "",
+        isDiagram && sourceEmpty ? "is-diagram-empty" : "",
+      ].filter(Boolean).join(" ")}
+    >
+      <div className="block__code-bar" contentEditable={false}>
+        <Select
+          className="block__code-lang"
+          aria-label="Code language"
+          value={langId}
+          disabled={readOnly}
+          onValueChange={(language) => actions.setLanguage(block, language)}
+          options={CODE_LANGUAGES.map((language) => ({ value: language.id, label: language.label }))}
+          size="compact"
+          variant="ghost"
+        />
+        <div className="block__code-actions">
+          {showToggleButton ? (
+            <button
+              type="button"
+              className={`block__code-source-toggle${showSource ? " is-active" : ""}`}
+              aria-pressed={showSource}
+              aria-expanded={showSource}
+              title={keepOpenForInput ? "输入图表源码" : showSource ? "收起源码" : "查看或编辑源码"}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={toggleSource}
+            >
+              <Code2 size={13} aria-hidden="true" />
+              <span>源码</span>
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Copy code"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => actions.copyCode(block)}
+          >
+            <Copy size={14} />
+          </button>
+        </div>
+      </div>
+      {isDiagram && !sourceEmpty ? (
+        <div
+          className="block__code-diagram"
+          contentEditable={false}
+          onDoubleClick={canEditSource ? () => openSourceForEdit() : undefined}
+        >
+          {langId === "mermaid"
+            ? <MermaidDiagram text={sourceText} />
+            : <PlantUmlDiagram text={sourceText} />}
+        </div>
+      ) : null}
+      {showSource ? (
+        <div
+          ref={sourceWrapRef}
+          className="block__code-source"
+          onFocusCapture={() => {
+            if (isDiagram) setSourceFocused(true);
+          }}
+          onBlurCapture={(event) => {
+            if (!isDiagram || !canEditSource) return;
+            if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+            setSourceFocused(false);
+            setSourceOpen(false);
+          }}
+        >
+          {editable}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export const BlockRow = memo(function BlockRow(props: BlockRowProps) {
   const { block, depth, index, lineMarks = 0, frames = 0, readOnly, canToggle = !readOnly, disableCollaboration = false, linkLine, actions } = props;
   const definition = blockDefinition(block.kind);
@@ -378,30 +539,13 @@ export const BlockRow = memo(function BlockRow(props: BlockRowProps) {
             onEdit={(anchor) => actions.editEquation(block, anchor)}
           />
         ) : block.kind === "code" ? (
-          <div className="block__code">
-            <div className="block__code-bar" contentEditable={false}>
-              <Select
-                className="block__code-lang"
-                aria-label="Code language"
-                value={codeLanguage(block.language).id}
-                disabled={readOnly}
-                onValueChange={(language) => actions.setLanguage(block, language)}
-                options={CODE_LANGUAGES.map((language) => ({ value: language.id, label: language.label }))}
-                size="compact"
-                variant="ghost"
-              />
-              <button type="button" className="icon-btn" aria-label="Copy code" onClick={() => actions.copyCode(block)}>
-                <Copy size={14} />
-              </button>
-            </div>
-            {(() => {
-              const langId = codeLanguage(block.language).id;
-              if (langId === "mermaid") return <MermaidDiagram text={inlinePlainText(block.content)} />;
-              if (langId === "plantuml") return <PlantUmlDiagram text={inlinePlainText(block.content)} />;
-              return null;
-            })()}
-            {editable}
-          </div>
+          <CodeBlock
+            block={block}
+            readOnly={readOnly}
+            editableProp={props.editable}
+            editable={editable}
+            actions={actions}
+          />
         ) : definition.editable ? editable : null}
 
         {props.quoteCount && props.quoteCount > 0 ? (
