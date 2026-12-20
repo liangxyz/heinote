@@ -134,10 +134,16 @@ export function scanRepoParity(repoRoot: string): RepoParitySnapshot {
     }
   }
 
-  const cliSrc = readFileSync(join(repoRoot, "cli/main.go"), "utf8");
+  const cliDir = join(repoRoot, "cli");
+  const cliFiles = readdirSync(cliDir)
+    .filter((name) => name.endsWith(".go") && !name.endsWith("_test.go"))
+    .sort();
   const cliCommands = new Set<string>();
-  for (const match of cliSrc.matchAll(/\bregister\(\s*"([^"]+)"/g)) {
-    cliCommands.add(match[1]);
+  for (const file of cliFiles) {
+    const cliSrc = readFileSync(join(cliDir, file), "utf8");
+    for (const match of cliSrc.matchAll(/\bregister\(\s*"([^"]+)"/g)) {
+      cliCommands.add(match[1]);
+    }
   }
 
   const mcpSrc = readFileSync(join(repoRoot, "server/mcp.ts"), "utf8");
