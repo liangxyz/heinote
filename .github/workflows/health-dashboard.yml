@@ -1,0 +1,89 @@
+name: Health Dashboard
+
+on:
+  push:
+    branches:
+      - main
+  workflow_run:
+    workflows: ["CI"]
+    branches:
+      - main
+    types:
+      - completed
+  schedule:
+    - cron: "0 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: health-dashboard
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main (full history)
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Prepare gh-pages workspace (preserve root site & other subdirs)
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/gh-pages
+          if git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
+            git clone --depth 1 --branch gh-pages "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" /tmp/gh-pages
+          else
+            mkdir -p /tmp/gh-pages
+            git -C /tmp/gh-pages init -b gh-pages
+            git -C /tmp/gh-pages remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          fi
+          mkdir -p /tmp/gh-pages/health
+          touch /tmp/gh-pages/.nojekyll
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Collect anti-rot & AI complexity metrics into /health/
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          node scripts/health/collect.mjs \
+            --out /tmp/gh-pages/health \
+            --ci-cache /tmp/gh-pages/health/ci-cache.json \
+            --ci-limit 100 \
+            --repo "${GITHUB_REPOSITORY}"
+
+      - name: Commit & push only /health/ to gh-pages if content changed
+        run: |
+          set -euo pipefail
+          cd /tmp/gh-pages
+
+          # Skip pushing on hourly cron if neither HEAD commit nor CI timing count changed
+          NEW_FP="$(node -e 'const d=JSON.parse(require("fs").readFileSync("health/metrics.json","utf8")); console.log((d.commits.at(-1)?.hash||"")+":"+d.ciMeasuredCount+":"+d.commits.length)')"
+          OLD_FP="$(cat health/.fingerprint 2>/dev/null || true)"
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "$NEW_FP" = "$OLD_FP" ]; then
+            echo "No new commits or CI timings ($NEW_FP); skipping scheduled push."
+            exit 0
+          fi
+          printf '%s\n' "$NEW_FP" > health/.fingerprint
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .nojekyll health/
+          if git diff --cached --quiet; then
+            echo "No changes to publish."
+            exit 0
+          fi
+          git commit -m "chore(health): update dashboard (${NEW_FP})"
+          git push origin gh-pages

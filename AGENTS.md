@@ -12,6 +12,7 @@
 - 部署方式见 `README.md`。Agent 接口见 `docs/agent-api.md`；HTTP 接入技能在 `skills/heinote/SKILL.md`。
 - 提交代码改动前必须检查对外面是否仍然准确：`docs/agent-api.md`（API 契约）、`skills/heinote/SKILL.md`、`cli/` 静态二进制子命令、导览模板（`scripts/gen-agent-onboarding.mjs` 中的 `llmsTxt`）。改动了行为或接口就要同步更新对应文档；改动 `SKILL.md`、`docs/agent-api.md` 或导览模板后必须运行 `node scripts/gen-agent-onboarding.mjs` 重新生成嵌入内容并一并提交，`--check` 会校验同步。
 - **Agent 原生门禁**：`src/app/agent-capabilities.ts` 是工作区动作、`/api/v1/*` 接口、浏览器内容路由与 `heinote` CLI/MCP 的唯一对齐清单（`tsc --noEmit` 强制穷举 `WorkspaceActionsValue`、`npm test` 通过 `tests/agent-parity.test.ts` 校验文档/CLI/MCP 与零新增缺口棘轮）。新增业务能力优先提供 `/api/v1/*` + `cli/` 快捷子命令 + `docs/agent-api.md`；可用 `npm run agent:audit` 查看当前全部缺口面板。
+- **防腐化复杂度棘轮**：`scripts/health/ratchet.json` 锁定业务文件体积、Server/Web/Go 超长函数、React `useState` 密度、跨模块依赖边、债务标记与 `AGENTS.md` 体积水位（新增严卡、存量冻水+缓冲、只降不升），已接入 `npm test` 与 CI。可用 `npm run health:check` 自检、`npm run health:hotspots`（或 `node scripts/health/check.mjs --hotspots --dir <模块>`）定位待拆病灶与相似结构重复、重构瘦身后运行 `npm run health:ratchet` 单向收紧基线、`npm run health:report` 生成本地看板（`dist/health/index.html`）。
 - 系统说明以代码与测试为准；历史 Atlas 文档已归档至 Obsidian `设计/atlas 归档/`，不再在仓库内维护。
 - 共编架构见 [ADR-004](docs/adr/0004-semantic-collaboration.md)（替代 ADR-002）。`records` 是唯一永久事实源；`collaboration_ops` 保存有界滑动窗口语义操作，由维护任务按页裁剪；语义变换、投影与权限在同一 SQLite 事务内提交。
 - 协作引擎位于 `src/collaboration/ot/`，零外部协作/差分依赖（不引入 `yjs`、`lib0`、`diff`）。单页文字与语义结构操作（分段、合段、移动、创建、删除、字段）共用同一套个人选择性撤销栈；跨页组合操作走原子记录写入并轮转 `epoch`。

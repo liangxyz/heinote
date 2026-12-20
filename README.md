@@ -13,6 +13,7 @@
   <img src="https://img.shields.io/badge/self--hosted-ready-4f8a51" alt="Self-Hosted" />
   <img src="https://img.shields.io/badge/docker-ready-4f8a51" alt="Docker" />
   <a href="https://linux.do/" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/LINUX%20DO-Community-4f8a51" alt="LINUX DO Community" /></a>
+  <a href="https://liu-zhengdong.github.io/heinote/health/" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/anti--rot-live%20dashboard-4f8a51" alt="Anti-Rot Live Dashboard" /></a>
 </p>
 
 <p align="center">
