@@ -114,7 +114,7 @@ npm run build:desktop -- --target win-x64                         # Windows x64�
 
 ### Docker Compose（推荐服务器部署）
 
-Compose 默认从 `ghcr.io/liangxyz/heinote:latest` 拉取镜像。使用私有镜像时，请先执行 `docker login ghcr.io`，用具备 `read:packages` 权限的 GitHub 个人访问令牌（classic）登录。
+Compose 默认拉取公开镜像 `ghcr.io/liangxyz/heinote:latest`（Linux amd64）。上游正式版使用 `vX.Y.Z` 标签，本仓库正式版使用 `vX.Y.Z-fork`。`latest` 选用两者中最高的正式版本号，同版本优先本仓库。
 
 ```bash
 git clone https://github.com/liangxyz/heinote.git
@@ -123,7 +123,7 @@ cp .env.example .env   # 按需调整端口、访问地址、注册开关或 Git
 docker compose up -d
 ```
 
-在 `.env` 中设置 `HEINOTE_TAG=v0.1.132` 可固定版本。升级时执行 `docker compose pull && docker compose up -d`。
+在 `.env` 中设置 `HEINOTE_TAG=v0.1.132` 可固定镜像版本。升级时执行 `docker compose pull && docker compose up -d`。若数据卷中已有热更新版本，启动脚本优先使用 `current` 指向的运行包，可通过 `/api/version` 查看实际版本。
 
 启动后访问 `http://localhost:3000`。**首次注册的账号自动成为站点管理员。**
 

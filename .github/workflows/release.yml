@@ -306,6 +306,21 @@ jobs:
           fi
           rm -f "$NOTES_FILE"
 
+  publish-cli:
+    needs: [prepare, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: cli-binaries
+          path: release
+
       - name: Upload CLI binaries to cli-assets release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
