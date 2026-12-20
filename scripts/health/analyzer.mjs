@@ -354,21 +354,27 @@ export function isDebtTracked(filePath) {
 }
 
 export function logicalModule(filePath) {
-  if (filePath === "schema.ts") return "schema";
-  if (filePath.startsWith("server/")) {
-    const parts = filePath.split("/");
+  const norm = filePath.replace(/\/+$/, "");
+  if (norm === "schema" || norm === "schema.ts" || norm === "schema.js") return "schema";
+  if (norm.startsWith("server/")) {
+    const parts = norm.split("/");
     return parts.length >= 3 ? `server/${parts[1]}` : "server";
   }
-  if (filePath.startsWith("src/features/")) {
-    const parts = filePath.split("/");
-    return parts.length >= 4 ? `src/features/${parts[2]}` : "src/features";
+  if (norm === "server") return "server";
+  if (norm.startsWith("src/features/")) {
+    const parts = norm.split("/");
+    if (parts.length >= 4) return `src/features/${parts[2]}`;
+    if (parts.length === 3 && !/\.[a-z0-9]+$/i.test(parts[2])) return `src/features/${parts[2]}`;
+    return "src/features";
   }
-  if (filePath.startsWith("src/")) {
-    const parts = filePath.split("/");
-    return parts.length >= 3 ? `src/${parts[1]}` : "src";
+  if (norm.startsWith("src/")) {
+    const parts = norm.split("/");
+    if (parts.length >= 3) return `src/${parts[1]}`;
+    if (parts.length === 2 && !/\.[a-z0-9]+$/i.test(parts[1])) return `src/${parts[1]}`;
+    return "src";
   }
-  if (filePath.startsWith("cli/")) return "cli";
-  if (filePath.startsWith("desktop/")) return "desktop";
+  if (norm.startsWith("cli/")) return "cli";
+  if (norm.startsWith("desktop/")) return "desktop";
   return null;
 }
 
@@ -397,101 +403,20 @@ export function countDebtMarkers(text) {
 
 function extractGoLongFuncs(filePath, lines) {
   const details = [];
-  const starts = [];
-  for (let i = 0; i < lines.length; i++) {
-    if (/^func\s+/.test(lines[i])) starts.push(i);
-  }
   const seenFuncKeys = new Map();
-  for (let k = 0; k < starts.length; k++) {
-    const st = starts[k];
-    const en = k + 1 < starts.length ? starts[k + 1] : lines.length;
-    const flen = en - st;
-    if (flen >= 100) {
-      const sig = lines[st].replace(/^func\s+/, "").replace(/\{.*$/, "").trim();
-      const recvMatch = sig.match(/^\(([^)]+)\)\s*([A-Za-z_][A-Za-z0-9_]*)/);
-      let name = "";
-      let keyName = "";
-      if (recvMatch) {
-        const recvTokens = recvMatch[1].trim().split(/\s+/);
-        const recvType = recvTokens[recvTokens.length - 1].replace(/^\*/, "");
-        name = recvMatch[2];
-        keyName = `${recvType}.${name}`;
-      } else {
-        const fnMatch = sig.match(/^([A-Za-z_][A-Za-z0-9_]*)/);
-        name = fnMatch ? fnMatch[1] : sig.slice(0, 32);
-        keyName = name;
-      }
-      const dup = seenFuncKeys.get(keyName) || 0;
-      seenFuncKeys.set(keyName, dup + 1);
-      const uniqueKey = dup > 0 ? `${keyName}#${dup + 1}` : keyName;
-
-      let branches = 0;
-      for (let ln = st; ln < en; ln++) {
-        if (/\b(if|for|case|switch)\b/.test(lines[ln])) branches++;
-      }
-
-      details.push({
-        key: `${filePath}::${uniqueKey}`,
-        lang: "Go",
-        name,
-        displayName: keyName,
-        line: st + 1,
-        endLine: en,
-        loc: flen,
-        branches,
-      });
-    }
-  }
-  return details;
-}
-
-const TS_DECL_RE = /^(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*[<(]/;
-const TS_ARROW_RE = /^(?:export\s+)?(?:const|let)\s+([A-Za-z_$][A-Za-z0-9_$]*)(?:\s*:[^=]+)?\s*=\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][A-Za-z0-9_$]*)\s*(?::[^=>{]+)?=>\s*\{/;
-const TS_METHOD_RE = /^\s{2}(?:(?:public|private|protected|readonly|static|override|async)\s+)*([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>]*>)?\s*\(/;
-const TS_KW_IGNORE = new Set(["if", "for", "while", "switch", "catch", "constructor", "return", "else", "try", "do", "new", "typeof", "delete", "throw"]);
-
-function extractTsLongFuncs(filePath, lines) {
-  const isTsx = filePath.endsWith(".tsx");
-  const results = [];
-  const seenKeys = new Map();
   let braceDepth = 0;
   let inBlockComment = false;
-  let inTemplate = false;
-  const tplExprDepthStack = [];
-  let activeFn = null; // { name, startLine, startDepth, opened, sigParenDepth, branches }
+  let inRawString = false;
+  let activeFn = null; // { startLine, sigLine, opened, branches }
 
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i];
-    const trimmed = raw.trim();
 
-    if (!activeFn && !inBlockComment && !inTemplate) {
-      let fnName = null;
-      let isComponent = false;
-      if (braceDepth === 0) {
-        const m1 = TS_DECL_RE.exec(trimmed);
-        if (m1) {
-          fnName = m1[1];
-          // PascalCase TSX top-level components are tracked by file size + useState ratchet
-          isComponent = isTsx && /^[A-Z]/.test(fnName);
-        } else {
-          const m2 = TS_ARROW_RE.exec(trimmed);
-          if (m2) {
-            fnName = m2[1];
-            isComponent = isTsx && /^[A-Z]/.test(fnName);
-          }
-        }
-      } else if (braceDepth === 1 && !isTsx) {
-        const m3 = TS_METHOD_RE.exec(raw);
-        if (m3 && !TS_KW_IGNORE.has(m3[1]) && !trimmed.includes("=>")) {
-          fnName = m3[1];
-        }
-      }
-      if (fnName && !isComponent) {
-        activeFn = { name: fnName, startLine: i, startDepth: braceDepth, opened: false, sigParenDepth: 0, branches: 0 };
-      }
+    if (!activeFn && !inBlockComment && !inRawString && braceDepth === 0 && /^func\s+/.test(raw)) {
+      activeFn = { startLine: i, sigLine: raw, opened: false, branches: 0 };
     }
 
-    if (activeFn && !inTemplate && !inBlockComment && /\b(if|for|while|case|switch|catch)\b/.test(trimmed)) {
+    if (activeFn && !inBlockComment && !inRawString && /\b(if|for|case|switch)\b/.test(raw)) {
       activeFn.branches++;
     }
 
@@ -503,15 +428,8 @@ function extractTsLongFuncs(filePath, lines) {
         if (ch === "*" && next === "/") { inBlockComment = false; j++; }
         continue;
       }
-      if (inTemplate) {
-        if (ch === "\\") { j++; continue; }
-        if (ch === "`") { inTemplate = false; continue; }
-        if (ch === "$" && next === "{") {
-          tplExprDepthStack.push(braceDepth);
-          braceDepth++;
-          inTemplate = false;
-          j++;
-        }
+      if (inRawString) {
+        if (ch === "`") inRawString = false;
         continue;
       }
       if (inStr) {
@@ -519,34 +437,272 @@ function extractTsLongFuncs(filePath, lines) {
         if (ch === inStr) inStr = null;
         continue;
       }
-      if (ch === "\\") { j++; continue; }
       if (ch === "/" && next === "/") break;
       if (ch === "/" && next === "*") { inBlockComment = true; j++; continue; }
+      if (ch === "`") { inRawString = true; continue; }
       if (ch === '"' || ch === "'") { inStr = ch; continue; }
-      if (ch === "`") { inTemplate = true; continue; }
+
+      if (ch === "{") {
+        braceDepth++;
+        if (activeFn && !activeFn.opened && braceDepth === 1) {
+          activeFn.opened = true;
+        }
+      } else if (ch === "}") {
+        braceDepth = Math.max(0, braceDepth - 1);
+        if (activeFn && activeFn.opened && braceDepth === 0) {
+          const flen = i - activeFn.startLine + 1;
+          if (flen >= 100) {
+            const sig = activeFn.sigLine.replace(/^func\s+/, "").replace(/\{.*$/, "").trim();
+            const recvMatch = sig.match(/^\(([^)]+)\)\s*([A-Za-z_][A-Za-z0-9_]*)/);
+            let name = "";
+            let keyName = "";
+            if (recvMatch) {
+              const recvTokens = recvMatch[1].trim().split(/\s+/);
+              const recvType = recvTokens[recvTokens.length - 1].replace(/^\*/, "");
+              name = recvMatch[2];
+              keyName = `${recvType}.${name}`;
+            } else {
+              const fnMatch = sig.match(/^([A-Za-z_][A-Za-z0-9_]*)/);
+              name = fnMatch ? fnMatch[1] : sig.slice(0, 32);
+              keyName = name;
+            }
+            const dup = seenFuncKeys.get(keyName) || 0;
+            seenFuncKeys.set(keyName, dup + 1);
+            const uniqueKey = dup > 0 ? `${keyName}#${dup + 1}` : keyName;
+
+            details.push({
+              key: `${filePath}::${uniqueKey}`,
+              lang: "Go",
+              name,
+              displayName: keyName,
+              line: activeFn.startLine + 1,
+              endLine: i + 1,
+              loc: flen,
+              branches: activeFn.branches,
+            });
+          }
+          activeFn = null;
+        }
+      }
+    }
+
+    // Cancel body-less Go function declarations (e.g. assembly stubs)
+    if (activeFn && !activeFn.opened && !inBlockComment && !inRawString && i - activeFn.startLine > 10) {
+      activeFn = null;
+    }
+  }
+  return details;
+}
+
+const TS_DECL_RE = /^(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*[<(]/;
+const TS_ARROW_RE = /^(?:export\s+)?(?:const|let)\s+([A-Za-z_$][A-Za-z0-9_$]*)(?:\s*:[^=]+)?\s*=\s*(?:async\s+)?(?:\(|[A-Za-z_$][A-Za-z0-9_$]*\s*=>)/;
+const TS_METHOD_RE = /^\s{2}(?:(?:public|private|protected|readonly|static|override|async)\s+)*([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>]*>)?\s*\(/;
+const TS_KW_IGNORE = new Set(["if", "for", "while", "switch", "catch", "constructor", "return", "else", "try", "do", "new", "typeof", "delete", "throw"]);
+const TYPE_BRACE_PREFIX_RE = /[:|&<,(=[\?;]/;
+
+function extractTsLongFuncs(filePath, lines) {
+  const isTsx = filePath.endsWith(".tsx");
+  const results = [];
+  const seenKeys = new Map();
+  let braceDepth = 0;
+  let inBlockComment = false;
+  let inTemplate = false;
+  const tplExprDepthStack = [];
+  let activeFn = null;
+
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i];
+    const trimmed = raw.trim();
+
+    if (!activeFn && !inBlockComment && !inTemplate) {
+      let fnName = null;
+      let isComponent = false;
+      let isArrow = false;
+      if (braceDepth === 0) {
+        const m1 = TS_DECL_RE.exec(trimmed);
+        if (m1) {
+          fnName = m1[1];
+          isComponent = isTsx && /^[A-Z]/.test(fnName);
+        } else {
+          const m2 = TS_ARROW_RE.exec(trimmed);
+          if (m2) {
+            fnName = m2[1];
+            isArrow = true;
+            isComponent = isTsx && /^[A-Z]/.test(fnName);
+          }
+        }
+      } else if (braceDepth === 1 && !isTsx) {
+        const m3 = TS_METHOD_RE.exec(raw);
+        if (m3 && !TS_KW_IGNORE.has(m3[1]) && !trimmed.includes("=>")) {
+          fnName = m3[1];
+        }
+      }
+      if (fnName && !isComponent) {
+        activeFn = {
+          name: fnName,
+          startLine: i,
+          startDepth: braceDepth,
+          isArrow,
+          opened: false,
+          sawParams: false,
+          sawArrow: false,
+          sigParenDepth: 0,
+          sigAngleDepth: 0,
+          typeBraceDepth: 0,
+          lastSigChar: "",
+          branches: 0,
+        };
+      }
+    }
+
+    if (activeFn && activeFn.opened && !inTemplate && !inBlockComment && /\b(if|for|while|case|switch|catch)\b/.test(trimmed)) {
+      activeFn.branches++;
+    }
+
+    let inStr = null;
+    let inRegex = false;
+    let inRegexClass = false;
+    let prevNonWs = "";
+    for (let j = 0; j < raw.length; j++) {
+      const ch = raw[j];
+      const next = raw[j + 1];
+      if (inBlockComment) {
+        if (ch === "*" && next === "/") { inBlockComment = false; j++; }
+        continue;
+      }
+      if (inTemplate) {
+        if (ch === "\\") { j++; continue; }
+        if (ch === "`") { inTemplate = false; prevNonWs = "`"; continue; }
+        if (ch === "$" && next === "{") {
+          tplExprDepthStack.push(braceDepth);
+          braceDepth++;
+          inTemplate = false;
+          prevNonWs = "{";
+          j++;
+        }
+        continue;
+      }
+      if (inRegex) {
+        if (ch === "\\") { j++; continue; }
+        if (inRegexClass) {
+          if (ch === "]") inRegexClass = false;
+          continue;
+        }
+        if (ch === "[") { inRegexClass = true; continue; }
+        if (ch === "/") { inRegex = false; prevNonWs = "/"; }
+        continue;
+      }
+      if (inStr) {
+        if (ch === "\\") { j++; continue; }
+        if (ch === inStr) {
+          inStr = null;
+          prevNonWs = ch;
+          if (activeFn && !activeFn.opened) activeFn.lastSigChar = '"';
+        }
+        continue;
+      }
+      if (ch === "/" && next === "/") break;
+      if (ch === "/" && next === "*") { inBlockComment = true; j++; continue; }
+      if (ch === "/" && (prevNonWs === "" || "([{:;,=!&|?~+-*^".includes(prevNonWs))) {
+        inRegex = true;
+        inRegexClass = false;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        if (activeFn && !activeFn.opened && activeFn.isArrow && activeFn.sawArrow) activeFn = null;
+        inStr = ch;
+        continue;
+      }
+      if (ch === "`") {
+        if (activeFn && !activeFn.opened && activeFn.isArrow && activeFn.sawArrow) activeFn = null;
+        inTemplate = true;
+        continue;
+      }
+
+      // Concise expression arrow `const f = (...) => expr` (next non-ws after `=>` is not `{`) -> not a block function
+      if (activeFn && !activeFn.opened && activeFn.isArrow && activeFn.sawArrow && !/\s/.test(ch) && ch !== "{") {
+        activeFn = null;
+      }
 
       if (activeFn && !activeFn.opened) {
+        if (ch === "=" && next === ">") {
+          if (activeFn.isArrow && activeFn.sigParenDepth === 0 && activeFn.typeBraceDepth === 0) {
+            activeFn.sawArrow = true;
+          }
+          activeFn.lastSigChar = ">";
+          prevNonWs = ">";
+          j++;
+          continue;
+        }
         if (ch === "(") {
           activeFn.sigParenDepth++;
+          activeFn.lastSigChar = "(";
+          prevNonWs = "(";
           continue;
         }
         if (ch === ")") {
-          activeFn.sigParenDepth = Math.max(0, activeFn.sigParenDepth - 1);
+          if (activeFn.sigParenDepth > 0) {
+            activeFn.sigParenDepth--;
+            if (activeFn.sigParenDepth === 0) activeFn.sawParams = true;
+          }
+          activeFn.lastSigChar = ")";
+          prevNonWs = ")";
           continue;
         }
+        if (activeFn.sigParenDepth === 0 && activeFn.typeBraceDepth === 0) {
+          if (ch === "<") {
+            activeFn.sigAngleDepth++;
+            activeFn.lastSigChar = "<";
+            prevNonWs = "<";
+            continue;
+          }
+          if (ch === ">" && activeFn.sigAngleDepth > 0) {
+            activeFn.sigAngleDepth--;
+            activeFn.lastSigChar = ">";
+            prevNonWs = ">";
+            continue;
+          }
+        }
+        if (ch === "{") {
+          braceDepth++;
+          const inArrowPreBody = activeFn.isArrow && !activeFn.sawArrow;
+          const isTypeLiteralBrace =
+            activeFn.sigParenDepth > 0 ||
+            activeFn.sigAngleDepth > 0 ||
+            activeFn.typeBraceDepth > 0 ||
+            inArrowPreBody ||
+            (!activeFn.sawArrow && TYPE_BRACE_PREFIX_RE.test(activeFn.lastSigChar));
+          if (isTypeLiteralBrace) {
+            activeFn.typeBraceDepth++;
+            activeFn.lastSigChar = "{";
+          } else if (braceDepth === activeFn.startDepth + 1) {
+            activeFn.opened = true;
+          }
+          prevNonWs = "{";
+          continue;
+        }
+        if (ch === "}") {
+          braceDepth = Math.max(0, braceDepth - 1);
+          if (activeFn.typeBraceDepth > 0) activeFn.typeBraceDepth--;
+          activeFn.lastSigChar = "}";
+          prevNonWs = "}";
+          continue;
+        }
+        if (!/\s/.test(ch)) {
+          activeFn.lastSigChar = ch;
+          prevNonWs = ch;
+        }
+        continue;
       }
 
       if (ch === "{") {
         braceDepth++;
-        // Only treat `{` as opening the function body when outside signature parens (...)
-        if (activeFn && !activeFn.opened && activeFn.sigParenDepth === 0 && braceDepth === activeFn.startDepth + 1) {
-          activeFn.opened = true;
-        }
       } else if (ch === "}") {
         braceDepth = Math.max(0, braceDepth - 1);
         if (tplExprDepthStack.length > 0 && braceDepth === tplExprDepthStack[tplExprDepthStack.length - 1]) {
           tplExprDepthStack.pop();
           inTemplate = true;
+          prevNonWs = "}";
           continue;
         }
         if (activeFn && activeFn.opened && braceDepth <= activeFn.startDepth) {
@@ -569,14 +725,53 @@ function extractTsLongFuncs(filePath, lines) {
           activeFn = null;
         }
       }
+      if (!/\s/.test(ch)) prevNonWs = ch;
     }
 
-    // Cancel pending signature if a declaration/overload/call ended without opening a block body
-    if (activeFn && !activeFn.opened && !inTemplate && activeFn.sigParenDepth === 0 && (trimmed.endsWith(";") || i - activeFn.startLine > 25)) {
+    // Cancel pending signature if a declaration/overload ended without opening a block body
+    if (
+      activeFn &&
+      !activeFn.opened &&
+      !inTemplate &&
+      activeFn.sigParenDepth === 0 &&
+      activeFn.typeBraceDepth === 0 &&
+      (trimmed.endsWith(";") || i - activeFn.startLine > 25)
+    ) {
       activeFn = null;
     }
   }
   return results;
+}
+
+function stripTsComments(text) {
+  let out = "";
+  let inBlock = false;
+  let inLine = false;
+  let inStr = null;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    const next = text[i + 1];
+    if (inLine) {
+      if (ch === "\n") { inLine = false; out += "\n"; }
+      continue;
+    }
+    if (inBlock) {
+      if (ch === "*" && next === "/") { inBlock = false; i++; }
+      else if (ch === "\n") out += "\n";
+      continue;
+    }
+    if (inStr) {
+      out += ch;
+      if (ch === "\\") { if (next !== undefined) { out += next; i++; } continue; }
+      if (ch === inStr) inStr = null;
+      continue;
+    }
+    if (ch === "/" && next === "/") { inLine = true; i++; continue; }
+    if (ch === "/" && next === "*") { inBlock = true; i++; continue; }
+    if (ch === '"' || ch === "'" || ch === "`") { inStr = ch; out += ch; continue; }
+    out += ch;
+  }
+  return out;
 }
 
 /**
@@ -612,20 +807,23 @@ export function analyzeSourceBuffer(filePath, buf) {
     funcDetails = extractGoLongFuncs(filePath, lines);
   } else if (filePath.endsWith(".ts") || filePath.endsWith(".tsx")) {
     funcDetails = extractTsLongFuncs(filePath, lines);
+    const codeNoComments = stripTsComments(text);
     if (filePath.startsWith("src/")) {
-      const mState = text.match(/\buseState\b/g);
-      const mEff = text.match(/\buseEffect\b/g);
+      const mState = codeNoComments.match(/\buseState\s*(?:<[^()]*>)?\s*\(/g);
+      const mEff = codeNoComments.match(/\buseEffect\s*\(/g);
       states = mState ? mState.length : 0;
       effects = mEff ? mEff.length : 0;
     }
 
     const srcMod = logicalModule(filePath);
     if (srcMod) {
-      const reImp = /(?:from|import)\s+["'](\.[^"']+)["']/g;
+      const reImp = /(?:(?:from|import)\s+["'](\.[^"']+)["']|\bimport\s*\(\s*["'](\.[^"']+)["']\s*\))/g;
       let m;
       const seen = new Set();
-      while ((m = reImp.exec(text)) !== null) {
-        const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(filePath), m[1]));
+      while ((m = reImp.exec(codeNoComments)) !== null) {
+        const spec = m[1] || m[2];
+        if (/\.css(?:\?|$)/.test(spec)) continue;
+        const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(filePath), spec));
         const dstMod = logicalModule(resolved);
         if (dstMod && dstMod !== srcMod) {
           const key = `${srcMod}->${dstMod}`;

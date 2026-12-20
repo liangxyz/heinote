@@ -318,6 +318,7 @@ async function main() {
   const args = parseArgs(process.argv);
 
   const rawLog = execText("git", [
+    "-c", "core.quotepath=false",
     "log", "--first-parent", "--reverse",
     "--format=@@@%H|%h|%at|%an|%ae|%s",
     "--numstat",
@@ -538,7 +539,7 @@ async function main() {
       authors[aid] = {
         id: aid,
         name: c.authorRaw || aid,
-        handle: c.emailRaw || "",
+        handle: "",
         avatar: "",
         color: "#0f7b6c",
         initials: (c.authorRaw || aid).slice(0, 1).toUpperCase(),
@@ -669,7 +670,7 @@ async function main() {
   const tplPath = path.join(__dirname, "template.html");
   const tpl = fs.readFileSync(tplPath, "utf8");
   const safeJson = JSON.stringify(payload).replace(/<\//g, "<\\/");
-  const rendered = tpl.replace("__INLINE_METRICS__", safeJson);
+  const rendered = tpl.replace("__INLINE_METRICS__", () => safeJson);
   fs.writeFileSync(path.join(args.outDir, "index.html"), rendered, "utf8");
 
   const elapsed = ((Date.now() - t0) / 1000).toFixed(2);

@@ -290,12 +290,6 @@ export function DocumentEditor({
     latestTree, blocksRef, pendingFocus, setSelectedToken, setFocusedBlockId, setEditingMode,
   });
 
-  const { claimCaret } = useDocumentFocusSync({
-    page, pages, pagesRef, tree, readOnly, mobile, mobileBrowseEnabled, blocksEditable,
-    embed, standalone, subtreeRootId, sharePageId, hasMoreItems, visibleCount,
-    blocksRef, titleRef, pendingFocus, pendingTextSelection, resume, describeMention, showAll,
-  });
-
   useEffect(() => {
     setLocalExpanded(new Map());
     setBlockSelection(null);
@@ -305,6 +299,12 @@ export function DocumentEditor({
     setSelectedToken(null);
     resetMobileEditSurface();
   }, [page.id, resetMobileEditSurface, setMention]);
+
+  const { claimCaret } = useDocumentFocusSync({
+    page, pages, pagesRef, tree, readOnly, mobile, mobileBrowseEnabled, blocksEditable,
+    embed, standalone, subtreeRootId, sharePageId, hasMoreItems, visibleCount,
+    blocksRef, titleRef, pendingFocus, pendingTextSelection, resume, describeMention, showAll,
+  });
 
   const titleOf = useCallback((pageId: string) => {
     const target = store.getState().pages[pageId];

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,6 +7,7 @@ import test from "node:test";
 import {
   DUP_MAX_IDIOM_FILES,
   DuplicationTracker,
+  analyzeSourceBuffer,
   countDebtMarkers,
   extractDupShingles,
 } from "./analyzer.mjs";
@@ -348,4 +350,74 @@ test("DuplicationTracker detects normalized cross-file clones, stays exact acros
     idiomTracker.updateFile(`server/p${i}.ts`, extractDupShingles(mkBlock("Same", i).split("\n")));
   }
   assert.equal(idiomTracker.getSummary().dupLines, 0, "idiom across >max files should be excluded");
+});
+
+test("analyzer accurately handles TS object return types, dynamic/extensionless imports, Go trailing globals, React import lines, and non-ASCII git paths", () => {
+  // 1. TS function with object return type annotation >= 150 lines must NOT be missed
+  const objRetBody = Array.from({ length: 155 }, (_, i) => `  const v${i} = ${i};`).join("\n");
+  const objRetSrc = `export function buildStatus(x: number): { ok: boolean; nested: { id: string } } {\n${objRetBody}\n  return { ok: x > 0, nested: { id: "a" } };\n}\n`;
+  const objInfo = analyzeSourceBuffer("server/obj-ret.ts", Buffer.from(objRetSrc));
+  assert.equal(objInfo.funcDetails.length, 1, "object-return-typed TS function must be detected");
+  assert.equal(objInfo.funcDetails[0].name, "buildStatus");
+  assert.ok(objInfo.funcDetails[0].loc >= 155);
+
+  // 2. Dynamic import() and extensionless root schema import must be counted; .css/?raw must NOT
+  const impSrc = [
+    `import { x } from "../../schema";`,
+    `import "../../styles/theme.css";`,
+    `import rawCss from "../../styles/export.css?raw";`,
+    `export const load = () => import("../features/editor/Editor");`,
+  ].join("\n");
+  const impInfo = analyzeSourceBuffer("src/app/loader.ts", Buffer.from(impSrc));
+  assert.deepEqual(
+    [...impInfo.edges].sort(),
+    ["src/app->schema", "src/app->src/features/editor"]
+  );
+
+  // 3. React import { useState } must NOT inflate useState call count
+  const reactSrc = [
+    `import { useState, useEffect } from "react";`,
+    `export function Mini() {`,
+    `  const [a] = useState<string>("x");`,
+    `  const [b] = useState(0);`,
+    `  useEffect(() => {}, []);`,
+    `  return a + b;`,
+    `}`,
+  ].join("\n");
+  const reactInfo = analyzeSourceBuffer("src/features/demo/Mini.tsx", Buffer.from(reactSrc));
+  assert.equal(reactInfo.states, 2);
+  assert.equal(reactInfo.effects, 1);
+
+  // 4. Go function length must stop at closing `}`, not swallow trailing package-level globals
+  const goWithGlobals = [
+    "package main",
+    "func shortFn() int {",
+    ...Array.from({ length: 20 }, (_, i) => `\tx := ${i}; _ = x`),
+    "\treturn 0",
+    "}",
+    "var hugeTable = []string{",
+    ...Array.from({ length: 140 }, (_, i) => `\t"row_${i}",`),
+    "}",
+  ].join("\n");
+  const goInfo = analyzeSourceBuffer("cli/table.go", Buffer.from(goWithGlobals));
+  assert.equal(goInfo.funcDetails.length, 0, "short Go func followed by large var block must not be flagged as long");
+
+  // 5. Non-ASCII filename in a real git repo must NOT be skipped due to core.quotePath
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "heinote-health-utf8-"));
+  try {
+    execFileSync("git", ["init", "-q"], { cwd: dir });
+    fs.writeFileSync(path.join(dir, "AGENTS.md"), "# ok\n", "utf8");
+    fs.mkdirSync(path.join(dir, "server"), { recursive: true });
+    const hugeUtf8 = Array.from({ length: 805 }, (_, i) => `export const c${i} = ${i};`).join("\n") + "\n";
+    fs.writeFileSync(path.join(dir, "server/新文件.ts"), hugeUtf8, "utf8");
+
+    const scan = scanWorkspace(dir);
+    assert.ok(scan.bizFiles.has("server/新文件.ts"), "non-ASCII untracked file must be scanned");
+    const base = { version: 1, limits: { ...DEFAULT_LIMITS, maxCouplingEdges: 0, maxDebtMarkers: 0 }, files: {}, funcs: {}, webStates: {} };
+    const evalRes = evaluateRatchet(scan, base);
+    assert.equal(evalRes.passed, false);
+    assert.ok(evalRes.violations.some((v) => v.rule === "new-file-size" && v.target === "server/新文件.ts"));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

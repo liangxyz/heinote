@@ -42,12 +42,11 @@ export const DEFAULT_LIMITS = {
 function listWorkspaceFiles(rootDir) {
   const out = execFileSync(
     "git",
-    ["ls-files", "--cached", "--others", "--exclude-standard"],
+    ["-c", "core.quotepath=false", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
     { cwd: rootDir, encoding: "utf8", maxBuffer: 32 * 1024 * 1024 }
   );
   return out
-    .split("\n")
-    .map((s) => s.trim())
+    .split("\0")
     .filter((s) => s && fs.existsSync(path.join(rootDir, s)));
 }
 

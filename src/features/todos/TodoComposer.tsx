@@ -374,10 +374,11 @@ export function TodoComposer({
                 aria-label="切换新待办颜色类型"
                 title="切换新待办颜色类型"
                 onClick={(event) => {
+                  const anchor = rectOf(event.currentTarget);
                   setComposerMention(null);
                   setPickerAnchor(null);
                   onBeforeOpenPopover();
-                  setColorPickerAnchor((cur) => (cur ? null : rectOf(event.currentTarget)));
+                  setColorPickerAnchor((cur) => (cur ? null : anchor));
                 }}
               >
                 <span className="todo-composer__color-dot" aria-hidden="true" />
@@ -401,10 +402,11 @@ export function TodoComposer({
               aria-label="给新待办着色"
               title="设置背景色类型"
               onClick={(event) => {
+                const anchor = rectOf(event.currentTarget);
                 setComposerMention(null);
                 setPickerAnchor(null);
                 onBeforeOpenPopover();
-                setColorPickerAnchor((cur) => (cur ? null : rectOf(event.currentTarget)));
+                setColorPickerAnchor((cur) => (cur ? null : anchor));
               }}
             >
               <Palette size={14} aria-hidden="true" />
@@ -427,10 +429,11 @@ export function TodoComposer({
             data-pop-group="todo-link-draft"
             aria-label="关联页面到新待办"
             onClick={(event) => {
+              const anchor = rectOf(event.currentTarget);
               setComposerMention(null);
               setColorPickerAnchor(null);
               onBeforeOpenPopover();
-              setPickerAnchor((cur) => (cur ? null : rectOf(event.currentTarget)));
+              setPickerAnchor((cur) => (cur ? null : anchor));
             }}
           >
             <AtSign size={14} aria-hidden="true" />
