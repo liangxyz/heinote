@@ -110,9 +110,47 @@ async function handleShareTarget(request) {
   return Response.redirect("/?action=share", 303);
 }
 
+const PRECACHE_CONCURRENCY = 4;
+
+async function findReusableAsset(oldCaches, url) {
+  // Content-hashed files under /assets/ are immutable; copy unchanged chunks
+  // locally from previous shell caches instead of re-fetching them on upgrade.
+  if (!url.startsWith("/assets/")) return null;
+  for (const oldCache of oldCaches) {
+    try {
+      const hit = await oldCache.match(url);
+      if (hit && hit.ok) return hit;
+    } catch {
+      // Ignore transient cache read errors and fall back to network.
+    }
+  }
+  return null;
+}
+
+async function runWithConcurrency(items, concurrency, worker) {
+  let cursor = 0;
+  const limit = Math.max(1, Math.min(concurrency, items.length));
+  const workers = Array.from({ length: limit }, async () => {
+    while (cursor < items.length) {
+      const index = cursor;
+      cursor += 1;
+      try {
+        await worker(items[index]);
+      } catch {
+        // Best-effort precache: a single failed asset must not block install.
+      }
+    }
+  });
+  await Promise.all(workers);
+}
+
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE_NAME);
+    const oldCacheNames = (await caches.keys())
+      .filter((name) => name.startsWith(SHELL_PREFIX) && name !== CACHE_NAME);
+    const oldCaches = await Promise.all(oldCacheNames.map((name) => caches.open(name)));
+
     try {
       // UC-52: GET / negotiates on Accept; always request text/html so we never cache /llms.txt.
       const shellResponse = await fetch(new Request("/", { headers: { Accept: "text/html" }, cache: "reload" }));
@@ -123,14 +161,21 @@ self.addEventListener("install", (event) => {
       // Allow install even if transient fetch fails; navigation will retry later.
     }
 
-    await Promise.allSettled(
-      PRECACHE_URLS.map(async (url) => {
-        const res = await fetch(new Request(url, { cache: "reload" }));
-        if (res.ok) {
-          await cache.put(url, res);
-        }
-      }),
-    );
+    await runWithConcurrency(PRECACHE_URLS, PRECACHE_CONCURRENCY, async (url) => {
+      const reused = await findReusableAsset(oldCaches, url);
+      if (reused) {
+        await cache.put(url, reused.clone());
+        return;
+      }
+      // Immutable hashed assets honor HTTP cache; unhashed brand assets revalidate via no-cache.
+      const req = url.startsWith("/assets/")
+        ? new Request(url)
+        : new Request(url, { cache: "no-cache" });
+      const res = await fetch(req);
+      if (res.ok) {
+        await cache.put(url, res);
+      }
+    });
   })());
 });
 
