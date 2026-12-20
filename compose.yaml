@@ -1,6 +1,6 @@
 services:
   heinote:
-    build: .
+    image: ghcr.io/liangxyz/heinote:${HEINOTE_TAG:-latest}
     ports:
       - "${HEINOTE_PORT:-3000}:3000"
     environment:

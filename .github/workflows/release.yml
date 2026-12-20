@@ -243,6 +243,16 @@ jobs:
       - name: Apply update on the production site
         run: node scripts/deploy-update.mjs
 
+  # Releases created with GITHUB_TOKEN skip the release event in other workflows.
+  docker:
+    needs: [prepare, publish]
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/docker.yml
+    with:
+      tag: ${{ needs.prepare.outputs.tag }}
+
   publish:
     needs: [prepare, test-web, test-server, test-go, build-web, build-cli, desktop]
     runs-on: ubuntu-latest

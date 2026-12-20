@@ -1,0 +1,73 @@
+name: Publish Docker image
+
+on:
+  release:
+    types: [published]
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+  # Upstream releases do not emit events in a fork.
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    if: github.event_name != 'release' || (!github.event.release.prerelease && startsWith(github.event.release.tag_name, 'v'))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and publish release tags
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          repo="$GITHUB_REPOSITORY"
+          tags=("$RELEASE_TAG")
+          if [[ -z "$RELEASE_TAG" ]]; then
+            repo=liu-zhengdong/heinote
+            # Start at v0.1.132 and catch releases published between checks, oldest first.
+            releases=$(gh api "repos/$repo/releases?per_page=100" --jq '
+              map(select(.draft == false and .prerelease == false and .published_at >= "2026-12-18T10:01:53Z"))
+              | sort_by(.published_at) | reverse | .[].tag_name | select(test("^v[0-9]+[.][0-9]+[.][0-9]+$"))')
+            tags=()
+            for tag in $releases; do
+              if error=$(docker manifest inspect "$image:$tag" 2>&1 >/dev/null); then
+                break
+              fi
+              case "$error" in
+                *"manifest unknown"*|*"no such manifest"*) tags=("$tag" "${tags[@]}") ;;
+                *) echo "$error" >&2; exit 1 ;;
+              esac
+            done
+          fi
+
+          if (( ${#tags[@]} == 0 )); then
+            echo "Upstream images are current."
+            exit 0
+          fi
+          latest=$(gh api "repos/$repo/releases/latest" --jq .tag_name)
+          for tag in "${tags[@]}"; do
+            [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Unexpected release tag $tag" >&2; exit 1; }
+            refs=(--tag "$image:$tag")
+            if [[ "$tag" == "$latest" ]]; then
+              refs+=(--tag "$image:latest")
+            fi
+            docker buildx build --push "${refs[@]}" \
+              --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --label "org.opencontainers.image.version=$tag" \
+              "$GITHUB_SERVER_URL/$repo.git#refs/tags/$tag"
+          done
