@@ -15,6 +15,20 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.134",
+    "date": "2026-12-20",
+    "items": [
+      {
+        "category": "feature",
+        "text": "将设备授权升级为服务端与界面的一等实体（数据库迁移 023）：`heinote auth-request --device` 与 `heinote agent serve` 自动授权会向服务端申报持久 `deviceId` 与 `deviceName`，网页审批页明确显示为「授权这台电脑」，批准后直接归入「设置 → Agent → 我的电脑」统一管理与一键撤销（不再混入普通 API 令牌或聊天室 `@` 列表）；服务端强制校验持久 Agent Profile 的同设备归属，禁止普通单用途 API 令牌或其它设备冒用。"
+      },
+      {
+        "category": "fix",
+        "text": "从源头根治发版后浏览器 Service Worker 预缓存引发的瞬时并发风暴与反代限流：将 `lucide-react` 44 个百字节碎图标合并为单个 `lucide-icons` chunk（预缓存 URL 从 86 个降至 43 个），并将 `sw.js` 安装预缓存改为复用旧缓存中未变更的内容哈希文件、取消 `cache: \"reload\"` 穿透及限制为 4 并发温和拉取。"
+      }
+    ]
+  },
+  {
     "version": "0.1.133",
     "date": "2026-12-20",
     "items": [
