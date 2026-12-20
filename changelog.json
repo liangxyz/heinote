@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.1.133",
+    "date": "2026-12-20",
+    "items": [
+      { "category": "feature", "text": "支持「一机一把设备共享令牌 + 持久 Agent Profile」：电脑只需通过 `heinote auth-request --device` 或 `heinote agent serve` 授权一次，本机各 Agent 可用 `heinote profile list / create / use` 免重复审批创建或认领稳定 Profile（与 `agent serve` 扫出的同设备同 `key` Agent 共用同一实体，重复认领默认保留原显示名与头像防漂移）；后续请求通过 `X-HeiNote-Profile` 固定署名，读写权限、空间白名单与审计轨迹仍完全受原设备令牌约束；撤销令牌同时立即断开对应的本机中转 WebSocket 连接。" },
+      { "category": "improvement", "text": "引入 SQLite FTS5 增量全文搜索索引，消除全库扫描，显著提升跨空间页面、闪念与待办的搜索速度。" },
+      { "category": "fix", "text": "统一移动端底栏搜索入口为居中稳定图标，优化窄屏触控与视觉一致性。" }
+    ]
+  },
+  {
     "version": "0.1.132",
     "date": "2026-12-18",
     "items": [
