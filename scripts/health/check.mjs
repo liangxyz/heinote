@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import {
   BOOT_DOCS,
   DuplicationTracker,
+  analyzeCouplingGraph,
   analyzeSourceBuffer,
   computeComplexityIndex,
   countDebtMarkers,
@@ -144,7 +145,11 @@ export function scanWorkspace(rootDir = DEFAULT_ROOT, opts = {}) {
   }
   const wFileLoc = locSum > 0 ? Math.round(locSqSum / locSum) : 0;
   const longFuncsCount = longFuncsMap.size;
-  const couplingEdges = edgeSet.size;
+  const couplingGraph = analyzeCouplingGraph(edgeSet);
+  const couplingEdges = couplingGraph.coupling;
+  const totalCouplingEdges = couplingGraph.totalEdges;
+  const maxChainDepth = couplingGraph.maxDepth;
+  const cycleNodes = couplingGraph.cycleNodes;
   const bootKB = Number((bootBytes / 1024).toFixed(1));
   const agentsKB = Number((agentsBytes / 1024).toFixed(1));
   const complexity = computeComplexityIndex({
@@ -172,6 +177,9 @@ export function scanWorkspace(rootDir = DEFAULT_ROOT, opts = {}) {
       longFuncs: longFuncsCount,
       bigFiles: bigFilesCount,
       couplingEdges,
+      totalCouplingEdges,
+      maxChainDepth,
+      cycleNodes,
       bootKB,
       agentsKB,
       debtMarkers,
@@ -184,6 +192,9 @@ export function scanWorkspace(rootDir = DEFAULT_ROOT, opts = {}) {
     funcs: longFuncsMap,
     webComponents,
     edgeSet,
+    netCouplingEdges: couplingGraph.netEdges,
+    cycles: couplingGraph.cycles,
+    mutualPairs: couplingGraph.mutualPairs,
     pkgHubs,
     debtByFile,
     dupTracker,
@@ -214,6 +225,8 @@ export function buildInitialRatchet(scan, limits = DEFAULT_LIMITS) {
     limits: {
       ...limits,
       maxCouplingEdges: scan.summary.couplingEdges,
+      maxChainDepth: scan.summary.maxChainDepth,
+      maxCycleNodes: scan.summary.cycleNodes,
       maxDebtMarkers: scan.summary.debtMarkers,
     },
     files,
@@ -347,10 +360,34 @@ export function evaluateRatchet(scan, ratchet) {
       target: "src/* & server/*",
       actual: scan.summary.couplingEdges,
       limit: lim.maxCouplingEdges,
-      message: `跨模块依赖边增至 ${scan.summary.couplingEdges} 条（水位上限 ${lim.maxCouplingEdges} 条），请勿引入新跨模块耦合`,
+      message: `净跨模块耦合边增至 ${scan.summary.couplingEdges} 条（水位上限 ${lim.maxCouplingEdges} 条，总边 ${scan.summary.totalCouplingEdges}），请勿引入新的横向或反向耦合`,
     });
   } else if (typeof lim.maxCouplingEdges === "number" && scan.summary.couplingEdges < lim.maxCouplingEdges) {
-    improvements.push(`跨模块依赖边减少 ${lim.maxCouplingEdges} -> ${scan.summary.couplingEdges}`);
+    improvements.push(`净跨模块耦合边减少 ${lim.maxCouplingEdges} -> ${scan.summary.couplingEdges}（总边 ${scan.summary.totalCouplingEdges}）`);
+  }
+
+  if (typeof lim.maxChainDepth === "number" && scan.summary.maxChainDepth > lim.maxChainDepth) {
+    violations.push({
+      rule: "chain-depth",
+      target: "src/* & server/*",
+      actual: scan.summary.maxChainDepth,
+      limit: lim.maxChainDepth,
+      message: `跨模块最长依赖链深度增至 ${scan.summary.maxChainDepth} 层（水位上限 ${lim.maxChainDepth} 层），请避免继续拉深模块调用链`,
+    });
+  } else if (typeof lim.maxChainDepth === "number" && scan.summary.maxChainDepth < lim.maxChainDepth) {
+    improvements.push(`跨模块依赖链深度缩减 ${lim.maxChainDepth} -> ${scan.summary.maxChainDepth} 层`);
+  }
+
+  if (typeof lim.maxCycleNodes === "number" && scan.summary.cycleNodes > lim.maxCycleNodes) {
+    violations.push({
+      rule: "cycle-nodes",
+      target: "src/* & server/*",
+      actual: scan.summary.cycleNodes,
+      limit: lim.maxCycleNodes,
+      message: `循环依赖节点数增至 ${scan.summary.cycleNodes} 个（水位上限 ${lim.maxCycleNodes} 个），请勿将新模块拉入循环依赖环`,
+    });
+  } else if (typeof lim.maxCycleNodes === "number" && scan.summary.cycleNodes < lim.maxCycleNodes) {
+    improvements.push(`循环依赖节点数减少 ${lim.maxCycleNodes} -> ${scan.summary.cycleNodes} 个`);
   }
 
   if (typeof lim.agentsMdMaxKB === "number" && scan.summary.agentsKB > lim.agentsMdMaxKB) {
@@ -395,6 +432,14 @@ export function computeRatcheted(scan, ratchet) {
         typeof lim.maxCouplingEdges === "number"
           ? Math.min(lim.maxCouplingEdges, scan.summary.couplingEdges)
           : scan.summary.couplingEdges,
+      maxChainDepth:
+        typeof lim.maxChainDepth === "number"
+          ? Math.min(lim.maxChainDepth, scan.summary.maxChainDepth)
+          : scan.summary.maxChainDepth,
+      maxCycleNodes:
+        typeof lim.maxCycleNodes === "number"
+          ? Math.min(lim.maxCycleNodes, scan.summary.cycleNodes)
+          : scan.summary.cycleNodes,
       maxDebtMarkers:
         typeof lim.maxDebtMarkers === "number"
           ? Math.min(lim.maxDebtMarkers, scan.summary.debtMarkers)
@@ -408,6 +453,8 @@ export function computeRatcheted(scan, ratchet) {
   let tightened = 0;
 
   if (next.limits.maxCouplingEdges < lim.maxCouplingEdges) tightened++;
+  if (next.limits.maxChainDepth < lim.maxChainDepth) tightened++;
+  if (next.limits.maxCycleNodes < lim.maxCycleNodes) tightened++;
   if (next.limits.maxDebtMarkers < lim.maxDebtMarkers) tightened++;
 
   for (const [p, base] of Object.entries(ratchet.files || {}).sort((a, b) => a[0].localeCompare(b[0]))) {
@@ -506,6 +553,12 @@ export function buildHotspotReport(scan, { top = 15, dir = "" } = {}) {
     hotspots: hotspots.slice(0, top),
     monoliths,
     pkgHubs,
+    cycles: scan.cycles || [],
+    mutualPairs: (scan.mutualPairs || []).filter((pair) => {
+      if (!prefix) return true;
+      const [a, b] = pair.split(" <-> ");
+      return matchDir(a) || matchDir(b);
+    }),
     duplicates,
   };
 }
@@ -517,7 +570,7 @@ function formatGithubSummary(scan, result, ratchet) {
     "## Anti-Rot & AI Complexity Gate",
     "",
     `- Gate status: **${result.passed ? "PASS" : "FAIL"}**`,
-    `- System complexity: \`${s.complexity.toFixed(2)}x\` (weighted file \`${s.wFileLoc} LOC\`, ≥100-line funcs \`${s.longFuncs}\`, cross-module edges \`${s.couplingEdges}/${lim.maxCouplingEdges}\`, \`AGENTS.md\` \`${s.agentsKB}/${lim.agentsMdMaxKB} KB\`)`,
+    `- System complexity: \`${s.complexity.toFixed(2)}x\` (weighted file \`${s.wFileLoc} LOC\`, ≥100-line funcs \`${s.longFuncs}\`, net coupling \`${s.couplingEdges}/${lim.maxCouplingEdges}\` [total \`${s.totalCouplingEdges}\`], chain depth \`${s.maxChainDepth}/${lim.maxChainDepth ?? "-"}\`, cycle nodes \`${s.cycleNodes}/${lim.maxCycleNodes ?? "-"}\`, \`AGENTS.md\` \`${s.agentsKB}/${lim.agentsMdMaxKB} KB\`)`,
     `- Monolith files (≥1,000 LOC): \`${s.bigFiles}\` · Cross-file duplication: \`${(s.dupRate ?? 0).toFixed(1)}%\` (\`${s.dupLines ?? 0}\` norm lines) · Debt markers: \`${s.debtMarkers}/${lim.maxDebtMarkers}\``,
   ];
   if (result.violations.length > 0) {
@@ -593,7 +646,7 @@ function runCli() {
     const s = report.summary;
     console.log(
       `HeiNote Complexity Radar${report.filterDir ? ` [${report.filterDir}]` : ""} (${Date.now() - t0}ms)\n` +
-      `  系统复杂度 ${s.complexity.toFixed(2)}x | 加权文件长 ${s.wFileLoc} 行 | 超长函数 ${s.longFuncs} | 跨模块边 ${s.couplingEdges} | 相似重复 ${(s.dupRate ?? 0).toFixed(1)}% (${s.dupLines ?? 0}行) | AGENTS.md ${s.agentsKB} KB | 债务标记 ${s.debtMarkers}\n`
+      `  系统复杂度 ${s.complexity.toFixed(2)}x | 加权文件长 ${s.wFileLoc} 行 | 超长函数 ${s.longFuncs} | 净耦合边 ${s.couplingEdges} (总${s.totalCouplingEdges}) | 链深 ${s.maxChainDepth} | 环节点 ${s.cycleNodes} | 相似重复 ${(s.dupRate ?? 0).toFixed(1)}% (${s.dupLines ?? 0}行) | AGENTS.md ${s.agentsKB} KB | 债务标记 ${s.debtMarkers}\n`
     );
     console.log(`Top ${report.hotspots.length} 复杂度病灶（推荐优先拆分）:`);
     report.hotspots.forEach((h, idx) => {
@@ -607,6 +660,18 @@ function runCli() {
       console.log(`\nTop ${report.pkgHubs.length} 跨模块耦合枢纽:`);
       report.pkgHubs.forEach((h, idx) => {
         console.log(`  ${String(idx + 1).padStart(2, " ")}. ${h.pkg.padEnd(28)} 被依赖(fan-in)=${String(h.fanIn).padStart(2)}  依赖外部(fan-out)=${String(h.fanOut).padStart(2)}`);
+      });
+    }
+    if (report.cycles && report.cycles.length > 0) {
+      console.log(`\n循环依赖分量 (${report.cycles.length} 组 · 共 ${s.cycleNodes} 节点):`);
+      report.cycles.forEach((c, idx) => {
+        console.log(`  ${String(idx + 1).padStart(2, " ")}. (${c.length}) ${c.join(", ")}`);
+      });
+    }
+    if (report.mutualPairs && report.mutualPairs.length > 0) {
+      console.log(`\n双向互指模块对 (${report.mutualPairs.length} 对):`);
+      report.mutualPairs.slice(0, 12).forEach((p, idx) => {
+        console.log(`  ${String(idx + 1).padStart(2, " ")}. ${p}`);
       });
     }
     if (report.duplicates && report.duplicates.length > 0) {
@@ -661,7 +726,7 @@ function runCli() {
   const ms = Date.now() - t0;
   if (result.passed) {
     console.log(
-      `[health-guard] PASS (${ms}ms) · 复杂度 ${s.complexity.toFixed(2)}x | 加权文件 ${s.wFileLoc} 行 | 巨石 ${s.bigFiles} | 跨模块 ${s.couplingEdges}/${ratchet.limits.maxCouplingEdges} | 重复 ${(s.dupRate ?? 0).toFixed(1)}% | AGENTS.md ${s.agentsKB}/${ratchet.limits.agentsMdMaxKB}KB | 债务标记 ${s.debtMarkers}/${ratchet.limits.maxDebtMarkers}`
+      `[health-guard] PASS (${ms}ms) · 复杂度 ${s.complexity.toFixed(2)}x | 加权文件 ${s.wFileLoc} 行 | 巨石 ${s.bigFiles} | 净耦合 ${s.couplingEdges}/${ratchet.limits.maxCouplingEdges} (总${s.totalCouplingEdges}) | 链深 ${s.maxChainDepth}/${ratchet.limits.maxChainDepth ?? "-"} | 环节点 ${s.cycleNodes}/${ratchet.limits.maxCycleNodes ?? "-"} | 重复 ${(s.dupRate ?? 0).toFixed(1)}% | AGENTS.md ${s.agentsKB}/${ratchet.limits.agentsMdMaxKB}KB | 债务标记 ${s.debtMarkers}/${ratchet.limits.maxDebtMarkers}`
     );
     if (result.improvements.length > 0) {
       console.log(`[health-guard] 检测到 ${result.improvements.length} 项瘦身进展，可运行 \`npm run health:ratchet\` 单向锁死新水位：`);

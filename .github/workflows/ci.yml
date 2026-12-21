@@ -42,6 +42,8 @@ jobs:
         run: npm run typecheck
       - name: Build production client (shared with server PWA tests)
         run: npm run build
+      - name: Entry bundle gzip size budget gate
+        run: npm run health:bundle
       - name: Run web unit tests (Vitest)
         run: npx vitest run src
       - uses: actions/upload-artifact@v4
@@ -107,7 +109,7 @@ jobs:
           if git diff -U0 "$BASE_SHA" "$HEAD_SHA" -- 'server/*.ts' 'server/migrations/*.ts' | grep -E '^\+.*CREATE[[:space:]]+(VIRTUAL[[:space:]]+)?TABLE' >/dev/null; then
             SCHEMA_FLAG=1
           fi
-          GUARD_FILES="$(printf '%s\n' "$CHANGED_FILES" | grep -E '^(scripts/health/ratchet\.json|scripts/health/check\.mjs|scripts/health/analyzer\.mjs|tests/style-guard\.test\.ts|tests/agent-parity\.test\.ts)$' || true)"
+          GUARD_FILES="$(printf '%s\n' "$CHANGED_FILES" | grep -E '^(scripts/health/ratchet\.json|scripts/health/check\.mjs|scripts/health/analyzer\.mjs|scripts/health/bundle_budget\.mjs|tests/style-guard\.test\.ts|tests/agent-parity\.test\.ts|tests/perf-guard\.test\.ts|tests/sql-perf-contract\.test\.ts|cli/perf_audit_test\.go|desktop/perf_audit_test\.go)$' || true)"
 
           {
             echo "## Architecture Guardrail Summary"

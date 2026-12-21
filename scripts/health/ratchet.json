@@ -8,8 +8,12 @@
     "newComponentMaxStates": 25,
     "stateBuffer": 3,
     "agentsMdMaxKB": 24,
-    "maxCouplingEdges": 206,
-    "maxDebtMarkers": 25
+    "maxCouplingEdges": 92,
+    "maxChainDepth": 3,
+    "maxCycleNodes": 27,
+    "maxDebtMarkers": 25,
+    "maxEntryJsGzipKB": 130,
+    "maxEntryCssGzipKB": 16
   },
   "files": {
     "cli/agent_runtime.go": 1158,

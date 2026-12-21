@@ -36,6 +36,11 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "24"
+          cache: npm
+
+      - name: Install dependencies (for server benchmark recording)
+        if: github.event_name != 'schedule'
+        run: npm ci
 
       - name: Prepare gh-pages workspace (preserve root site & other subdirs)
         run: |
@@ -53,6 +58,17 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Record server hot-path benchmarks for HEAD commit (skipped on schedule or if cached)
+        if: github.event_name != 'schedule'
+        run: |
+          set -euo pipefail
+          node scripts/bench/record.mjs \
+            --history /tmp/gh-pages/health/bench-history.json \
+            --run-server \
+            --count 3 \
+            --benchms 200 \
+            --skip-if-present
+
       - name: Collect anti-rot & AI complexity metrics into /health/
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -61,6 +77,7 @@ jobs:
           node scripts/health/collect.mjs \
             --out /tmp/gh-pages/health \
             --ci-cache /tmp/gh-pages/health/ci-cache.json \
+            --bench-history /tmp/gh-pages/health/bench-history.json \
             --ci-limit 100 \
             --repo "${GITHUB_REPOSITORY}"
 
@@ -69,8 +86,8 @@ jobs:
           set -euo pipefail
           cd /tmp/gh-pages
 
-          # Skip pushing on hourly cron if neither HEAD commit nor CI timing count changed
-          NEW_FP="$(node -e 'const d=JSON.parse(require("fs").readFileSync("health/metrics.json","utf8")); console.log((d.commits.at(-1)?.hash||"")+":"+d.ciMeasuredCount+":"+d.commits.length)')"
+          # Skip pushing on hourly cron if neither HEAD commit nor CI/bench counts changed
+          NEW_FP="$(node -e 'const d=JSON.parse(require("fs").readFileSync("health/metrics.json","utf8")); console.log((d.commits.at(-1)?.hash||"")+":"+d.ciMeasuredCount+":"+(d.benchCount||0)+":"+d.commits.length)')"
           OLD_FP="$(cat health/.fingerprint 2>/dev/null || true)"
           if [ "${{ github.event_name }}" = "schedule" ] && [ "$NEW_FP" = "$OLD_FP" ]; then
             echo "No new commits or CI timings ($NEW_FP); skipping scheduled push."

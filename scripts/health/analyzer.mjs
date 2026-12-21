@@ -15,9 +15,140 @@ export const GENERATED_FILES = new Set([
 export const COMPLEXITY_BASE = {
   wFileLoc: 600,
   longFuncs: 80,
-  coupling: 100,
+  coupling: 60,
   bootKB: 4,
 };
+
+// Composition roots that legitimately wire features/modules together.
+export const ASSEMBLY_MODS = new Set(["src", "src/app", "server", "src/previews"]);
+
+// Pure leaf foundations with no business-domain knowledge.
+export const LEAF_FOUNDATION_MODS = new Set(["schema", "src/shared", "src/styles"]);
+
+// Shared foundation modules intentionally imported by business features.
+export const FOUNDATION_MODS = new Set([
+  ...LEAF_FOUNDATION_MODS,
+  "src/core",
+  "src/platform",
+  "src/components",
+  "src/hooks",
+  "src/collaboration",
+]);
+
+export function isHealthyStructuralEdge(edge) {
+  const [src, dst] = String(edge).split("->");
+  if (!src || !dst) return false;
+  if (ASSEMBLY_MODS.has(src)) return true;
+  if (!FOUNDATION_MODS.has(src) && FOUNDATION_MODS.has(dst)) return true;
+  if (FOUNDATION_MODS.has(src) && LEAF_FOUNDATION_MODS.has(dst)) return true;
+  return false;
+}
+
+/**
+ * Analyze deduplicated module import edges using deterministic Tarjan SCC
+ * to measure total edges, net cross-module coupling edges (excluding composition
+ * roots and shared foundation fan-in), cyclic module components, mutual pairs,
+ * and longest chain depth on the condensed DAG.
+ */
+export function analyzeCouplingGraph(edgeSet) {
+  const allEdges = [...edgeSet].sort();
+  const netEdges = allEdges.filter((e) => !isHealthyStructuralEdge(e));
+
+  const adj = new Map();
+  const nodes = new Set();
+  for (const e of allEdges) {
+    const [src, dst] = e.split("->");
+    if (!src || !dst) continue;
+    nodes.add(src);
+    nodes.add(dst);
+    if (!adj.has(src)) adj.set(src, []);
+    adj.get(src).push(dst);
+  }
+
+  let nextIdx = 0;
+  const stack = [];
+  const onStack = new Set();
+  const indices = new Map();
+  const lowlink = new Map();
+  const sccs = [];
+  const nodeToScc = new Map();
+
+  function strongconnect(v) {
+    indices.set(v, nextIdx);
+    lowlink.set(v, nextIdx);
+    nextIdx++;
+    stack.push(v);
+    onStack.add(v);
+    for (const w of adj.get(v) || []) {
+      if (!indices.has(w)) {
+        strongconnect(w);
+        lowlink.set(v, Math.min(lowlink.get(v), lowlink.get(w)));
+      } else if (onStack.has(w)) {
+        lowlink.set(v, Math.min(lowlink.get(v), indices.get(w)));
+      }
+    }
+    if (lowlink.get(v) === indices.get(v)) {
+      const comp = [];
+      const sccId = sccs.length;
+      while (true) {
+        const w = stack.pop();
+        onStack.delete(w);
+        nodeToScc.set(w, sccId);
+        comp.push(w);
+        if (w === v) break;
+      }
+      comp.sort();
+      sccs.push(comp);
+    }
+  }
+
+  for (const n of [...nodes].sort()) {
+    if (!indices.has(n)) strongconnect(n);
+  }
+
+  const cycles = sccs.filter((c) => c.length > 1);
+  const cycleNodes = cycles.reduce((sum, c) => sum + c.length, 0);
+
+  const mutualPairs = [];
+  for (const e of allEdges) {
+    const [a, b] = e.split("->");
+    if (a < b && edgeSet.has(`${b}->${a}`)) mutualPairs.push(`${a} <-> ${b}`);
+  }
+
+  const dagAdj = Array.from({ length: sccs.length }, () => new Set());
+  for (const e of allEdges) {
+    const [src, dst] = e.split("->");
+    const u = nodeToScc.get(src);
+    const v = nodeToScc.get(dst);
+    if (u !== undefined && v !== undefined && u !== v) dagAdj[u].add(v);
+  }
+  const depthMemo = new Int32Array(sccs.length);
+  function dagDepth(u) {
+    if (depthMemo[u]) return depthMemo[u];
+    let best = 1;
+    for (const v of dagAdj[u]) {
+      const cand = 1 + dagDepth(v);
+      if (cand > best) best = cand;
+    }
+    depthMemo[u] = best;
+    return best;
+  }
+  let maxDepth = 0;
+  for (let u = 0; u < sccs.length; u++) {
+    const d = dagDepth(u);
+    if (d > maxDepth) maxDepth = d;
+  }
+
+  return {
+    totalEdges: allEdges.length,
+    netEdges,
+    coupling: netEdges.length,
+    cycles,
+    cycleNodes,
+    mutualPairs,
+    maxDepth,
+  };
+}
 
 // Matches real debt/suppression markers without false-positives on domain identifiers like TODO_COLORS.
 export const DEBT_MARKER_RE = /(?:\/\/|\/\*)\s*(?:TODO|FIXME|HACK)\b|@ts-ignore|@ts-expect-error|eslint-disable|\bt\.Skip\b|\b(?:it|test|describe)\.skip\b/g;

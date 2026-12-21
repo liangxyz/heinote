@@ -24,6 +24,7 @@ import {
   BOOT_DOCS,
   COMPLEXITY_BASE,
   DuplicationTracker,
+  analyzeCouplingGraph,
   analyzeSourceBuffer,
   classifyFile,
   computeComplexityIndex,
@@ -31,6 +32,7 @@ import {
   isComplexityTracked,
   topModule,
 } from "./analyzer.mjs";
+import { measureEntryBundle } from "./bundle_budget.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "../..");
@@ -39,6 +41,7 @@ function parseArgs(argv) {
   const args = {
     outDir: path.join(REPO_ROOT, "dist/health"),
     ciCache: path.join(REPO_ROOT, "dist/health/ci-cache.json"),
+    benchHistory: "",
     skipCI: false,
     ciLimit: 100,
     repoSlug: "liu-zhengdong/heinote",
@@ -47,11 +50,96 @@ function parseArgs(argv) {
     const k = argv[i];
     if (k === "--out" && argv[i + 1]) args.outDir = path.resolve(argv[++i]);
     else if (k === "--ci-cache" && argv[i + 1]) args.ciCache = path.resolve(argv[++i]);
+    else if (k === "--bench-history" && argv[i + 1]) args.benchHistory = path.resolve(argv[++i]);
     else if (k === "--skip-ci") args.skipCI = true;
     else if (k === "--ci-limit" && argv[i + 1]) args.ciLimit = parseInt(argv[++i], 10) || 100;
     else if (k === "--repo" && argv[i + 1]) args.repoSlug = argv[++i];
   }
+  if (!args.benchHistory) {
+    args.benchHistory = path.join(args.outDir, "bench-history.json");
+  }
   return args;
+}
+
+const CORE_BENCH_CPU_KEYS = [
+  "SQLiteListPages300",
+  "SQLiteLoadPageBlocks200",
+  "FTS5Search300Pages",
+  "CollabSnapshot200Blocks",
+  "OTTransformBatch100",
+  "HTTPListPages300",
+];
+const CORE_BENCH_MEM_KEYS = [
+  "SQLiteListPages300",
+  "SQLiteLoadPageBlocks200",
+  "FTS5Search300Pages",
+];
+
+export function loadNormalizedBenchHistory(filePath) {
+  if (!filePath || !fs.existsSync(filePath)) return [];
+  let raw;
+  try {
+    raw = JSON.parse(fs.readFileSync(filePath, "utf8"));
+  } catch {
+    return [];
+  }
+  const list = Array.isArray(raw?.records) ? raw.records : [];
+  if (list.length === 0) return [];
+
+  const baseSrv = list.find((r) => r?.server && CORE_BENCH_CPU_KEYS.some((k) => r.server[k]?.ns > 0))?.server || null;
+  const baseWeb = list.find((r) => r?.web && (r.web.bootTtiMs > 0 || r.web.switchMedianMs > 0))?.web || null;
+
+  let carriedSrv = null;
+  let carriedWeb = null;
+
+  return list.map((rec) => {
+    const server = rec.server && typeof rec.server === "object" ? rec.server : {};
+    const web = rec.web && typeof rec.web === "object" ? rec.web : {};
+    if (CORE_BENCH_CPU_KEYS.some((k) => server[k]?.ns > 0)) carriedSrv = server;
+    if (web.bootTtiMs > 0 || web.switchMedianMs > 0) carriedWeb = web;
+    const effSrv = carriedSrv || server;
+    const effWeb = carriedWeb || web;
+
+    const perfRatios = [];
+    if (baseSrv) {
+      for (const k of CORE_BENCH_CPU_KEYS) {
+        if (effSrv[k]?.ns > 0 && baseSrv[k]?.ns > 0) perfRatios.push(effSrv[k].ns / baseSrv[k].ns);
+      }
+    }
+    if (baseWeb) {
+      if (effWeb.bootTtiMs > 0 && baseWeb.bootTtiMs > 0) perfRatios.push(effWeb.bootTtiMs / baseWeb.bootTtiMs);
+      if (effWeb.switchMedianMs > 0 && baseWeb.switchMedianMs > 0) perfRatios.push(effWeb.switchMedianMs / baseWeb.switchMedianMs);
+    }
+    const perfIdx = perfRatios.length > 0
+      ? Number(Math.pow(perfRatios.reduce((a, b) => a * b, 1), 1 / perfRatios.length).toFixed(2))
+      : null;
+
+    const memRatios = [];
+    if (baseSrv) {
+      for (const k of CORE_BENCH_MEM_KEYS) {
+        if (effSrv[k]?.bytes > 0 && baseSrv[k]?.bytes > 0) memRatios.push(effSrv[k].bytes / baseSrv[k].bytes);
+      }
+    }
+    if (baseWeb && effWeb.bootHeapMB > 0 && baseWeb.bootHeapMB > 0) {
+      memRatios.push(effWeb.bootHeapMB / baseWeb.bootHeapMB);
+    }
+    const memIdx = memRatios.length > 0
+      ? Number(Math.pow(memRatios.reduce((a, b) => a * b, 1), 1 / memRatios.length).toFixed(2))
+      : null;
+
+    return {
+      hash: rec.hash || "",
+      fullHash: rec.fullHash || rec.hash || "",
+      tag: rec.tag || "",
+      ts: Number(rec.ts) || 0,
+      msg: rec.msg || "",
+      env: rec.env || "",
+      perfIdx,
+      memIdx,
+      server,
+      web,
+    };
+  });
 }
 
 function execText(bin, args, cwd = REPO_ROOT) {
@@ -505,7 +593,11 @@ async function main() {
     }
 
     const wFileLoc = bizNonCssSum > 0 ? Math.round(bizNonCssSqSum / bizNonCssSum) : 0;
-    const coupling = edgeSet.size;
+    const couplingGraph = analyzeCouplingGraph(edgeSet);
+    const coupling = couplingGraph.coupling;
+    const totalCoupling = couplingGraph.totalEdges;
+    const chainDepth = couplingGraph.maxDepth;
+    const cycleNodes = couplingGraph.cycleNodes;
     const bootKB = Number((bootBytes / 1024).toFixed(1));
 
     const complexity = computeComplexityIndex({ wFileLoc, longFuncs: totalLongFuncs, coupling, bootKB });
@@ -587,6 +679,9 @@ async function main() {
       wFileLoc,
       longFuncs: totalLongFuncs,
       coupling,
+      totalCoupling,
+      chainDepth,
+      cycleNodes,
       bootKB,
       wsKB,
       cogTokK,
@@ -649,17 +744,34 @@ async function main() {
 
   const topDuplicates = dupTracker.getTopPairs({ top: 15 });
 
+  const benchHistory = loadNormalizedBenchHistory(args.benchHistory);
+  let bundle = null;
+  try {
+    const b = measureEntryBundle(path.join(REPO_ROOT, "dist"));
+    bundle = {
+      entryJsGzipKB: Number(b.entryJsGzipKB.toFixed(1)),
+      entryCssGzipKB: Number(b.entryCssGzipKB.toFixed(1)),
+      jsChunks: b.entryFiles.filter((f) => f.kind === "js").length,
+      cssChunks: b.entryFiles.filter((f) => f.kind === "css").length,
+    };
+  } catch {
+    bundle = null;
+  }
+
   const ciMeasuredCount = records.filter((r) => r.testSec !== null).length;
   const payload = {
     repo: args.repoSlug,
     branch: "main",
     generatedAt: Math.floor(Date.now() / 1000),
     ciMeasuredCount,
+    benchCount: benchHistory.length,
+    bundle,
     complexityBaseline: COMPLEXITY_BASE,
     authors: Object.values(authors),
     topBigFiles: topBigFiles.slice(0, 15),
     complexityHotspots,
     topDuplicates,
+    benchHistory,
     commits: records,
   };
 
@@ -676,13 +788,16 @@ async function main() {
   const elapsed = ((Date.now() - t0) / 1000).toFixed(2);
   const last = records[records.length - 1];
   console.log(
-    `[health] Built ${records.length} commits (${ciMeasuredCount} CI timings) in ${elapsed}s -> ${args.outDir}\n` +
-    `         LOC=${last.total} | Complexity=${last.complexity}x (wFile=${last.wFileLoc}, funcs=${last.longFuncs}, edges=${last.coupling}, boot=${last.bootKB}KB, dup=${last.dupRate}%, cog~${last.cogTokK}k tok)\n` +
+    `[health] Built ${records.length} commits (${ciMeasuredCount} CI timings, ${benchHistory.length} bench snapshots) in ${elapsed}s -> ${args.outDir}\n` +
+    `         LOC=${last.total} | Complexity=${last.complexity}x (wFile=${last.wFileLoc}, funcs=${last.longFuncs}, netEdges=${last.coupling}/${last.totalCoupling}, depth=${last.chainDepth}, cycles=${last.cycleNodes}, boot=${last.bootKB}KB, dup=${last.dupRate}%, cog~${last.cogTokK}k tok)\n` +
     `         Tests=${last.tests} (Srv ${last.serverTests} / Web ${last.webTests} / Go ${last.goTests}) | BigFiles=${last.bigFiles} | Tables=${last.tables} | FixRate20=${last.fixRate}%`
   );
 }
 
-main().catch((err) => {
-  console.error("[health] Fatal:", err);
-  process.exit(1);
-});
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  main().catch((err) => {
+    console.error("[health] Fatal:", err);
+    process.exit(1);
+  });
+}

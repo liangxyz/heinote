@@ -7,10 +7,15 @@ import test from "node:test";
 import {
   DUP_MAX_IDIOM_FILES,
   DuplicationTracker,
+  analyzeCouplingGraph,
   analyzeSourceBuffer,
   countDebtMarkers,
   extractDupShingles,
+  isHealthyStructuralEdge,
 } from "./analyzer.mjs";
+import { evaluateBundleBudget, measureEntryBundle } from "./bundle_budget.mjs";
+import { loadNormalizedBenchHistory } from "./collect.mjs";
+import { mergeBenchRecord } from "../bench/record.mjs";
 import {
   DEFAULT_LIMITS,
   buildHotspotReport,
@@ -171,8 +176,8 @@ test("ratchet gate passes clean baseline and blocks new monoliths, long funcs, s
 test("computeRatcheted strictly tightens downward, graduates slimmed files, and never raises limits", () => {
   const repo = makeTempRepo({
     "AGENTS.md": "# ok\n",
-    "server/a.ts": tsFile([{ name: "giant", lines: 220 }], ["../schema.ts"]),
-    "schema.ts": "export const V = 1;\n",
+    "server/a.ts": tsFile([{ name: "giant", lines: 220 }], []),
+    "src/features/todos/a.ts": tsFile([], ["../editor/Big.tsx"]),
     "src/features/editor/Big.tsx": tsxComponent(32, 4, 1100),
   });
   try {
@@ -181,9 +186,11 @@ test("computeRatcheted strictly tightens downward, graduates slimmed files, and 
     const initialGiantLoc = baseScan.funcs.get("server/a.ts::giant").loc;
     assert.ok(ratchet.files["src/features/editor/Big.tsx"] > 1100);
     assert.equal(ratchet.funcs["server/a.ts::giant"], initialGiantLoc);
+    assert.equal(ratchet.limits.maxCouplingEdges, 1);
 
-    // Slim down Big.tsx below 800 lines & 25 states, slim giant from 220 -> 170, remove import edge
+    // Slim down Big.tsx below 800 lines & 25 states, slim giant from 220 -> 170, remove net coupling edge
     fs.writeFileSync(path.join(repo.dir, "src/features/editor/Big.tsx"), tsxComponent(10, 2, 200));
+    fs.writeFileSync(path.join(repo.dir, "src/features/todos/a.ts"), tsFile([], []));
     fs.writeFileSync(path.join(repo.dir, "server/a.ts"), tsFile([{ name: "giant", lines: 170 }], []));
 
     const slimScan = scanWorkspace(repo.dir, { files: repo.files });
@@ -204,6 +211,66 @@ test("computeRatcheted strictly tightens downward, graduates slimmed files, and 
     assert.equal(afterWorse.funcs["server/a.ts::giant"], slimGiantLoc);
   } finally {
     repo.cleanup();
+  }
+});
+
+test("analyzeCouplingGraph separates net cross-module edges from healthy foundation/assembly edges and detects SCC cycles & chain depth", () => {
+  assert.equal(isHealthyStructuralEdge("src/app->src/features/editor"), true);
+  assert.equal(isHealthyStructuralEdge("src/features/editor->src/core"), true);
+  assert.equal(isHealthyStructuralEdge("src/features/editor->src/features/todos"), false);
+  assert.equal(isHealthyStructuralEdge("src/features/editor->src/app"), false);
+
+  const g = analyzeCouplingGraph(
+    new Set([
+      "src/app->src/features/editor", // healthy assembly
+      "src/features/editor->src/core", // healthy foundation
+      "src/features/editor->src/features/todos", // net
+      "src/features/todos->src/features/editor", // net + cycle
+      "src/features/memos->src/features/todos", // net
+    ]),
+  );
+  assert.equal(g.totalEdges, 5);
+  assert.equal(g.coupling, 3);
+  assert.equal(g.cycleNodes, 2);
+  assert.deepEqual(g.cycles, [["src/features/editor", "src/features/todos"]]);
+  assert.deepEqual(g.mutualPairs, ["src/features/editor <-> src/features/todos"]);
+  assert.equal(g.maxDepth, 3); // src/app -> {editor,todos} -> src/core (or memos -> {editor,todos} -> core)
+});
+
+test("bundle budget measures index.html entry JS/CSS gzip sizes and enforces limits without penalizing lazy chunks", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "heinote-bundle-test-"));
+  try {
+    fs.mkdirSync(path.join(dir, "assets"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "index.html"),
+      `<!doctype html><html><head>
+        <link rel="stylesheet" href="/assets/app.css" />
+        <link rel="modulepreload" href="/assets/vendor.js" />
+        <script type="module" src="/assets/app.js"></script>
+      </head><body></body></html>`,
+    );
+    fs.writeFileSync(path.join(dir, "assets/app.js"), "console.log('hello');\n".repeat(120));
+    fs.writeFileSync(path.join(dir, "assets/vendor.js"), "export const v = 1;\n".repeat(120));
+    fs.writeFileSync(path.join(dir, "assets/app.css"), "body{margin:0;color:#111}\n".repeat(80));
+    // Huge lazy chunk NOT referenced by index.html must be ignored
+    fs.writeFileSync(path.join(dir, "assets/lazy-mermaid.js"), "x".repeat(400_000));
+
+    const m = measureEntryBundle(dir);
+    assert.equal(m.entryFiles.length, 3);
+    assert.ok(m.entryJsGzipKB > 0 && m.entryJsGzipKB < 5);
+    assert.ok(m.entryCssGzipKB > 0 && m.entryCssGzipKB < 5);
+
+    const pass = evaluateBundleBudget(m, { maxEntryJsGzipKB: 10, maxEntryCssGzipKB: 5 });
+    assert.equal(pass.passed, true);
+
+    const fail = evaluateBundleBudget(m, { maxEntryJsGzipKB: 0.01, maxEntryCssGzipKB: 0.01 });
+    assert.equal(fail.passed, false);
+    assert.equal(fail.violations.length, 2);
+
+    const noJs = evaluateBundleBudget({ entryFiles: [], entryJsGzipKB: 0, entryCssGzipKB: 0 }, {});
+    assert.equal(noJs.passed, false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
@@ -417,6 +484,57 @@ test("analyzer accurately handles TS object return types, dynamic/extensionless 
     const evalRes = evaluateRatchet(scan, base);
     assert.equal(evalRes.passed, false);
     assert.ok(evalRes.violations.some((v) => v.rule === "new-file-size" && v.target === "server/新文件.ts"));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("bench record merge and dual-cabin history normalization compute 1.00x baseline and carry-forward indices", () => {
+  let hist = { version: 1, records: [] };
+  hist = mergeBenchRecord(hist, {
+    hash: "aaa1111",
+    fullHash: "aaa11110000",
+    ts: 1000,
+    msg: "baseline",
+    server: {
+      SQLiteListPages300: { ns: 1000, bytes: 200 },
+      SQLiteLoadPageBlocks200: { ns: 500, bytes: 100 },
+    },
+  });
+  // Merge web metrics onto the same commit without clobbering server metrics
+  hist = mergeBenchRecord(hist, {
+    hash: "aaa1111",
+    fullHash: "aaa11110000",
+    ts: 1000,
+    msg: "baseline",
+    web: { bootTtiMs: 800, switchMedianMs: 40, bootHeapMB: 10 },
+  });
+  assert.equal(hist.records.length, 1);
+  assert.equal(hist.records[0].server.SQLiteListPages300.ns, 1000);
+  assert.equal(hist.records[0].web.switchMedianMs, 40);
+
+  // Next commit only records faster server benchmarks (web carries forward)
+  hist = mergeBenchRecord(hist, {
+    hash: "bbb2222",
+    fullHash: "bbb22220000",
+    ts: 2000,
+    msg: "optimize sql",
+    server: {
+      SQLiteListPages300: { ns: 500, bytes: 100 },
+      SQLiteLoadPageBlocks200: { ns: 250, bytes: 50 },
+    },
+  });
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "heinote-bench-hist-"));
+  try {
+    const p = path.join(dir, "bench-history.json");
+    fs.writeFileSync(p, JSON.stringify(hist), "utf8");
+    const norm = loadNormalizedBenchHistory(p);
+    assert.equal(norm.length, 2);
+    assert.equal(norm[0].perfIdx, 1);
+    assert.equal(norm[0].memIdx, 1);
+    assert.ok(norm[1].perfIdx < 1, `expected improved perfIdx < 1, got ${norm[1].perfIdx}`);
+    assert.ok(norm[1].memIdx < 1, `expected improved memIdx < 1, got ${norm[1].memIdx}`);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

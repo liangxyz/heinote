@@ -439,9 +439,13 @@ export class Store {
     return this.all(`SELECT id,value FROM records WHERE scope=? AND collection=? AND id IN (${marks})`, scope, collection, ...ids)
       .map((row) => ({ id: String(row.id), value: JSON.parse(String(row.value)) }));
   }
-  /** One page's paragraphs. Uses the page-key expression index; records(scope,"blocks") would scan the whole plane per page. */
+  /** One page's paragraphs. Uses the page-key expression index; omitting SQL `ORDER BY id`
+   *  keeps SQLite on `records_page` instead of falling back to a full-plane PK scan, while
+   *  sorting the matched page rows in JS preserves identical BINARY id ordering. */
   blocksOf(scope: string, pageId: string): Array<{ id: string; value: Row }> {
-    return this.all("SELECT id,value FROM records WHERE scope=? AND collection='blocks' AND json_extract(value,'$.page')=? ORDER BY id", scope, pageId).map((row) => ({ id: String(row.id), value: JSON.parse(String(row.value)) }));
+    return this.all("SELECT id,value FROM records WHERE scope=? AND collection='blocks' AND json_extract(value,'$.page')=?", scope, pageId)
+      .map((row) => ({ id: String(row.id), value: JSON.parse(String(row.value)) }))
+      .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   }
   /** The changelog fingerprint of one page's rows: the pages record's seq
    *  plus the newest block seq (block ids carry the len_pageId_ prefix,

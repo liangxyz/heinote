@@ -47,6 +47,8 @@ export const SERVER_TEST_FILES = [
   "tests/agent-onboarding.test.ts",
   "tests/agent-parity.test.ts",
   "tests/style-guard.test.ts",
+  "tests/perf-guard.test.ts",
+  "tests/sql-perf-contract.test.ts",
   "tests/mcp.test.ts",
   "tests/migrations.test.ts",
   "tests/secure-context.test.ts",
