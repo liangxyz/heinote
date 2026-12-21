@@ -197,8 +197,8 @@ function CanvasStaticView({ page, context }: { page: NotePage; context: ReaderCo
   );
 }
 
-function renderPropertyValue(row: NotePage, property: DatabaseProperty, context: ReaderContext): ReactNode | null {
-  const value = propertyValue(row, property);
+function renderPropertyValue(row: NotePage, property: DatabaseProperty, allProperties: readonly DatabaseProperty[], context: ReaderContext): ReactNode | null {
+  const value = propertyValue(row, property, allProperties);
   switch (property.type) {
     case "image": {
       const files = rowImages(row, property.id);
@@ -257,7 +257,7 @@ function OfflineRowProperties({ page, database, context }: { page: NotePage; dat
   const properties = database.database?.properties ?? [];
   if (!properties.length) return null;
   const rows = properties
-    .map((property) => ({ property, rendered: renderPropertyValue(page, property, context) }))
+    .map((property) => ({ property, rendered: renderPropertyValue(page, property, properties, context) }))
     .filter((item) => item.rendered !== null);
   if (!rows.length) return null;
   return (

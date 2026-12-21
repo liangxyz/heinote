@@ -3,10 +3,10 @@ import { inTrash } from "../../core/page-tree";
 import { blockTreeToMarkdown, canvasTreeToMarkdown, wikilinkDescriber } from "../../core/export-markdown";
 import { safeName } from "../../core/export-names";
 import { ZipStream } from "../../core/zip";
-import type { NotePage, StoredFile } from "../../core/types";
+import type { DatabaseProperty, NotePage, StoredFile } from "../../core/types";
 import type { PlatformClient } from "../../platform/client";
 import type { WorkspaceDocument } from "../../platform/workspace-document";
-import { databaseRows, multiValues, relationIds, titleName, visibleProperties, viewRows } from "../database/database-model";
+import { databaseRows, multiValues, propertyValue, relationIds, titleName, visibleProperties, viewRows } from "../database/database-model";
 import { buildOfflineHtml } from "./export-html";
 import { attachmentZipPath, exportPages, relative, type ExportFormat, type ExportPage, type ExportSource } from "./export-model";
 
@@ -28,9 +28,10 @@ function csvCell(value: string): string {
 /** What a property value reads as outside HeiNote: stored values as they
  *  are (dates stay ISO so they round-trip), multi-values joined, relations
  *  by name, pictures and files by name. */
-function cellText(row: NotePage, property: { id: string; type: string }, pages: Map<string, NotePage>): string {
+function cellText(row: NotePage, property: DatabaseProperty, allProperties: readonly DatabaseProperty[], pages: Map<string, NotePage>): string {
+  if (property.type === "formula") return propertyValue(row, property, allProperties);
   const raw = row.properties?.[property.id] ?? "";
-  switch (property.type) {
+  switch (property.type as string) {
     case "checkbox": return raw === "true" ? "TRUE" : "FALSE";
     case "multi_select": return multiValues(raw).join("; ");
     case "relation": return relationIds(raw).map((id) => { const page = pages.get(id); return page && !inTrash(pages, id) ? pageName(page) : ""; }).filter(Boolean).join("; ");
@@ -54,7 +55,7 @@ export function databaseCsv(database: NotePage, pages: Map<string, NotePage>, vi
   const header = [titleName(config), ...properties.map((property) => property.name)].map(csvCell);
   const lines = [header.join(",")];
   for (const row of rows) {
-    const cells = [csvCell(pageName(row)), ...properties.map((property) => csvCell(cellText(row, property, pages)))];
+    const cells = [csvCell(pageName(row)), ...properties.map((property) => csvCell(cellText(row, property, config.properties, pages)))];
     lines.push(cells.join(","));
   }
   return `\uFEFF${lines.join("\r\n")}\r\n`;

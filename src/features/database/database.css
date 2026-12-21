@@ -2604,6 +2604,217 @@ button.db__th:hover,
   color: var(--ink-2);
 }
 
+.db-multi-menu__create-label {
+  flex: none;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+/* Sub-items tree controls inside the table name cell. */
+.db__sub-toggle {
+  display: inline-grid;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  place-items: center;
+  border-radius: var(--r-xs);
+  color: var(--ink-3);
+}
+
+.db__sub-toggle:hover {
+  background: var(--fill-hover);
+  color: var(--ink-2);
+}
+
+.db__sub-chev {
+  transition: transform 0.14s ease;
+}
+
+.db__sub-chev.is-open {
+  transform: rotate(90deg);
+}
+
+.db__sub-spacer {
+  display: inline-block;
+  width: 20px;
+  flex: none;
+}
+
+.db__sub-count {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--ink-3);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.db__sub-add {
+  display: inline-grid;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  place-items: center;
+  border-radius: var(--r-xs);
+  color: var(--ink-3);
+  opacity: 0;
+  transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+
+.db__table tbody tr:hover .db__sub-add,
+.db__table tbody tr:focus-within .db__sub-add {
+  opacity: 1;
+}
+
+.db__sub-add:hover {
+  background: var(--fill-hover);
+  color: var(--ink-1);
+}
+
+/* Formula cell and inline formula editor popover. */
+.db__formula--number {
+  justify-content: flex-end;
+  font-variant-numeric: tabular-nums;
+}
+
+.page-props__value .db__formula--number {
+  justify-content: flex-start;
+}
+
+.db__formula--error {
+  color: var(--red, #d93025);
+}
+
+.formula-panel {
+  display: flex;
+  width: 300px;
+  max-width: calc(100vw - 32px);
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+}
+
+.formula-panel__title {
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.formula-panel__input {
+  width: 100%;
+  min-height: 68px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-xs);
+  background: var(--paper);
+  color: var(--ink-1);
+  font-family: var(--heinote-font-code);
+  font-size: 12.5px;
+  line-height: 1.45;
+  resize: vertical;
+  outline: 0;
+}
+
+.formula-panel__input:focus {
+  border-color: var(--accent, #2383e2);
+}
+
+.formula-panel__status {
+  min-height: 18px;
+  font-size: 12px;
+}
+
+.formula-panel__error {
+  color: var(--red, #d93025);
+}
+
+.formula-panel__preview {
+  color: var(--ink-2);
+}
+
+.formula-panel__preview code {
+  padding: 1px 4px;
+  border-radius: var(--r-xs);
+  background: var(--fill);
+  font-family: var(--heinote-font-code);
+}
+
+.formula-panel__hint {
+  color: var(--ink-4);
+}
+
+.formula-panel__group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.formula-panel__label {
+  color: var(--ink-3);
+  font-size: 11px;
+}
+
+.formula-panel__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: 84px;
+  overflow-y: auto;
+}
+
+.formula-panel__chip {
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-xs);
+  background: var(--paper);
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.formula-panel__chip:hover {
+  background: var(--fill-hover);
+  color: var(--ink-1);
+}
+
+.formula-panel__chip--fn {
+  font-family: var(--heinote-font-code);
+  font-size: 11.5px;
+}
+
+.formula-panel__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+.formula-panel__btn {
+  padding: 4px 10px;
+  border-radius: var(--r-xs);
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+
+.formula-panel__btn:hover:not(:disabled) {
+  background: var(--fill-hover);
+}
+
+.formula-panel__btn--primary {
+  background: var(--accent, #2383e2);
+  color: #fff;
+}
+
+.formula-panel__btn--primary:hover:not(:disabled) {
+  opacity: 0.92;
+}
+
+.formula-panel__btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 /* The relation column's panel: the fixed target, its limit, its mirror's
    switch and the mirror's name. */
 .rel-panel {

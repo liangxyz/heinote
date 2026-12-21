@@ -6,13 +6,13 @@ import {
   ArrowUpRight,
   ChevronDown,
   Copy,
+  CornerDownRight,
   Eye,
   FileText,
   Filter,
   Layers,
   List,
   MoreHorizontal,
-  Maximize2,
   Minimize2,
   Plus,
   Search,
@@ -124,6 +124,8 @@ import {
 } from "./database-model";
 import { PropertyIcon, TitleIcon, TypeIcon } from "./properties";
 import { PropertyMenu, type RelationEditing } from "./PropertyMenu";
+import { RowContextMenu } from "./RowContextMenu";
+import { disableSubItems, enableSubItems, resolveSubItems } from "./sub-items";
 import type { SelectEditing, StatusEditing } from "./StatusOptions";
 import { SortPanel, type SortColumn } from "./SortPanel";
 import { FilterPanel, type FilterColumn } from "./FilterPanel";
@@ -727,6 +729,9 @@ export function DatabaseView({
 
   const board = view.kind === "board" ? boardProperty(view, properties) : undefined;
   const dates = view.kind === "calendar" ? calendarProperty(view, properties) : undefined;
+  const subItems = resolveSubItems(config, databaseId);
+  const addSubItem = subItems && !readOnly ? (parentRow: NotePage) => addRow({ [subItems.parentProp.id]: toMultiValue([parentRow.id]) }, "cell") : undefined;
+  const toggleSubItems = () => saveConfig(subItems ? disableSubItems(config) : enableSubItems(config, databaseId, newPropertyId).config);
   // The side peek is the window's; this database marks the row it shows, if
   // it is one of this database's.
   // A row opens beside, in the side peek; asked for whole (⌘/Ctrl), it is
@@ -886,6 +891,9 @@ export function DatabaseView({
         onReorder={reorderProperty}
         onReorderRow={reorderRow}
         reorderable={reorderable}
+        allProperties={properties}
+        subItemsParentId={subItems?.parentProp.id}
+        onAddSubItem={addSubItem}
       />
     );
   }
@@ -1044,6 +1052,11 @@ export function DatabaseView({
           statusEditing={menuProperty?.type === "status" ? statusEditing(menuProperty.id) : undefined}
           selectEditing={menuProperty && (menuProperty.type === "select" || menuProperty.type === "multi_select") ? selectEditing(menuProperty.id) : undefined}
           relation={menuProperty?.type === "relation" ? relationEditing(menuProperty) : undefined}
+          formulaEditing={menuProperty?.type === "formula" ? {
+            properties,
+            sampleRow: rows[0] ?? allRows[0],
+            onSave: (expression) => saveConfig({ ...config, properties: config.properties.map((item) => (item.id === menuProperty.id ? { ...item, formula: expression || undefined } : item)) }),
+          } : undefined}
           onRename={(name) => saveConfig(renameProperty(config, menuColumn, name))}
           onIcon={(icon) => saveConfig(setPropertyIcon(config, menuColumn, icon))}
           onChangeType={(type) => {
@@ -1071,31 +1084,14 @@ export function DatabaseView({
         />
       ) : null}
 
-      <Popover
-        open={menu?.kind === "row" && Boolean(menuRow)}
+      <RowContextMenu
+        row={menuRow}
         anchor={menu?.kind === "row" ? menu.anchor : null}
-        placement="bottom-start"
-        label="行操作"
-        mobileSheet={{ title: menuRow ? pageName(menuRow) || "行操作" : "行操作" }}
-        onDismiss={() => setMenu(null)}
-      >
-        {menuRow ? (
-          <MenuList label="行操作" autoFocus>
-            <MenuItem icon={<Maximize2 size={16} />} label="打开" onSelect={() => { setMenu(null); openRow(menuRow.id); }} />
-            <MenuDivider />
-            <MenuItem
-              icon={<Trash2 size={16} />}
-              label="移入回收站"
-              tone="danger"
-              onSelect={() => {
-                setMenu(null);
-                if (peekPageId === menuRow.id) closePeek();
-                archivePage(menuRow.id);
-              }}
-            />
-          </MenuList>
-        ) : <div />}
-      </Popover>
+        onOpen={openRow}
+        onAddSubItem={addSubItem}
+        onTrash={(rowId) => { if (peekPageId === rowId) closePeek(); archivePage(rowId); }}
+        onClose={() => setMenu(null)}
+      />
 
       <Popover
         open={menu?.kind === "view" && Boolean(menuView)}
@@ -1188,12 +1184,20 @@ export function DatabaseView({
                   <>
                     <MenuDivider />
                     {menuView.kind === "table" ? (
-                      <MenuItem
-                        icon={<Minimize2 size={16} />}
-                        label="精简表格"
-                        selected={Boolean(menuView.minimal)}
-                        onSelect={() => saveView({ ...menuView, minimal: !menuView.minimal })}
-                      />
+                      <>
+                        <MenuItem
+                          icon={<Minimize2 size={16} />}
+                          label="精简表格"
+                          selected={Boolean(menuView.minimal)}
+                          onSelect={() => saveView({ ...menuView, minimal: !menuView.minimal })}
+                        />
+                        <MenuItem
+                          icon={<CornerDownRight size={16} />}
+                          label="子项目"
+                          selected={Boolean(subItems)}
+                          onSelect={toggleSubItems}
+                        />
+                      </>
                     ) : null}
                     {variant === "inline" ? (
                       <MenuItem icon={<ArrowUpRight size={16} />} label="以整页打开" onSelect={() => { setMenu(null); selectPage(databaseId); }} />

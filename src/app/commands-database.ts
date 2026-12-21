@@ -37,6 +37,7 @@ import {
   withSorts,
   withView,
 } from "../features/database/database-model";
+import { validateFormula } from "../features/database/formula";
 import type { WorkspaceMutation } from "../platform/workspace-document";
 import {
   change,
@@ -139,6 +140,12 @@ async function handleCreateProperty(opened: OpenedHost, input: Parameters<NonNul
     }
   }
   if (input.name !== undefined) next = renameProperty(next, added.property.id, input.name);
+  if (input.formula !== undefined) {
+    if (input.type !== "formula") refuse("bad_request", "formula belongs to a formula property.");
+    const check = validateFormula(input.formula);
+    if (!check.ok) refuse("bad_request", `Invalid formula: ${check.error}`);
+    next = { ...next, properties: next.properties.map((item) => (item.id === added.property.id ? { ...item, formula: input.formula } : item)) };
+  }
   next = withOptions(next, added.property.id, input.options);
   next = withOptionColors(next, added.property.id, input.option_colors);
   return change(h, () => {
@@ -197,7 +204,7 @@ async function handleUpdateProperty(opened: OpenedHost, input: Parameters<NonNul
   const key = propertyIn(config, input.property_id, { title: true });
   if (key === TITLE_COLUMN && (input.type !== undefined || input.options !== undefined || input.option_colors !== undefined)) refuse("bad_request", "The row-name column can only be renamed.");
   const relationFields = input.relation_limit !== undefined || input.relation_two_way !== undefined || input.relation_backlink_name !== undefined;
-  if (input.name === undefined && input.type === undefined && input.options === undefined && input.option_colors === undefined && !relationFields) refuse("bad_request", "Say what to change: name, type, options, option_colors or a relation field.");
+  if (input.name === undefined && input.type === undefined && input.options === undefined && input.option_colors === undefined && input.formula === undefined && !relationFields) refuse("bad_request", "Say what to change: name, type, options, option_colors, formula or a relation field.");
   const previous = key === TITLE_COLUMN ? undefined : config.properties.find((item) => item.id === key);
   // A mirror's pairing is its origin's: only its name changes here — the
   // forward property on the other database holds the rest.
@@ -210,6 +217,13 @@ async function handleUpdateProperty(opened: OpenedHost, input: Parameters<NonNul
   if (input.type !== undefined && previous?.type === "relation" && input.type !== "relation" && previous.relation_origin) refuse("bad_request", "That is a relation's mirror: it goes when the relation does.");
   let next = input.type !== undefined ? changePropertyType(config, key, input.type, databaseRows(pagesOf(h), page.id)) : config;
   if (input.name !== undefined) next = renameProperty(next, key, input.name);
+  if (input.formula !== undefined) {
+    const targetType = input.type ?? previous?.type;
+    if (targetType !== "formula") refuse("bad_request", "formula belongs to a formula property.");
+    const check = validateFormula(input.formula);
+    if (!check.ok) refuse("bad_request", `Invalid formula: ${check.error}`);
+    next = { ...next, properties: next.properties.map((item) => (item.id === key ? { ...item, formula: input.formula } : item)) };
+  }
   next = withOptions(next, key, input.options);
   next = withOptionColors(next, key, input.option_colors);
   // A forward relation's fields — its limit, its mirror, the mirror's
@@ -360,6 +374,7 @@ async function handleSetRowProperty(opened: OpenedHost, input: Parameters<NonNul
   if (property?.type === "image") refuse("bad_request", "An Image property takes images: file paragraph ids.");
   /* The meta columns read the row's own record — nothing writes them. */
   if (property && isMetaType(property.type)) refuse("bad_request", `${PROPERTY_LABELS[property.type]} is read-only: it reads the row's own record.`);
+  if (property?.type === "formula") refuse("bad_request", "A formula property is computed and read-only.");
   const { stored, peerWrites } = normalizePropertyValue(h, database, config, row, key, property, value);
   return change(h, () => {
     if (key === TITLE_COLUMN) h.workspace.updatePage(row.id, { title: value });

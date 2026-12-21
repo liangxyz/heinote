@@ -135,6 +135,7 @@ export function PageProperties({ page }: { page: NotePage }) {
               property={property}
               value={values[property.id] ?? ""}
               row={page}
+              allProperties={properties}
               readOnly={!canEdit(page.id)}
               onChange={(next) => setValue(property, next)}
             />

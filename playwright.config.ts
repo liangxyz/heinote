@@ -19,6 +19,7 @@ const FUNCTIONAL_SPECS = [
   "agent-databases-browser.test.ts",
   "agent-apps-browser.test.ts",
   "uc22-database-browser.test.ts",
+  "database-feedback-browser.test.ts",
   "uc44-columns-reorder-browser.test.ts",
   "uc53-row-reorder-browser.test.ts",
   "uc45-image-viewer-browser.test.ts",

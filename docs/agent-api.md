@@ -495,7 +495,9 @@ Agent 与网页端共用同一套落盘分片导入协议，支持将本地 Obsi
 
 省略 `database` 时，创建空属性与一个 Table 视图。省略 `views` 时，同样建立 Table。显式提供的视图列表不能是空数组。返回 `201` 和页面对象。`page.kind` 为 `database`，`page.database` 包含实际配置。
 
-属性类型为 `text`、`number`、`select`、`multi_select`、`status`、`date`、`person`、`image`、`checkbox`、`url`、`email`、`phone`、`relation`、`created_time`、`last_edited_time`、`created_by`、`last_edited_by` 和 `id`。视图类型为 `table`、`board`、`list`、`gallery` 和 `calendar`。属性和视图使用调用方指定的稳定 `id`。属性 ID `name` 保留给标题列。单库最多 100 个属性和 100 个视图。单个选项属性最多 100 个选项。
+属性类型为 `text`、`number`、`select`、`multi_select`、`status`、`date`、`person`、`image`、`checkbox`、`url`、`email`、`phone`、`relation`、`formula`、`created_time`、`last_edited_time`、`created_by`、`last_edited_by` 和 `id`。视图类型为 `table`、`board`、`list`、`gallery` 和 `calendar`。属性和视图使用调用方指定的稳定 `id`。属性 ID `name` 保留给标题列。单库最多 100 个属性和 100 个视图。单个选项属性最多 100 个选项。数据库配置支持可选字段 `sub_items_parent`（指向本库一个正向自关联属性 ID，用于表格树状子项目展示）。
+
+`formula` 属性通过 `formula` 字段存放只读表达式（如 `prop("单价") * prop("数量")`、`if(prop("完成"), "已完成", "进行中")`、`dateBetween(prop("截止"), today(), "days")`），读取与查询时动态求值，写入行 `properties` 时返回 `400`；非法语法在配置写入时返回 `400`。
 
 `relation` 属性使用 `relation_database` 指定目标数据库的页面 ID，必填且创建后不可修改。`relation_limit` 为 `unlimited`（默认）或 `1`；`relation_two_way` 为 `true` 时，服务器在目标库上建立镜像属性：其 `relation_database` 指回来源库，`relation_origin` 为正向属性 ID。镜像属性不携带方向字段。`relation_backlink_name` 命名镜像属性，省略时使用来源库标题。自关联（`relation_database` 等于本库 ID）允许。`relation_two_way` 不能在新库建立时提供——库尚无页面可落镜像——先建库再添加属性。`relation_backlink_name` 仅在 `relation_two_way` 为 `true` 时提供。修改 `relation_two_way` 会同步建立或移除镜像；修改 `relation_backlink_name` 会重命名已有镜像。删除关联属性时移除其镜像。镜像写入要求目标库可写，写入在同一事务提交。
 
@@ -556,9 +558,9 @@ PATCH 镜像属性（携带 `relation_origin`）不允许修改类型或方向�
 
 `filters` 是条件列表，条目之间按 AND 组合。每项是一个条件 `{"property_id","op","value"}`，或一个条件组 `{"logic":"and"|"or","conditions":[…]}`。最多一个组，组内不能再含组。`op` 省略时使用该属性类型的默认运算符；`is_empty` 与 `is_not_empty` 不需要 `value`。写入 `filters` 会清除旧的单值 `filter` 字段；读取时非空 `filters` 优先，仅含 `filter` 的视图按一条 `is` 条件理解。写入 `filter` 同样清除 `filters`。`filters: []` 清除筛选。
 
-可用运算符按类型区分：文字类（text、url、email、phone、person、created_by、last_edited_by、id）为 `contains`、`not_contains`、`is`、`is_not`、`is_empty`、`is_not_empty`；number 为 `eq`、`neq`、`gt`、`gte`、`lt`、`lte` 加两个空值运算符；date 与两个时间元数据列为 `before`、`after`、`on_or_before`、`on_or_after`、`is` 加两个空值运算符；checkbox 只有 `is`（值为 `true` 或 `false`）；select 与 status 为 `is`、`is_not` 加两个空值运算符；multi_select 为 `contains`、`not_contains` 加两个空值运算符。image 不可筛选。选项类属性的 `value` 必须是已存在的选项名。
+可用运算符按类型区分：文字类（text、url、email、phone、person、formula、created_by、last_edited_by、id）为 `contains`、`not_contains`、`is`、`is_not`、`is_empty`、`is_not_empty`；number 为 `eq`、`neq`、`gt`、`gte`、`lt`、`lte` 加两个空值运算符；date 与两个时间元数据列为 `before`、`after`、`on_or_before`、`on_or_after`、`is` 加两个空值运算符；checkbox 只有 `is`（值为 `true` 或 `false`）；select 与 status 为 `is`、`is_not` 加两个空值运算符；multi_select 为 `contains`、`not_contains` 加两个空值运算符。image 不可筛选。选项类属性的 `value` 必须是已存在的选项名。
 
-`hidden` 是不绘制的属性 ID 列表，作用于 table 列与 list、gallery 的条目摘要。标题列不能隐藏。`calcs` 以列 ID（属性 ID 或 `name`）为键，值为汇总函数：`count`、`count_unique`、`count_empty`、`count_not_empty`；number 另有 `sum`、`avg`、`min`、`max`；checkbox 另有 `checked`、`unchecked`、`percent_checked`；date 与时间列另有 `earliest`、`latest`。汇总对筛选后的条目集合计算。`group_by` 在 table 与 list 上接受 Status、Select、Multi-select、Person、Checkbox 与 Date 属性，条目按值分行并显示分组头；board 仍只接受 Status 或有选项的 Select。
+`hidden` 是不绘制的属性 ID 列表，作用于 table 列与 list、gallery 的条目摘要。标题列不能隐藏。`calcs` 以列 ID（属性 ID 或 `name`）为键，值为汇总函数：`count`、`count_unique`、`count_empty`、`count_not_empty`；number 与 formula 另有 `sum`、`avg`、`min`、`max`；checkbox 另有 `checked`、`unchecked`、`percent_checked`；date 与时间列另有 `earliest`、`latest`。汇总对筛选后的条目集合计算。`group_by` 在 table 与 list 上接受 Status、Select、Multi-select、Person、Checkbox 与 Date 属性，条目按值分行并显示分组头；board 仍只接受 Status 或有选项的 Select。
 
 配置更新要求数据库 `baseRevision`。新增返回 `201`，修改返回 `200`。两者均返回当前数据库页面对象。旧修订返回 `409`。数据库标题使用现有页面 PATCH 修改。
 
@@ -602,7 +604,7 @@ PATCH 镜像属性（携带 `relation_origin`）不允许修改类型或方向�
 - Date 使用真实的 `YYYY-MM-DD` 日期，或区间 `YYYY-MM-DD/YYYY-MM-DD`，或空字符串。结束日期早于开始日期时系统按顺序保存。
 - Checkbox 使用布尔 `true` 或字符串 `"true"`；`false` 与 `"false"` 均归一化为空字符串。
 - Image 使用 `propertyFiles`，不写入字符串 `properties`。每格最多 50 张图片。
-- 元数据列（`created_time` 等）只读，写入返回 `400`。
+- 元数据列（`created_time` 等）与 `formula` 列只读，写入返回 `400`。
 
 `propertyFiles` 按图片属性 ID 保存已有 `StoredFile` 引用数组。文件必须已经存在于条目所属空间，且类型、大小和归属信息匹配。引用不上传附件字节。空数组清空该图片单元格。
 

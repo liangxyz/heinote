@@ -49,7 +49,7 @@ export const COVER_IDS = ["slate", "dawn", "moss", "tide", "orchid", "clay", "in
  *  property, never written — close the list. */
 export const PROPERTY_TYPES = [
   "text", "number", "select", "multi_select", "status", "date", "person", "image",
-  "checkbox", "url", "email", "phone", "relation",
+  "checkbox", "url", "email", "phone", "relation", "formula",
   "created_time", "last_edited_time", "created_by", "last_edited_by", "id",
 ] as const;
 export const VIEW_KINDS = ["table", "board", "list", "gallery", "calendar"] as const;
@@ -257,6 +257,8 @@ const property = t.object({
   relation_backlink_name: t.string().optional(),
   /** A mirror's: the forward relation property's id, on `relation_database`. */
   relation_origin: t.string().optional(),
+  /** A formula's expression (e.g. `prop("单价") * prop("数量")`). Computed on read. */
+  formula: t.string().optional(),
 });
 
 const sort = t.object({ property_id: t.string(), direction: t.choice("asc", "desc") });
@@ -372,6 +374,10 @@ export default schema({
            *  and its mark; unset, "Name" and Notion's "Aa". */
           title_name: t.string().optional(),
           title_icon: t.string().optional(),
+          /** Self-relation property id holding each row's parent item. When set
+           *  and pointing to a valid self-relation on this database, table views
+           *  render rows as an expandable parent→child tree. */
+          sub_items_parent: t.string().optional(),
         }).optional(),
         /** An app's HTML source and the databases it may reach. `draft` is
          *  the copy being edited; `enabled` is what members run. Public
@@ -683,6 +689,7 @@ export default schema({
         relation_limit: t.choice("unlimited", "1").optional().describe("A relation's limit: \"1\" links at most one page."),
         relation_two_way: t.bool().optional().describe("A relation's: the target database shows the links back under a mirror property."),
         relation_backlink_name: t.string(200).optional().describe("A two-way relation's mirror property name; the database's own title when left out."),
+        formula: t.string(4000).optional().describe("A formula's expression (e.g. prop(\"Price\") * prop(\"Qty\"))."),
       },
     },
     updateProperty: {
@@ -699,6 +706,7 @@ export default schema({
         relation_limit: t.choice("unlimited", "1").optional().describe("A relation's limit: \"1\" links at most one page."),
         relation_two_way: t.bool().optional().describe("A relation's: turn the mirror on the target database on or off."),
         relation_backlink_name: t.string(200).optional().describe("A two-way relation's mirror property name."),
+        formula: t.string(4000).optional().describe("A formula's expression."),
       },
     },
     deleteProperty: {

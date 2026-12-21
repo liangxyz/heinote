@@ -36,6 +36,7 @@ import {
   type ViewGroup,
 } from "../database-model";
 import { formatDay, OptionTag, PropertyEditor, PropertyIcon, TitleIcon } from "../properties";
+import { buildSubItemRows, type SubItemTreeRow } from "../sub-items";
 import { tableEdges } from "../table-edges";
 import {
   renameOnFreeSpace,
@@ -139,6 +140,7 @@ function ColumnResize({
 function CalcCell({
   column,
   property,
+  allProperties,
   view,
   rows,
   readOnly,
@@ -146,6 +148,7 @@ function CalcCell({
 }: {
   column: string;
   property?: DatabaseProperty;
+  allProperties?: readonly DatabaseProperty[];
   view: View;
   rows: readonly NotePage[];
   readOnly: boolean;
@@ -160,7 +163,7 @@ function CalcCell({
     ...(kind && !kinds.includes(kind) ? [{ value: kind, label: CALC_LABELS[kind] ?? kind }] : []),
   ];
   if (!kinds.length) return <span className="db__calc db__calc--none">—</span>;
-  const answer = kind ? calcValue(rows, column, property, kind) : null;
+  const answer = kind ? calcValue(rows, column, property, kind, allProperties) : null;
   return (
     <span className="db__calc">
       <Select
@@ -206,6 +209,9 @@ export function TableLayout({
   groups,
   groupedBy,
   onCalc,
+  allProperties,
+  subItemsParentId,
+  onAddSubItem,
 }: LayoutProps & RowRenaming & {
   onAddInline(values?: Record<string, string>): void;
   onSetProperty(row: NotePage, propertyId: string, value: string): void;
@@ -231,6 +237,12 @@ export function TableLayout({
   groupedBy: DatabaseProperty | undefined;
   /** A column's footer calculation chosen — null clears it. */
   onCalc(column: string, kind: string | null): void;
+  /** Full property list (including hidden columns) for formula evaluation. */
+  allProperties?: readonly DatabaseProperty[];
+  /** Self-relation parent property id when sub-items tree view is enabled. */
+  subItemsParentId?: string;
+  /** Creates a child row under `parentRow` when sub-items are enabled. */
+  onAddSubItem?: (parentRow: NotePage) => void;
 }) {
   /* A column being dragged is drawn at its new width at once and written to
      the view when the drag ends: one step of undo, and nothing sent to
@@ -316,11 +328,18 @@ export function TableLayout({
   /* Groups fold away where the header is toggled — a pointer's choice for
      the moment, never written to the view: they open again as they were. */
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
+  const [collapsedSubs, setCollapsedSubs] = useState<ReadonlySet<string>>(new Set());
   const foldedGroups = groupedBy ? folded : new Set<string>();
   const fold = (key: string) => setFolded((held) => {
     const next = new Set(held);
     if (next.has(key)) next.delete(key);
     else next.add(key);
+    return next;
+  });
+  const toggleSub = (rowId: string) => setCollapsedSubs((held) => {
+    const next = new Set(held);
+    if (next.has(rowId)) next.delete(rowId);
+    else next.add(rowId);
     return next;
   });
 
@@ -398,11 +417,12 @@ export function TableLayout({
      footer puts its own subtotal under each group. */
   const body = useMemo(() => {
     const keptToOneLine = new Set(oneLine.split("\n"));
-    const rowTr = (row: NotePage, group: ViewGroup | undefined, foldedIn: string) => (
+    const rowTr = (row: NotePage, group: ViewGroup | undefined, foldedIn: string, tree?: SubItemTreeRow) => (
       <tr
         key={`${foldedIn}${row.id}`}
         className={`${foldedIn ? "is-folded" : ""} ${peekId === row.id ? "is-peeked" : ""}`}
         data-page-id={row.id}
+        data-sub-depth={tree?.depth ? String(tree.depth) : undefined}
         onDragOver={reorderable ? rowOver(row, group) : undefined}
         onDragLeave={reorderable ? rowOut : undefined}
         onDrop={reorderable ? rowDrop : undefined}
@@ -414,7 +434,10 @@ export function TableLayout({
           className={`db__name ${readOnly ? "" : "is-renamable"}`}
           onClick={(event) => renameOnFreeSpace(event, row, readOnly, onStartRename)}
         >
-          <div className={`db__row-name ${namesWrap ? "is-wrapped" : ""}`}>
+          <div
+            className={`db__row-name ${namesWrap ? "is-wrapped" : ""}`}
+            style={tree?.depth ? { paddingLeft: `${Math.min(tree.depth, 6) * 20}px` } : undefined}
+          >
             {reorderable && row.id !== renamingId ? (
               <RowGrip
                 row={row}
@@ -424,6 +447,22 @@ export function TableLayout({
                 onMove={(step) => stepRow(row, group, step)}
               />
             ) : null}
+            {tree ? (tree.hasChildren ? (
+              <button
+                type="button"
+                className="db__sub-toggle"
+                aria-expanded={!tree.collapsed}
+                aria-label={tree.collapsed ? "展开子项" : "折叠子项"}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  toggleSub(row.id);
+                }}
+              >
+                <ChevronRight size={13} className={`db__sub-chev ${tree.collapsed ? "" : "is-open"}`} />
+              </button>
+            ) : (
+              <span className="db__sub-spacer" aria-hidden="true" />
+            )) : null}
             <RowName
               row={row}
               mark={minimal ? null : bare.has(row.id) ? <span className="db__row-icon" aria-hidden="true" /> : <RowPageMark row={row} className="db__row-icon" size={14} onOpen={onOpen} />}
@@ -436,7 +475,27 @@ export function TableLayout({
               onStopRename={onStopRename}
               onRename={onRename}
             />
-            {row.id === renamingId ? null : <RowActions row={row} onOpen={onOpen} />}
+            {tree?.collapsed ? <span className="db__sub-count" title={`${tree.childCount} 个子项`}>{tree.childCount}</span> : null}
+            {row.id === renamingId ? null : (
+              <>
+                {!readOnly && onAddSubItem ? (
+                  <button
+                    type="button"
+                    className="db__sub-add"
+                    aria-label="添加子项"
+                    title="添加子项"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      if (collapsedSubs.has(row.id)) toggleSub(row.id);
+                      onAddSubItem(row);
+                    }}
+                  >
+                    <Plus size={12} />
+                  </button>
+                ) : null}
+                <RowActions row={row} onOpen={onOpen} />
+              </>
+            )}
           </div>
         </td>
         {properties.map((property) => (
@@ -445,6 +504,7 @@ export function TableLayout({
               property={property}
               value={row.properties?.[property.id] ?? ""}
               row={row}
+              allProperties={allProperties ?? properties}
               readOnly={readOnly}
               wrap={!keptToOneLine.has(property.id)}
               surface="table"
@@ -498,26 +558,30 @@ export function TableLayout({
           </td>
           {properties.map((property) => {
             const kind = view.calcs?.[property.id];
-            const value = kind ? calcValue(group.rows, property.id, property, kind) : null;
+            const value = kind ? calcValue(group.rows, property.id, property, kind, allProperties ?? properties) : null;
             return <td key={property.id} className={value !== null ? "grp-sum" : undefined}>{value !== null ? <span className="grp-sum__val">{value}</span> : null}</td>;
           })}
           {minimal ? null : <td />}
         </tr>
       );
     };
+    const renderSlice = (slice: readonly NotePage[], group: ViewGroup | undefined, foldedIn: string) =>
+      subItemsParentId
+        ? buildSubItemRows(slice, subItemsParentId, collapsedSubs).map((tree) => rowTr(tree.row, group, foldedIn, tree))
+        : slice.map((row) => rowTr(row, group, foldedIn));
     return (
       <tbody>
         {groups.length > 1 || groupedBy ? groups.map((group) => (
           <Fragment key={`${groupedBy?.id ?? ""}~${group.key}`}>
             {groupHead(group)}
-            {group.rows.map((row) => rowTr(row, group, foldedGroups.has(group.key) ? "1" : ""))}
+            {renderSlice(group.rows, group, foldedGroups.has(group.key) ? "1" : "")}
           </Fragment>
-        )) : rows.map((row) => rowTr(row, groups[0], ""))}
+        )) : renderSlice(rows, groups[0], "")}
       </tbody>
     );
     /* eslint-disable-next-line react-hooks/exhaustive-deps — the row drag
        helpers are stable refs-and-callbacks closed over the render. */
-  }, [bare, foldedGroups, groupedBy, groups, minimal, namesWrap, onAddInline, onOpen, oneLine, onRename, onSetProperty, onStartRename, onStopRename, peekId, properties, readOnly, renameCaret, renamingId, reorderable, rows, titleLabel, view.calcs]);
+  }, [allProperties, bare, collapsedSubs, foldedGroups, groupedBy, groups, minimal, namesWrap, onAddInline, onAddSubItem, onOpen, oneLine, onRename, onSetProperty, onStartRename, onStopRename, peekId, properties, readOnly, renameCaret, renamingId, reorderable, rows, subItemsParentId, titleLabel, view.calcs]);
 
   return (
     <div ref={tableEdges} className="db__table-wrap" role="region" tabIndex={0} aria-label="Database table">
@@ -589,7 +653,7 @@ export function TableLayout({
                   applied — under the column it belongs to. */}
               <td className="db__name"><CalcCell column={TITLE_COLUMN} view={view} rows={rows} readOnly={readOnly} onCalc={onCalc} /></td>
               {properties.map((property) => (
-                <td key={property.id}><CalcCell column={property.id} property={property} view={view} rows={rows} readOnly={readOnly} onCalc={onCalc} /></td>
+                <td key={property.id}><CalcCell column={property.id} property={property} allProperties={allProperties ?? properties} view={view} rows={rows} readOnly={readOnly} onCalc={onCalc} /></td>
               ))}
               {minimal ? null : <td />}
             </tr>

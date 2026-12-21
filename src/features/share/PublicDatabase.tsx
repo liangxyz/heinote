@@ -84,8 +84,8 @@ function NameCell({ row, wrap, context }: { row: NotePage; wrap: boolean; contex
 const NOOP = () => {};
 
 /** One property cell, read-only — the table's shapes with nothing to type. */
-function PublicCell({ row, property, wrap, interactive, context }: { row: NotePage; property: DatabaseProperty; wrap: boolean; interactive: boolean; context: PublicDbContext }) {
-  const value = propertyValue(row, property);
+function PublicCell({ row, property, allProperties, wrap, interactive, context }: { row: NotePage; property: DatabaseProperty; allProperties: readonly DatabaseProperty[]; wrap: boolean; interactive: boolean; context: PublicDbContext }) {
+  const value = propertyValue(row, property, allProperties);
   switch (property.type) {
     case "image": {
       const files = rowImages(row, property.id);
@@ -188,9 +188,10 @@ function PublicRowChips({ row, properties, exclude, limit, context }: {
   limit: number;
   context: PublicDbContext;
 }) {
+  const allProps = (row.parent_id ? context.pages.get(row.parent_id)?.database?.properties : undefined) ?? properties;
   const chips = properties
     .filter((property) => property.id !== exclude)
-    .map((property) => ({ property, value: propertyValue(row, property) }))
+    .map((property) => ({ property, value: propertyValue(row, property, allProps) }))
     .filter((chip) => (chip.property.type === "image" ? rowImages(row, chip.property.id).length > 0 : Boolean(chip.value)))
     .slice(0, limit);
   if (!chips.length) return null;
@@ -350,7 +351,7 @@ function PublicTableLayout({ database, view, properties, rows, groups, groupedBy
       <td className="db__name"><NameCell row={row} wrap={namesWrap} context={context} /></td>
       {properties.map((property) => (
         <td key={property.id}>
-          <PublicCell row={row} property={property} wrap={columnWraps(view, property.id)} interactive={interactive} context={context} />
+          <PublicCell row={row} property={property} allProperties={database.database?.properties ?? properties} wrap={columnWraps(view, property.id)} interactive={interactive} context={context} />
         </td>
       ))}
     </tr>

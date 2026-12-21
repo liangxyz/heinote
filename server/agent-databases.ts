@@ -15,6 +15,7 @@ import {
   relationPeerWrites, removeProperty, sortable,
   statusOptions, TITLE_COLUMN, toMultiValue, viewRows,
 } from "../src/features/database/database-model.ts";
+import { validateFormula } from "../src/features/database/formula.ts";
 import { asAuthor, fail, id, type Actor, type Row, type Store, type Write } from "./store.ts";
 import { recordTokenEvent } from "./token-identity.ts";
 import { activePage, externalScope, mutation as mutationShared, type Reply } from "./mutation.ts";
@@ -42,6 +43,7 @@ const propertySchema = propertyShape.strict().extend({
   relation_two_way: z.boolean().optional(),
   relation_backlink_name: z.string().max(500).optional(),
   relation_origin: safeKey.optional(),
+  formula: z.string().max(4000).optional(),
 });
 const propertyPatch = propertySchema.omit({ id: true }).partial().extend({ default_status: safeKey.nullable().optional() }).refine((value) => Object.keys(value).length > 0, "请提供属性修改。");
 const viewShape = storedConfig.shape.views.element;
@@ -86,6 +88,7 @@ const configSchema = storedConfig.strict().extend({
   properties: z.array(propertySchema).max(100).default([]),
   views: z.array(viewSchema).min(1).max(100).optional(),
   title_name: z.string().max(500).optional(), title_icon: z.string().max(100).optional(),
+  sub_items_parent: safeKey.optional(),
 });
 const fileSchema = schema.definition.collections.pages.fields.cover_image.unwrap().strict().extend({
   path: z.string().max(320), owner: safeKey, space: safeKey.optional(),
@@ -142,6 +145,11 @@ function checkProperty(property: DatabaseProperty): void {
     if (property.relation_origin && (property.relation_two_way !== undefined || property.relation_limit !== undefined || property.relation_backlink_name !== undefined)) bad("镜像属性不持有方向字段。");
     if (!property.relation_origin && property.relation_backlink_name !== undefined && !property.relation_two_way) bad("relation_backlink_name 属于双向关联。");
   } else if (property.relation_database !== undefined || property.relation_origin !== undefined) bad("关联字段仅属于关联属性。");
+  if (property.formula !== undefined) {
+    if (property.type !== "formula") bad("formula 字段仅属于公式属性。");
+    const check = validateFormula(property.formula);
+    if (!check.ok) bad(`公式语法错误：${check.error}`);
+  }
 }
 export function checkFilter(filter: NonNullable<DatabaseView["filter"]>, config: DatabaseConfig): void {
   const property = config.properties.find((item) => item.id === filter.property_id);
@@ -331,7 +339,7 @@ export function createPage(store: Store, who: Actor, scope: string, kind: NotePa
 }
 export function rowDto(store: Store, who: Actor, rowId: string, config: DatabaseConfig) {
   const dto = store.pageDto(who, rowId);
-  return { ...dto, values: Object.fromEntries(config.properties.filter((property) => property.type !== "image").map((property) => [property.id, propertyValue(dto.page, property)])) };
+  return { ...dto, values: Object.fromEntries(config.properties.filter((property) => property.type !== "image").map((property) => [property.id, propertyValue(dto.page, property, config.properties)])) };
 }
 export function rowPatch(
   store: Store, who: Actor, db: Database,
@@ -344,8 +352,8 @@ export function rowPatch(
     for (const [key, value] of Object.entries(input.properties)) {
       const property = db.config.properties.find((item) => item.id === key);
       if (!property || property.type === "image") bad("属性不存在，或图片应使用 propertyFiles。");
-      // 元数据列读取条目自身记录（创建、更新、归属、标识），不可写。
-      if (isMetaType(property.type)) bad("该属性为只读的系统列。");
+      // 元数据列与公式列为只读计算列，不可直接写入。
+      if (isMetaType(property.type) || property.type === "formula") bad("该属性为只读列，不能直接赋值。");
       normalized[key] = value;
       if (property.type === "relation") {
         // 关联存页面 ID 的 JSON 数组：每个必须是目标库的一条现有行，

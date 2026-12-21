@@ -10,7 +10,10 @@ import type { DatabaseProperty, PropertyType } from "../../core/types";
 import { PROPERTY_TYPE_MENU_LABELS, PROPERTY_TYPES, sortable, TITLE_COLUMN } from "./database-model";
 import { PropertyIcon, TitleIcon, TypeIcon } from "./properties";
 import { PropertyIconPicker } from "./PropertyIconPicker";
+import { FormulaEditor, type FormulaEditing } from "./FormulaEditor";
 import { OptionsEditorMenu, StatusOptionsMenu, type SelectEditing, type StatusEditing } from "./StatusOptions";
+
+export type { FormulaEditing };
 
 const GROUP = "property-menu";
 
@@ -53,6 +56,7 @@ export function PropertyMenu({
   statusEditing,
   selectEditing,
   relation,
+  formulaEditing,
   onRename,
   onIcon,
   onChangeType,
@@ -83,6 +87,8 @@ export function PropertyMenu({
   selectEditing?: SelectEditing;
   /** A relation's fields, edited; absent for every other column. */
   relation?: RelationEditing;
+  /** A formula's expression editor; absent for non-formula columns. */
+  formulaEditing?: FormulaEditing;
   onRename(name: string): void;
   /** A mark for the column, or null for its type's own. */
   onIcon(icon: string | null): void;
@@ -102,9 +108,10 @@ export function PropertyMenu({
   const statusRef = useRef<HTMLButtonElement | null>(null);
   const optionsRef = useRef<HTMLButtonElement | null>(null);
   const relationRef = useRef<HTMLButtonElement | null>(null);
+  const formulaRef = useRef<HTMLButtonElement | null>(null);
   // One thing opens beside the menu at a time: the mark's picker, the
-  // optioned types' options, or the types.
-  const [side, setSide] = useState<"icon" | "status" | "options" | "type" | "relation" | null>(null);
+  // optioned types' options, formula editor, or the types.
+  const [side, setSide] = useState<"icon" | "status" | "options" | "type" | "relation" | "formula" | null>(null);
   const column = property?.id ?? TITLE_COLUMN;
   const typeOpen = side === "type";
 
@@ -194,6 +201,23 @@ export function PropertyMenu({
               >
                 <span className="menu__icon"><SlidersHorizontal size={16} /></span>
                 <span className="menu__copy"><span className="menu__label">编辑属性</span></span>
+                <span className="menu__hint"><ChevronRight size={14} /></span>
+              </button>
+            ) : null}
+            {property?.type === "formula" && formulaEditing ? (
+              <button
+                type="button"
+                ref={formulaRef}
+                data-menu-item
+                role="menuitem"
+                aria-haspopup="dialog"
+                aria-expanded={side === "formula"}
+                className={`menu__item ${side === "formula" ? "is-active" : ""}`}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => setSide((open) => (open === "formula" ? null : "formula"))}
+              >
+                <span className="menu__icon"><SlidersHorizontal size={16} /></span>
+                <span className="menu__copy"><span className="menu__label">编辑公式</span></span>
                 <span className="menu__hint"><ChevronRight size={14} /></span>
               </button>
             ) : null}
@@ -311,6 +335,20 @@ export function PropertyMenu({
           editing={selectEditing}
           onClose={() => setSide(null)}
         />
+      ) : null}
+
+      {side === "formula" && property?.type === "formula" && formulaEditing && formulaRef.current ? (
+        <Popover
+          open
+          anchor={rectOf(formulaRef.current)}
+          placement="right-start"
+          label="编辑公式"
+          group={GROUP}
+          mobileSheet={{ title: "编辑公式" }}
+          onDismiss={() => setSide(null)}
+        >
+          <FormulaEditor property={property} editing={formulaEditing} onDone={() => setSide(null)} />
+        </Popover>
       ) : null}
 
       {side === "relation" && relation && !relation.mirror && relationRef.current ? (
