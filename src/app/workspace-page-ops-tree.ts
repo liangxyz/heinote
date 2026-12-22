@@ -4,7 +4,7 @@ import { BLOCK_ORDER_STEP, isLoadedPage, linesFor, newPage, orderedBlocks, pageL
 import { databaseRows, newDatabaseConfig, rowKey, rowOrderAfter } from "../features/database/database-model";
 import { markFresh } from "../features/database/fresh";
 import { reidentify } from "../features/editor/editor-commands";
-import type { BlockMutation, BlockTree, DatabaseConfig, NotePage, SpaceSummary } from "../core/types";
+import type { BlockMutation, BlockTree, DatabaseConfig, NotePage, SourceFileMeta, SpaceSummary } from "../core/types";
 import {
   canMovePage as canMovePageIn,
   canOrderPage as canOrderPageIn,
@@ -43,6 +43,8 @@ export interface CreatePageOptions {
   title?: string;
   /** Pre-parsed body blocks (e.g. from importing a single Markdown file). */
   blockTree?: BlockTree;
+  /** Original source file metadata when imported from a code/config/text file. */
+  sourceFile?: SourceFileMeta;
   pane?: PaneId;
   openMode?: OpenPageMode;
 }
@@ -121,7 +123,8 @@ export function runCreatePage(
   const ordered: NotePage = { ...blank, sidebar_order: nextSidebarOrder(siblings, Date.now()) };
   const named = options.title ? { ...ordered, title: options.title } : ordered;
   const withBody = kind === "document" && options.blockTree ? { ...named, block_tree: options.blockTree } : named;
-  const page = kind === "database" && options.database ? { ...withBody, database: options.database } : withBody;
+  const withSource = kind === "document" && options.sourceFile ? { ...withBody, source_file: options.sourceFile } : withBody;
+  const page = kind === "database" && options.database ? { ...withSource, database: options.database } : withSource;
   const mutations: WorkspaceMutation[] = [{ type: "set", path: ["pages", id], value: page }];
   const parent = parentId ? document.state.pages[parentId] : null;
   if (!parentId) mutations.push({ type: "set", path: ["roots"], value: [...document.state.roots, id] });

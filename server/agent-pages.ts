@@ -6,6 +6,7 @@ import { normalizeCanvasConfig } from "../src/core/canvas.ts";
 import { blockTreeToMarkdown, canvasTreeToMarkdown, readableDescriber } from "../src/core/export-markdown.ts";
 import { createDefaultDeckBlocks, normalizeSlidesConfig } from "../src/core/slides.ts";
 import { slidesPageToMarkdown } from "../src/core/slides-agent.ts";
+import { extractSourceFileContent, resolveSourceFileExport } from "../src/core/source-file.ts";
 import { createTypstSourceBlock, DEFAULT_TYPST_STARTER, typstPageToMarkdown, typstSourceBlocks } from "../src/core/typst.ts";
 import { buildDeckBlocksFromSpecs, slidesConfigSchema, slideSpecSchema } from "./agent-slides.ts";
 import { inTrash, isPurging, isShelved } from "../src/core/page-tree.ts";
@@ -348,6 +349,37 @@ export function exportPageMarkdown(store: Store, who: Actor, pageId: string) {
       ? slidesPageToMarkdown(page, titleOf, href, readableDescriber(titleOf))
       : blockTreeToMarkdown(page.block_tree, titleOf, href, readableDescriber(titleOf));
   return { id: page.id, title: page.title, revision: store.revision(scope, pageId), scope, markdown };
+}
+
+export function exportPageRaw(store: Store, who: Actor, pageId: string) {
+  const { page, scope } = store.page(who, pageId);
+  const spec = resolveSourceFileExport(page);
+  if (!spec) {
+    fail(400, "该页面不支持原文件导出（仅适用于导入的源码/配置/纯文本文件及 Typst 页面）。", "not_source_file");
+  }
+  const mentioned = new Map<string, NotePage>([[page.id, page]]);
+  for (const block of Object.values(page.block_tree.by_id)) {
+    for (const run of block.content) {
+      const pageRef = run.mention?.kind === "page" ? run.mention.page_id : undefined;
+      if (!pageRef || mentioned.has(pageRef)) continue;
+      const record = store.pageRecord(who, pageRef);
+      const content = record?.title_content as Array<{ text?: string }> | undefined;
+      const title = Array.isArray(content) ? content.map((item) => item.text ?? "").join("") : "";
+      mentioned.set(pageRef, { id: pageRef, title } as NotePage);
+    }
+  }
+  const content = extractSourceFileContent(page, mentioned);
+  return {
+    id: page.id,
+    title: page.title,
+    revision: store.revision(scope, pageId),
+    scope,
+    fileName: spec.fileName,
+    ext: spec.ext,
+    mimeType: spec.mimeType,
+    mode: spec.mode,
+    content,
+  };
 }
 
 export function patchDocumentPage(store: Store, who: Actor, pageId: string, rawInput: unknown) {

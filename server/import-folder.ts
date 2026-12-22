@@ -4,7 +4,7 @@ import {
   prepareImportedFilePage,
 } from "../src/core/folder-import.ts";
 import { createId } from "../src/core/ids.ts";
-import type { Block } from "../src/core/types.ts";
+import type { Block, SourceFileMeta } from "../src/core/types.ts";
 import { compareNaturalText } from "../src/features/database/database-model.ts";
 import type { Store } from "./store.ts";
 
@@ -21,6 +21,7 @@ export interface FolderPageBuild {
   blocks: Block[];
   parentId?: string;
   shareSpaceId?: string;
+  sourceFile?: SourceFileMeta;
 }
 
 export interface FolderServerImportResult {
@@ -200,6 +201,7 @@ export function runFolderServerImport(params: {
       title: prepared.title,
       blocks,
       parentId,
+      ...(prepared.sourceFile ? { sourceFile: prepared.sourceFile } : {}),
       ...(isSharedTop && !dir && !directMountId ? { shareSpaceId: scope } : {}),
     });
     importedNoteCount += 1;

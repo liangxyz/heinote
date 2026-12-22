@@ -1,6 +1,7 @@
 import { pageName } from "../../core/block-tree";
 import { descendantPageIds, inTrash } from "../../core/page-tree";
-import { cleanAttachmentPath, Namer } from "../../core/export-names";
+import { cleanAttachmentPath, Namer, safeName, splitFileName } from "../../core/export-names";
+import { resolveSourceFileExport, type SourceFileSpec } from "../../core/source-file";
 import type { NotePage, StoredFile } from "../../core/types";
 import type { PlatformClient } from "../../platform/client";
 
@@ -8,15 +9,19 @@ import type { PlatformClient } from "../../platform/client";
    share: which pages are in, where each file lands, and how an attachment
    or a page maps to a path inside the archive. */
 
-export type ExportFormat = "markdown" | "html" | "pdf" | "csv";
+export type ExportFormat = "source" | "markdown" | "html" | "pdf" | "csv";
 
 /** A page inside the archive: where it sits, and the name its file claims. */
 export interface Entry {
   page: NotePage;
   /** Directory the file lives in, ending with `/`; "" at the root. */
   dir: string;
-  /** The file's name without its extension, already deduplicated. */
+  /** The file's stem without its extension, already deduplicated. */
   base: string;
+  /** Exact file name inside ZIP (including extension), e.g. `父页.md` or `stevedb (2).sql`. */
+  fileName: string;
+  /** Non-null when this page exports as a raw source file inside a ZIP archive. */
+  sourceFile: SourceFileSpec | null;
 }
 
 export interface ExportPage {
@@ -43,10 +48,19 @@ function exportEntries(pages: Record<string, NotePage>, root: NotePage): Entry[]
       .filter((page): page is NotePage => Boolean(page && !inTrash(pages, page.id) && page.parent_id === id));
   const entries: Entry[] = [];
   const walk = (page: NotePage, dir: string) => {
-    const base = namerOf(dir).claim(pageName(page));
-    entries.push({ page, dir, base });
-    const inner = `${dir}${base}/`;
-    for (const child of childrenOf(page.id)) walk(child, inner);
+    const namer = namerOf(dir);
+    const sourceFile = resolveSourceFileExport(page);
+    const fileName = sourceFile
+      ? namer.claimFile(sourceFile.fileName)
+      : namer.claimFile(`${safeName(pageName(page))}.md`);
+    const base = sourceFile ? splitFileName(fileName).stem : fileName.slice(0, -3);
+    entries.push({ page, dir, base, fileName, sourceFile });
+    const children = childrenOf(page.id);
+    if (children.length > 0) {
+      const folderName = namer.claim(base);
+      const inner = `${dir}${folderName}/`;
+      for (const child of children) walk(child, inner);
+    }
   };
   walk(root, "");
   return entries;

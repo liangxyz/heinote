@@ -3,7 +3,7 @@ import { decodeHtmlEntities } from "./html-entities";
 import { normalizeInlineContent } from "./inline-content";
 import { prepareMarkdownPage } from "./markdown-import";
 import { tableFromCells } from "./simple-table";
-import type { Block, BlockKind, BlockTree, InlineContent, InlineRun } from "./types";
+import type { Block, BlockKind, BlockTree, InlineContent, InlineRun, SourceFileMeta } from "./types";
 
 type RunMarks = NonNullable<InlineRun["marks"]>;
 
@@ -75,6 +75,7 @@ export interface PreparedImportPage {
   blockTree: BlockTree;
   kind: ResolvedImportKind;
   encoding: DecodedTextResult["encoding"];
+  sourceFile?: SourceFileMeta;
 }
 
 const IGNORED_SEGMENTS = new Set([
@@ -619,6 +620,8 @@ export function prepareImportedFilePage(
   const decoded = decodeTextBytes(bytes);
   if (!decoded.ok) return null;
 
+  const baseName = normalizeImportPath(fileName).split("/").at(-1)?.trim() ?? "";
+
   if (classification.kind === "markdown") {
     const { title, blockTree } = prepareMarkdownPage(fileName, decoded.text, idFactory);
     return { title, blockTree, kind: "markdown", encoding: decoded.encoding };
@@ -631,12 +634,16 @@ export function prepareImportedFilePage(
   if (classification.kind === "code") {
     const title = titleFromImportFileName(fileName, "code");
     const blockTree = codeToBlockTree(decoded.text, classification.language ?? "plain text", idFactory);
-    return { title, blockTree, kind: "code", encoding: decoded.encoding };
+    const sourceFile: SourceFileMeta | undefined = baseName ? { name: baseName.slice(0, 500), kind: "code" } : undefined;
+    return { title, blockTree, kind: "code", encoding: decoded.encoding, ...(sourceFile ? { sourceFile } : {}) };
   }
   // Plain text (.txt, .rst, ...) or readable extensionless file.
   const title = titleFromImportFileName(fileName, "text");
   const blockTree = plainTextToBlockTree(decoded.text, idFactory);
-  return { title, blockTree, kind: "text", encoding: decoded.encoding };
+  const sourceFile: SourceFileMeta | undefined = classification.kind === "text" && baseName
+    ? { name: baseName.slice(0, 500), kind: "text" }
+    : undefined;
+  return { title, blockTree, kind: "text", encoding: decoded.encoding, ...(sourceFile ? { sourceFile } : {}) };
 }
 
 /* ── Folder planning ───────────────────────────────────────────────────── */

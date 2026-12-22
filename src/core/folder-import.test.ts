@@ -91,11 +91,22 @@ describe("folder-import", () => {
     expect(page).not.toBeNull();
     expect(page!.title).toBe("init.sql");
     expect(page!.kind).toBe("code");
+    expect(page!.sourceFile).toEqual({ name: "init.sql", kind: "code" });
     const blocks = orderedBlocks(page!.blockTree, null);
     expect(blocks).toHaveLength(1);
     expect(blocks[0].kind).toBe("code");
     expect(blocks[0].language).toBe("sql");
     expect(inlinePlainText(blocks[0].content)).toBe("SELECT * FROM notes WHERE id = 1;");
+
+    const txtPage = prepareImportedFilePage("docs/readme.txt", new TextEncoder().encode("第一行\n\n第三行\n"), () => `b${++seq}`);
+    expect(txtPage?.title).toBe("readme");
+    expect(txtPage?.sourceFile).toEqual({ name: "readme.txt", kind: "text" });
+
+    const mdPage = prepareImportedFilePage("docs/note.md", new TextEncoder().encode("# 标题\n\n正文"), () => `b${++seq}`);
+    expect(mdPage?.sourceFile).toBeUndefined();
+
+    const makePage = prepareImportedFilePage("project/Makefile", new TextEncoder().encode("all:\n\techo hi\n"), () => `b${++seq}`);
+    expect(makePage?.sourceFile).toEqual({ name: "Makefile", kind: "code" });
   });
 
   it("imports readable HTML into structured blocks and falls back losslessly for script-only HTML", () => {

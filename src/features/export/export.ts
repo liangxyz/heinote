@@ -4,6 +4,7 @@ import { blockTreeToMarkdown, canvasTreeToMarkdown, wikilinkDescriber } from "..
 import { slidesPageToMarkdown } from "../../core/slides-agent";
 import { typstPageToMarkdown } from "../../core/typst";
 import { safeName } from "../../core/export-names";
+import { extractSourceFileContent, resolveSourceFileExport } from "../../core/source-file";
 import { ZipStream } from "../../core/zip";
 import type { DatabaseProperty, NotePage, StoredFile } from "../../core/types";
 import type { PlatformClient } from "../../platform/client";
@@ -202,6 +203,18 @@ export async function buildExport(source: ExportSource, exportPage: ExportPage, 
   const { root, entries, pages, files } = exportPage;
   const missing: string[] = [];
 
+  if (format === "source") {
+    const spec = resolveSourceFileExport(root);
+    if (!spec) throw new Error("该页不支持原文件导出。");
+    const content = extractSourceFileContent(root, pages);
+    return {
+      name: spec.fileName,
+      type: spec.mimeType,
+      body: new Blob([content], { type: spec.mimeType }),
+      missing,
+    };
+  }
+
   if (format === "csv") {
     const csv = databaseCsv(root, pages, options.viewId);
     if (csv === null) throw new Error("该页没有可导出的数据库视图。");
@@ -244,8 +257,11 @@ export async function buildExport(source: ExportSource, exportPage: ExportPage, 
   const { sink, blob } = zipSink();
   const zip = new ZipStream(sink);
   for (const entry of entries) {
-    const path = `${entry.dir}${entry.base}.md`;
-    await zip.add(path, pageMarkdown(entry.page, entry.dir, pages));
+    const path = `${entry.dir}${entry.fileName}`;
+    const content = entry.sourceFile
+      ? extractSourceFileContent(entry.page, pages)
+      : pageMarkdown(entry.page, entry.dir, pages);
+    await zip.add(path, content);
   }
   for (const [path, file] of files) {
     const zipPath = attachmentZipPath(path);

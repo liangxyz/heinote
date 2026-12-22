@@ -426,6 +426,8 @@ export default schema({
         /** Notion's "Full width" and font, which travel with the page. */
         full_width: t.bool().optional(),
         font: t.choice("default", "serif", "mono").optional(),
+        /** Original file metadata when imported from a source/config/text file. */
+        source_file: t.object({ name: t.string(500), kind: t.choice("code", "text") }).optional(),
       },
       agents: "read",
     },

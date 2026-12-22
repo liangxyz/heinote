@@ -3,6 +3,7 @@ import { useId, useState } from "react";
 import { Modal } from "../../components/Modal";
 import { Select } from "../../components/Select";
 import { pageName } from "../../core/block-tree";
+import { resolveSourceFileExport } from "../../core/source-file";
 import type { NotePage } from "../../core/types";
 import { useWorkspace } from "../../app/workspace-context";
 import { useUi } from "../../app/ui-context";
@@ -58,7 +59,19 @@ export function ExportDialog({
   const { document, platform, preferences } = useWorkspace();
   const { toast } = useUi();
   const isDatabase = page.kind === "database" && Boolean(page.database);
-  const formats = isDatabase ? DATABASE_FORMATS : (onOpenShareImage ? [...FORMATS, SHARE_IMAGE_OPTION] : FORMATS);
+  const sourceSpec = isDatabase ? null : resolveSourceFileExport(page);
+  const sourceOption: DialogFormatOption | null = sourceSpec
+    ? {
+        id: "source",
+        label: `原文件（${sourceSpec.labelSuffix}）`,
+        hint: "保留原始格式与纯文本内容",
+        icon: sourceSpec.mode === "text" ? FileText : FileCode,
+      }
+    : null;
+  const documentFormats = onOpenShareImage ? [...FORMATS, SHARE_IMAGE_OPTION] : FORMATS;
+  const formats = isDatabase
+    ? DATABASE_FORMATS
+    : (sourceOption ? [sourceOption, ...documentFormats] : documentFormats);
   const [format, setFormat] = useState<DialogFormat>(formats[0].id);
   const views = isDatabase ? page.database!.views : [];
   const [viewId, setViewId] = useState<string>(() => isDatabase ? activeView(page.database!, preferences.database_views[page.id]).id : "");

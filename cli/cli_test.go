@@ -1154,6 +1154,63 @@ func TestExportCommand(t *testing.T) {
 	}
 }
 
+func TestRawPageExport(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/pages/p_sql/raw":
+			_, _ = w.Write([]byte(`{"id":"p_sql","fileName":"stevedb.sql","ext":".sql","content":"SELECT 1;\n"}`))
+		case "/api/v1/pages/p_evil/raw":
+			_, _ = w.Write([]byte(`{"id":"p_evil","fileName":"../../evil.sql","ext":".sql","content":"SELECT 2;"}`))
+		default:
+			w.WriteHeader(400)
+			_, _ = w.Write([]byte(`{"error":"不支持","code":"not_source_file"}`))
+		}
+	}))
+	defer srv.Close()
+
+	c := &Client{URL: srv.URL, Token: "notes_raw_tok", AutoUpdate: false, HTTP: srv.Client()}
+
+	// 1. stdout mode
+	var stdoutBuf bytes.Buffer
+	st, payload, err := rawPageE(c, "p_sql", "", &stdoutBuf)
+	if err != nil || st != 200 || payload != nil {
+		t.Fatalf("stdout rawPageE failed: status=%d payload=%#v err=%v", st, payload, err)
+	}
+	if stdoutBuf.String() != "SELECT 1;\n" {
+		t.Fatalf("unexpected stdout: %q", stdoutBuf.String())
+	}
+
+	// 2. directory target picks server fileName safely
+	tmpDir := t.TempDir()
+	st, payload, err = rawPageE(c, "p_sql", tmpDir, io.Discard)
+	if err != nil || st != 200 {
+		t.Fatalf("dir rawPageE failed: status=%d err=%v", st, err)
+	}
+	wantPath := filepath.Join(tmpDir, "stevedb.sql")
+	if got, err := os.ReadFile(wantPath); err != nil || string(got) != "SELECT 1;\n" {
+		t.Fatalf("saved raw file mismatch: err=%v content=%q", err, got)
+	}
+
+	// 3. path traversal in fileName is stripped to basename
+	st, _, err = rawPageE(c, "p_evil", tmpDir, io.Discard)
+	if err != nil || st != 200 {
+		t.Fatalf("evil rawPageE failed: status=%d err=%v", st, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(tmpDir, "evil.sql")); err != nil || string(got) != "SELECT 2;" {
+		t.Fatalf("sanitized raw file mismatch: err=%v content=%q", err, got)
+	}
+
+	// 4. non-source page returns 400 error payload
+	st, payload, err = rawPageE(c, "p_note", tmpDir, io.Discard)
+	if err != nil || st != 400 {
+		t.Fatalf("expected 400, got status=%d err=%v", st, err)
+	}
+	if em, ok := payload.(map[string]any); !ok || em["code"] != "not_source_file" {
+		t.Fatalf("unexpected error payload: %#v", payload)
+	}
+}
+
 func TestPageIconAndCoverFlags(t *testing.T) {
 	tmpDir := t.TempDir()
 	iconPath := filepath.Join(tmpDir, "icon.png")

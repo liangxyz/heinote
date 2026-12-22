@@ -223,6 +223,7 @@ export const AGENT_API_ROUTES: Record<string, AgentRouteSpec> = {
   "POST /api/v1/pages": { cli: "create-page", mcp: "create_page", docPath: "/pages" },
   "GET /api/v1/pages/:id": { cli: "page", mcp: "read_page", docPath: "/pages/:id" },
   "GET /api/v1/pages/:id/markdown": { cli: "markdown", mcp: "read_page", docPath: "/pages/:id/markdown" },
+  "GET /api/v1/pages/:id/raw": { cli: "raw", docPath: "/pages/:id/raw" },
   "GET /api/v1/pages/:id/slides": { cli: "slides", mcp: "read_page", docPath: "/pages/:id/slides" },
   "GET /api/v1/pages/:id/slides/:slideRef/svg": { cli: "slides-svg", docPath: "/pages/:id/slides/:slideRef/svg" },
   "POST /api/v1/pages/:id/slides": { cli: "slides-edit", mcp: "edit_page", docPath: "/pages/:id/slides" },

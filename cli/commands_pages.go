@@ -52,6 +52,16 @@ func registerPageReadCommands() {
 		requireToken: true,
 		run:          cmdMarkdown,
 	})
+	register("raw", commandSpec{
+		group: "页面与搜索",
+		usage: "heinote raw <id> [--out PATH]",
+		help:  "导出源码/配置/纯文本或 Typst 页面的原文件内容（不含 Markdown 包装）",
+		flags: []flagSpec{
+			{name: "out", valueName: "PATH", help: "写入本地文件或目录（传目录时自动采用原文件名）；省略时输出到 stdout"},
+		},
+		requireToken: true,
+		run:          cmdRaw,
+	})
 	register("link", commandSpec{
 		group: "页面与搜索",
 		usage: "heinote link [<page_id>] [--chat <msg_id>] [--memos | --todos | --new]",

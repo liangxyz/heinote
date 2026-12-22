@@ -396,6 +396,16 @@ export function normalizePageFields(value: unknown, pageId?: string): Omit<NoteP
     ? candidate.todo_order
     : undefined;
   const color = normalizeTodoColor(candidate.color) ?? undefined;
+  const rawSourceFile = candidate.source_file;
+  const source_file = rawSourceFile && typeof rawSourceFile === "object"
+    && typeof (rawSourceFile as Record<string, unknown>).name === "string"
+    && ((rawSourceFile as Record<string, unknown>).name as string).trim().length > 0
+    && ((rawSourceFile as Record<string, unknown>).kind === "code" || (rawSourceFile as Record<string, unknown>).kind === "text")
+    ? {
+        name: ((rawSourceFile as Record<string, unknown>).name as string).trim().slice(0, 500),
+        kind: (rawSourceFile as Record<string, unknown>).kind as "code" | "text",
+      }
+    : undefined;
   const out: Record<string, unknown> = {};
   for (const key in candidate) {
     if (key === "block_tree" || key === "title_content" || !Object.hasOwn(candidate, key)) continue;
@@ -412,6 +422,8 @@ export function normalizePageFields(value: unknown, pageId?: string): Omit<NoteP
   if (linked_page_ids !== undefined) out.linked_page_ids = linked_page_ids;
   if (todo_order !== undefined) out.todo_order = todo_order;
   if (color !== undefined) out.color = color;
+  if (source_file !== undefined) out.source_file = source_file;
+  else delete out.source_file;
   if (pageId === undefined && candidate.title_content !== undefined) out.title_content = candidate.title_content;
   return out as unknown as Omit<NotePage, "block_tree">;
 }

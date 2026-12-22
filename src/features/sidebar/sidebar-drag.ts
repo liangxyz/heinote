@@ -11,7 +11,7 @@ import {
   pageAncestry,
   spaceOfPage,
 } from "../../core/page-tree";
-import type { BlockTree, NotePage, PageKind, SidebarSort, SidebarView, SpaceSummary } from "../../core/types";
+import type { BlockTree, NotePage, PageKind, SidebarSort, SidebarView, SourceFileMeta, SpaceSummary } from "../../core/types";
 import { packEntriesToZipBlob, uploadImportArchive } from "../account/import-upload";
 import { selectRange, stepTreeSelection, toggleItemSelection } from "./selection";
 import { planSidebarBatchReorder, planSidebarReorder, type PageTree } from "./tree";
@@ -162,7 +162,7 @@ export async function importLocalEntriesAction(params: {
   activeSpaceId?: string;
   inRemote?: boolean;
   writable: boolean;
-  createPage(parentId: string | null, kind: PageKind, opts: { title: string; blockTree: BlockTree; block: boolean; select: boolean }): string | null;
+  createPage(parentId: string | null, kind: PageKind, opts: { title: string; blockTree: BlockTree; sourceFile?: SourceFileMeta; block: boolean; select: boolean }): string | null;
   revealParent(parentId: string | null): void;
   refreshImports?(): Promise<void>;
   afterNavigate(): void;
@@ -254,6 +254,7 @@ export async function importLocalEntriesAction(params: {
       const id = createPage(holder, "document", {
         title: prepared.title,
         blockTree: prepared.blockTree,
+        ...(prepared.sourceFile ? { sourceFile: prepared.sourceFile } : {}),
         block: Boolean(holder),
         select: i === sorted.length - 1,
       });
@@ -293,7 +294,7 @@ export async function importMarkdownFilesAction(params: {
   activeSpaceId?: string;
   inRemote?: boolean;
   writable: boolean;
-  createPage(parentId: string | null, kind: PageKind, opts: { title: string; blockTree: BlockTree; block: boolean; select: boolean }): string | null;
+  createPage(parentId: string | null, kind: PageKind, opts: { title: string; blockTree: BlockTree; sourceFile?: SourceFileMeta; block: boolean; select: boolean }): string | null;
   revealParent(parentId: string | null): void;
   refreshImports?(): Promise<void>;
   afterNavigate(): void;

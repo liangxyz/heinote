@@ -7,6 +7,7 @@ import {
   createDocumentPageWithScope,
   createPageInputSchema,
   exportPageMarkdown,
+  exportPageRaw,
   listAgentPages,
   listAgentSpaces,
   patchDocumentPage,
@@ -98,6 +99,7 @@ export function attachV1PageRoutes(
 
   app.get("/api/v1/pages/:id", (req, res) => res.json(store.pageDto(actor(req), text(req.params.id))));
   app.get("/api/v1/pages/:id/markdown", (req, res) => res.json(exportPageMarkdown(store, actor(req), text(req.params.id))));
+  app.get("/api/v1/pages/:id/raw", (req, res) => res.json(exportPageRaw(store, actor(req), text(req.params.id))));
   app.get("/api/v1/pages/:id/slides", (req, res) => {
     const slideRef = typeof req.query.slide === "string" && req.query.slide.trim() ? req.query.slide.trim() : undefined;
     res.json(getAgentSlides(store, actor(req), text(req.params.id), slideRef));

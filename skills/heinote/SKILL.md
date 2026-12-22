@@ -176,6 +176,7 @@ heinote search <query> [--space S] [--include-archived] [--limit N] [--offset N]
                                               # 搜标题与正文（默认不含已归档）；返回 {hits,total,archivedTotal,hasMore,nextOffset}
 heinote page <id>                             # 读页面与块树（完整 JSON）
 heinote markdown <id> [--out F]               # 读正文 Markdown（块树的可读投影，默认 stdout）
+heinote raw <id> [--out PATH]                 # 导出源码/配置/纯文本或 Typst 页面的原文件内容（--out 传目录时自动按原文件名保存）
 heinote link [<id>] [--chat M] [--memos|--todos|--new]
                                               # 生成直达链接（本机桌面端优先 heinote://，远端返回 https 与 web+heinote://）
 heinote open [<id>] [--chat M] [--memos|--todos|--new] [--desktop|--web|--pwa]

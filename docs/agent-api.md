@@ -28,6 +28,7 @@ X-HeiNote-Profile: ra_...   # 可选：一机共享设备令牌时指定已注�
 | POST | `/pages` | 创建文档、画布或应用页面（支持可选 `requestId` 幂等） |
 | GET | `/pages/:id` | 读取正文、块树及修订值 |
 | GET | `/pages/:id/markdown` | 读取正文的 Markdown 投影 |
+| GET | `/pages/:id/raw` | 读取源码/配置/纯文本或 Typst 页面的原始纯文本内容与原文件名 |
 | GET | `/pages/:id/slides` | 读取演示文稿（`slides`）的按页结构 JSON、几何坐标与排版体检告警（支持 `?slide=N\|ID`） |
 | GET | `/pages/:id/slides/:slideRef/svg` | 获取单张幻灯片的纯矢量 SVG 预览（零浏览器依赖，供视觉复核） |
 | POST | `/pages/:id/slides` | 对演示文稿执行语义化原子增删改重排（支持 `requestId` 幂等与 `baseRevision`） |
@@ -150,6 +151,8 @@ X-HeiNote-Profile: ra_...   # 可选：一机共享设备令牌时指定已注�
 示例省略了页面的其他字段。`page.block_tree` 返回实际编辑器数据。`text` 是按顺序提取的纯文本，不能表达所有块类型。
 
 `GET /pages/:id/markdown` 返回 `{"id","title","revision","scope","markdown"}`，其中 `markdown` 是正文按复制与导出相同规则序列化的结果：文档页将标题、列表、todo、引用、代码块、数学公式块（`$$...$$`）、表格、分割线展开为 Markdown 结构并保留行内标记与公式；画布页（`kind: "canvas"`）按空间阅读顺序 `(y, x)` 线性展开分组（`##`）、卡片正文、形状文字与末尾连线关系清单；Typst 排版页（`kind: "typst"`）返回带 ```` ```typst ```` 围栏的源码（多模块按文件名分段）。页面提及写为页面标题，附件写为可下载链接（`/api/v1/files/<scope>?path=…`，需要同一令牌访问）。这是可读投影，不保留块 ID、画布坐标、提及身份或不可序列化的结构；写回请使用 `PATCH` 的 `markdown`/`text` 或 `insert_blocks` / `operations`。应用与数据库页面返回 400。
+
+`GET /pages/:id/raw` 仅适用于导入的源码/配置/纯文本页面（带 `source_file` 元数据或存量纯代码块源码页）以及 Typst 页面（`kind: "typst"`），返回 `{"id","title","revision","scope","fileName","ext","mimeType","mode","content"}`，`content` 为去掉 Markdown 标题与代码围栏的原始纯文本（大文件多分片代码块自动无缝拼接，纯文本页按行还原）。普通手写笔记、数据库、画布、演示文稿及应用页面返回 400（`code: "not_source_file"`）。
 
 更新输入：
 
@@ -472,7 +475,7 @@ Agent 与网页端共用同一套落盘分片导入协议，支持将本地 Obsi
 
 - **认证与权限**：同时支持 `read` 与 `write` Bearer 令牌，严格遵守令牌的 `allowedScopes` 白名单与成员角色；省略 `space` 时导出令牌获准访问的全部可见范围（个人空间及已加入的共享空间／团队知识库）。传入未授权空间返回 `403`（`code: "scope_forbidden"`），传入非成员或不存在空间返回 `403`，多余查询参数返回 `400`。
 - **可选筛选**：`GET /api/v1/export?space=personal` 仅导出个人空间；`?space=<spaceId>` 仅导出指定共享空间或团队知识库。
-- **归档结构**：流式返回 `application/zip`（带 `Content-Disposition: attachment; filename="notes-export-YYYY-MM-DD.zip"`）。内含根目录 `README.md` 与 `export.json` 清单，以及按空间分目录的 `pages/`（每页一个 Markdown，图片/文件使用相对链接指向同范围 `attachments/`）、`trash/`（回收站镜像）、`attachments/`（全部图片与文件附件）和 `records.json`（无损原始记录，含页面、块、历史版本与个人设置）。
+- **归档结构**：流式返回 `application/zip`（带 `Content-Disposition: attachment; filename="notes-export-YYYY-MM-DD.zip"`）。内含根目录 `README.md` 与 `export.json` 清单，以及按空间分目录的 `pages/`（普通笔记导出为 `.md`，导入的源码/配置/纯文本及 Typst 页面自动还原为原文件名与原始纯文本内容，图片/文件使用相对链接指向同范围 `attachments/`）、`trash/`（回收站镜像）、`attachments/`（全部图片与文件附件）和 `records.json`（无损原始记录，含页面、块、历史版本与个人设置）。
 - **并发保护**：与网页端账号导出共享单用户并发上限 1、全站并发上限 2 的限流保护；超出分别返回 `429` 或 `503`（`code: "export_busy"`）。
 
 ## 数据库接口

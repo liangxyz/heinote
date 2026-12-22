@@ -9,7 +9,7 @@ import { indexVault, noteToBlocks, planVault } from "../src/core/obsidian.ts";
 import { indexNotion, notionPageToBlocks, notionTitle } from "../src/core/notion.ts";
 import type { OneNoteImportMode } from "../src/core/onenote.ts";
 import { storedRuns } from "../src/core/stored-runs.ts";
-import type { Block, CanvasConfig } from "../src/core/types.ts";
+import type { Block, CanvasConfig, SourceFileMeta } from "../src/core/types.ts";
 import { compareNaturalText } from "../src/features/database/database-model.ts";
 import { blockRecordId } from "../src/platform/record-ids.ts";
 import { runFolderServerImport } from "./import-folder.ts";
@@ -1290,6 +1290,7 @@ interface PageBuild {
   properties?: Record<string, string>;
   row_order?: number;
   shareSpaceId?: string;
+  sourceFile?: SourceFileMeta;
 }
 
 /** Write pages + their blocks in one transaction. Nothing lands on failure. */
@@ -1328,6 +1329,7 @@ async function commit(
         ...(page.row_order !== undefined ? { row_order: page.row_order } : {}),
         ...(page.database ? { database: page.database } : {}),
         ...(page.canvas ? { canvas: page.canvas } : {}),
+        ...(page.sourceFile ? { source_file: page.sourceFile } : {}),
         created_at: stamp,
         updated_at: stamp,
         created_by: who,

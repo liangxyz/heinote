@@ -501,4 +501,107 @@ describe("exportPages + buildExport", () => {
     const html = await exported.body.text();
     expect(html).toContain("加载后的子页正文");
   });
+
+  it("exports single source/text/legacy-code pages as raw files without Markdown wrapper (Issue #29)", async () => {
+    const sqlBlock = { id: id(), kind: "code", parent_id: null, order: 1024, language: "sql", content: [{ text: "SELECT 1;\nSELECT 2;" }] } as Block;
+    const sqlChunk2 = { id: id(), kind: "code", parent_id: null, order: 2048, language: "sql", content: [{ text: "SELECT 3;" }] } as Block;
+    const sqlPage = page({
+      id: "raw_sql",
+      title: "stevedb.sql",
+      source_file: { name: "stevedb.sql", kind: "code" },
+      block_tree: blockTree(sqlBlock, sqlChunk2),
+    });
+    const txtPage = page({
+      id: "raw_txt",
+      title: "readme",
+      source_file: { name: "readme.txt", kind: "text" },
+      block_tree: blockTree(textBlock("# 不转义"), textBlock("", null, 2048), textBlock("第三行", null, 3072)),
+    });
+    const legacyJsonBlock = { id: id(), kind: "code", parent_id: null, order: 1024, language: "json", content: [{ text: '{"ok":true}' }] } as Block;
+    const legacyJson = page({
+      id: "raw_legacy_json",
+      title: "settings.json",
+      block_tree: blockTree(legacyJsonBlock),
+    });
+    const normalDoc = page({
+      id: "raw_normal",
+      title: "普通笔记",
+      block_tree: blockTree(textBlock("普通正文")),
+    });
+    const rawSource: ExportSource = {
+      ...source,
+      pages: { raw_sql: sqlPage, raw_txt: txtPage, raw_legacy_json: legacyJson, raw_normal: normalDoc },
+    };
+
+    const sqlFile = await buildExport(rawSource, await exportPages(rawSource, "raw_sql"), "source");
+    expect(sqlFile.name).toBe("stevedb.sql");
+    expect(await sqlFile.body.text()).toBe("SELECT 1;\nSELECT 2;\nSELECT 3;");
+
+    const txtFile = await buildExport(rawSource, await exportPages(rawSource, "raw_txt"), "source");
+    expect(txtFile.name).toBe("readme.txt");
+    expect(await txtFile.body.text()).toBe("# 不转义\n\n第三行");
+
+    const jsonFile = await buildExport(rawSource, await exportPages(rawSource, "raw_legacy_json"), "source");
+    expect(jsonFile.name).toBe("settings.json");
+    expect(await jsonFile.body.text()).toBe('{"ok":true}');
+
+    // Choosing Markdown explicitly on a source page still yields Markdown.
+    const mdChoice = await buildExport(rawSource, await exportPages(rawSource, "raw_sql"), "markdown");
+    expect(mdChoice.name).toBe("stevedb.sql.md");
+    expect(await mdChoice.body.text()).toContain("```sql");
+
+    await expect(buildExport(rawSource, await exportPages(rawSource, "raw_normal"), "source")).rejects.toThrow("原文件");
+  });
+
+  it("restores original filenames and raw content inside directory ZIP exports with extension-preserving deduplication", async () => {
+    const folder = page({ id: "dir_root", title: "数据库项目", block_tree: blockTree(textBlock("项目说明")) });
+    const sqlA = page({
+      id: "dir_sql1",
+      parent_id: "dir_root",
+      title: "stevedb.sql",
+      source_file: { name: "stevedb.sql", kind: "code" },
+      block_tree: blockTree({ id: id(), kind: "code", parent_id: null, order: 1024, language: "sql", content: [{ text: "SELECT 'first';" }] } as Block),
+    });
+    const sqlB = page({
+      id: "dir_sql2",
+      parent_id: "dir_root",
+      title: "stevedb.sql",
+      source_file: { name: "stevedb.sql", kind: "code" },
+      block_tree: blockTree({ id: id(), kind: "code", parent_id: null, order: 1024, language: "sql", content: [{ text: "SELECT 'second';" }] } as Block),
+    });
+    const txt = page({
+      id: "dir_txt",
+      parent_id: "dir_root",
+      title: "readme",
+      source_file: { name: "readme.txt", kind: "text" },
+      block_tree: blockTree(textBlock("第一行"), textBlock("第二行", null, 2048)),
+    });
+    const childOfSql = page({
+      id: "dir_sql_child",
+      parent_id: "dir_sql1",
+      title: "迁移备注",
+      block_tree: blockTree(textBlock("附注")),
+    });
+    const note = page({
+      id: "dir_note",
+      parent_id: "dir_root",
+      title: "架构文档",
+      block_tree: blockTree(textBlock("正文")),
+    });
+    const zipSource: ExportSource = {
+      ...source,
+      pages: { dir_root: folder, dir_sql1: sqlA, dir_sql2: sqlB, dir_txt: txt, dir_sql_child: childOfSql, dir_note: note },
+    };
+
+    const zipped = await buildExport(zipSource, await exportPages(zipSource, "dir_root"), "markdown");
+    expect(zipped.name).toBe("数据库项目.zip");
+    const entries = zipEntries(await zipped.body.arrayBuffer());
+    expect(entries.get("数据库项目.md")).toContain("# 数据库项目");
+    expect(entries.get("数据库项目/stevedb.sql")).toBe("SELECT 'first';");
+    expect(entries.get("数据库项目/stevedb (2).sql")).toBe("SELECT 'second';");
+    expect(entries.get("数据库项目/readme.txt")).toBe("第一行\n第二行");
+    expect(entries.get("数据库项目/架构文档.md")).toContain("# 架构文档");
+    // Child page under a source file lands in a non-colliding subdirectory (`stevedb/` instead of `stevedb.sql/`).
+    expect(entries.get("数据库项目/stevedb/迁移备注.md")).toContain("附注");
+  });
 });
