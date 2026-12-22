@@ -2,11 +2,19 @@
  *
  * Every block is its own `contenteditable`, so the editor constantly has to
  * translate between DOM ranges and plain-text offsets into a block's inline
- * content. Native browser dragging stops at an editing-host boundary; the
- * cross-block helpers below bridge those hosts while keeping each block's DOM
- * ownership isolated. */
+ * content. Native browser dragging stops at an editing-host boundary — and
+ * Apple WebKit (`WKWebView` / Safari) enforces `VisibleSelection::validate()`,
+ * clamping any DOM selection whose anchor and focus live in separate editing
+ * hosts back to the anchor's host. Temporarily suspending independent editing
+ * hosts on a `.blocks` surface during cross-block selection gives both WebKit
+ * and Chromium a continuous native DOM selection, full `Selection.toString()`,
+ * and seamless highlight while keeping each block's DOM ownership isolated. */
 
 import type { TextPoint } from "../../core/types";
+
+const SUSPENDED_EDITABLE_ATTR = "data-cross-block-suspended";
+const SUSPENDED_TABINDEX_ATTR = "data-cross-block-tabindex";
+const WANT_EDITABLE_ATTR = "data-want-editable";
 
 export interface BlockTextRange {
   blockId: string;
@@ -33,6 +41,60 @@ export interface DomCaretPoint {
  *  cells. */
 function ownedBy(root: HTMLElement, editable: Element): boolean {
   return editable.closest(".doc, .blocks, .db, .dbv, .dbv-inline") === root;
+}
+
+function blocksRootOf(element: Element | null): HTMLElement | null {
+  return element?.closest<HTMLElement>(".blocks") ?? null;
+}
+
+export function isEditingHostsSuspended(root: HTMLElement | null): boolean {
+  return Boolean(root?.dataset.crossBlockSelecting === "true");
+}
+
+/** Temporarily suspends `contenteditable="true"` on `root`'s own
+ *  `.block__editable` elements so cross-block selections are not clamped by
+ *  WebKit's editing-host boundary check or truncated in `Selection.toString()`. */
+export function suspendEditingHosts(root: HTMLElement | null, options?: { force?: boolean }): boolean {
+  if (!root) return false;
+  if (root.dataset.crossBlockSelecting === "true" && !options?.force) return true;
+  let suspendedAny = root.dataset.crossBlockSelecting === "true";
+  const active = document.activeElement;
+  for (const editable of root.querySelectorAll<HTMLElement>('.block__editable[contenteditable="true"]')) {
+    if (!ownedBy(root, editable)) continue;
+    if (active === editable) editable.blur();
+    editable.setAttribute(SUSPENDED_EDITABLE_ATTR, "true");
+    editable.setAttribute("contenteditable", "false");
+    suspendedAny = true;
+  }
+  if (suspendedAny) {
+    root.dataset.crossBlockSelecting = "true";
+    if (!root.hasAttribute("tabindex")) {
+      root.setAttribute(SUSPENDED_TABINDEX_ATTR, "true");
+      root.setAttribute("tabindex", "-1");
+    }
+  }
+  return suspendedAny;
+}
+
+/** Restores `contenteditable` on `.block__editable` elements owned by `root`
+ *  that were suspended for cross-block selection, honoring each element's
+ *  latest React-controlled `data-want-editable` state. */
+export function restoreEditingHosts(root: HTMLElement | null): void {
+  if (!root) return;
+  const hadFlag = root.dataset.crossBlockSelecting === "true";
+  if (hadFlag) delete root.dataset.crossBlockSelecting;
+  if (root.hasAttribute(SUSPENDED_TABINDEX_ATTR)) {
+    root.removeAttribute(SUSPENDED_TABINDEX_ATTR);
+    root.removeAttribute("tabindex");
+  }
+  const suspended = root.querySelectorAll<HTMLElement>(`[${SUSPENDED_EDITABLE_ATTR}]`);
+  if (!suspended.length) return;
+  for (const editable of suspended) {
+    if (!ownedBy(root, editable)) continue;
+    editable.removeAttribute(SUSPENDED_EDITABLE_ATTR);
+    const want = editable.getAttribute(WANT_EDITABLE_ATTR);
+    editable.setAttribute("contenteditable", want === "false" ? "false" : "true");
+  }
 }
 
 /** Where a `data-block-id`'s caret lands: a block's own words inside its
@@ -264,26 +326,6 @@ export function caretPointNear(root: HTMLElement, x: number, y: number): DomCare
   const editables = [...root.querySelectorAll<HTMLElement>(".block__editable")].filter((el) => ownedBy(root, el));
   if (!editables.length) return null;
 
-  const first = editables[0];
-  const firstBounds = first.getBoundingClientRect();
-  if (y < firstBounds.top) {
-    const blockId = blockIdForEditable(first);
-    if (blockId) {
-      const edge = positionAt(first, 0);
-      return { node: edge.node, offset: edge.offset, blockId, textOffset: 0 };
-    }
-  }
-  const last = editables[editables.length - 1];
-  const lastBounds = last.getBoundingClientRect();
-  if (y > lastBounds.bottom) {
-    const blockId = blockIdForEditable(last);
-    if (blockId) {
-      const len = textLength(last);
-      const edge = positionAt(last, len);
-      return { node: edge.node, offset: edge.offset, blockId, textOffset: len };
-    }
-  }
-
   let nearest: HTMLElement | null = null;
   let distance = Infinity;
   for (const editable of editables) {
@@ -298,13 +340,22 @@ export function caretPointNear(root: HTMLElement, x: number, y: number): DomCare
   const blockId = blockIdForEditable(nearest);
   if (!nearest || !blockId) return null;
   const bounds = nearest.getBoundingClientRect();
+  if (y < bounds.top) {
+    const edge = positionAt(nearest, 0);
+    return { node: edge.node, offset: edge.offset, blockId, textOffset: 0 };
+  }
+  if (y > bounds.bottom) {
+    const len = textLength(nearest);
+    const edge = positionAt(nearest, len);
+    return { node: edge.node, offset: edge.offset, blockId, textOffset: len };
+  }
   const inside = caretPointFromViewport(
     root,
     Math.min(Math.max(x, bounds.left + 1), bounds.right - 1),
     Math.min(Math.max(y, bounds.top + 2), bounds.bottom - 2),
   );
   if (inside) return inside;
-  const fallbackOffset = y < bounds.top ? 0 : textLength(nearest);
+  const fallbackOffset = x <= bounds.left ? 0 : textLength(nearest);
   const edge = positionAt(nearest, fallbackOffset);
   return { node: edge.node, offset: edge.offset, blockId, textOffset: fallbackOffset };
 }
@@ -317,13 +368,40 @@ function resolveLivePoint(point: DomCaretPoint, root?: HTMLElement | null): { no
   return positionAt(editable, Math.min(point.textOffset, textLength(editable)));
 }
 
+/** Whether the current DOM selection already has the exact anchor and focus
+ *  endpoints computed for a cross-block drag. */
+export function selectionMatchesPoints(start: DomCaretPoint, end: DomCaretPoint, root?: HTMLElement | null): boolean {
+  const selection = window.getSelection();
+  if (!selection?.rangeCount) return false;
+  const liveStart = resolveLivePoint(start, root);
+  const liveEnd = resolveLivePoint(end, root);
+  if (!liveStart || !liveEnd) return false;
+  return (
+    selection.anchorNode === liveStart.node
+    && selection.anchorOffset === liveStart.offset
+    && selection.focusNode === liveEnd.node
+    && selection.focusOffset === liveEnd.offset
+  );
+}
+
 /** Extends a DOM selection across independent editing hosts. */
 export function selectBetweenPoints(start: DomCaretPoint, end: DomCaretPoint, root?: HTMLElement | null): void {
   const liveStart = resolveLivePoint(start, root);
   const liveEnd = resolveLivePoint(end, root);
   if (!liveStart || !liveEnd) return;
   const startEditable = editableFromNode(liveStart.node);
-  if (startEditable && document.activeElement !== startEditable) {
+  const endEditable = editableFromNode(liveEnd.node);
+  const crossBlock = Boolean(startEditable && endEditable && startEditable !== endEditable);
+  const blocksRoot = root ?? blocksRootOf(startEditable ?? endEditable);
+  if (crossBlock) {
+    const needsSuspend = !isEditingHostsSuspended(blocksRoot)
+      || startEditable?.getAttribute("contenteditable") === "true"
+      || endEditable?.getAttribute("contenteditable") === "true";
+    if (needsSuspend) suspendEditingHosts(blocksRoot, { force: true });
+    if (blocksRoot && document.activeElement !== blocksRoot) {
+      blocksRoot.focus({ preventScroll: true });
+    }
+  } else if (startEditable && !isEditingHostsSuspended(blocksRoot) && document.activeElement !== startEditable) {
     startEditable.focus({ preventScroll: true });
   }
   const selection = window.getSelection();
@@ -361,6 +439,8 @@ function positionAt(element: HTMLElement, offset: number): { node: Node; offset:
 }
 
 export function focusRange(element: HTMLElement, start: number, end = start): void {
+  const blocksRoot = blocksRootOf(element);
+  if (isEditingHostsSuspended(blocksRoot)) restoreEditingHosts(blocksRoot);
   element.focus({ preventScroll: true });
   const selection = window.getSelection();
   if (!selection) return;
@@ -381,7 +461,15 @@ export function focusBlockRange(
   endElement: HTMLElement,
   end: number,
 ): void {
-  startElement.focus({ preventScroll: true });
+  if (startElement === endElement) {
+    focusRange(startElement, start, end);
+    return;
+  }
+  const blocksRoot = blocksRootOf(startElement);
+  suspendEditingHosts(blocksRoot, { force: true });
+  if (blocksRoot && document.activeElement !== blocksRoot) {
+    blocksRoot.focus({ preventScroll: true });
+  }
   const selection = window.getSelection();
   if (!selection) return;
   const from = positionAt(startElement, start);
@@ -479,6 +567,8 @@ export function caretOnLastLine(element: HTMLElement): boolean {
  *  already holding, so moving down a column of paragraphs keeps a straight
  *  line instead of snapping to the start of each one. */
 export function placeCaretNear(element: HTMLElement, x: number, edge: "top" | "bottom"): void {
+  const blocksRoot = blocksRootOf(element);
+  if (isEditingHostsSuspended(blocksRoot)) restoreEditingHosts(blocksRoot);
   element.focus({ preventScroll: true });
   const bounds = element.getBoundingClientRect();
   const y = edge === "top" ? bounds.top + 4 : bounds.bottom - 4;

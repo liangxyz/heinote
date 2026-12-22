@@ -422,6 +422,10 @@
   flex-direction: column;
 }
 
+.blocks:focus {
+  outline: none;
+}
+
 /* Below-the-fold progressive chunks: skip off-screen layout/paint while
    expanding the paint-containment box to the full `.doc` width so wide-table
    breakout, gutter controls, and right-margin badges are never clipped.
@@ -1566,6 +1570,8 @@ pre.block__editable {
   display: flex;
   align-items: center;
   gap: 4px;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .block__code-lang { max-width: min(100%, 240px); }

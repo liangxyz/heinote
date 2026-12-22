@@ -40,6 +40,7 @@ import {
   caretOnFirstLine,
   caretOnLastLine,
   caretRect,
+  editableWithin,
   focusAtEnd,
   focusRange,
   selectedBlockRanges,
@@ -49,6 +50,7 @@ import {
 import type { BlockTyping } from "./useBlockTyping";
 
 type KeyEditor = Editor & BlockTyping;
+type KeyEventLike = KeyboardEvent<HTMLElement> | globalThis.KeyboardEvent;
 
 function liveTreeOf(editor: KeyEditor): BlockTree {
   return editor.latestTree?.current ?? editor.tree;
@@ -131,7 +133,7 @@ function delimitSelection(editor: KeyEditor, block: Block, element: HTMLElement,
   return false;
 }
 
-function handleCrossBlockKey(editor: KeyEditor, tree: BlockTree, event: KeyboardEvent<HTMLElement>, meta: boolean): boolean {
+function handleCrossBlockKey(editor: KeyEditor, tree: BlockTree, event: KeyEventLike, meta: boolean): boolean {
   const isCrossDelete = event.key === "Backspace" || event.key === "Delete";
   const printable = !meta && !event.altKey && event.key.length === 1;
   const isCrossEnter = !meta && !event.altKey && event.key === "Enter";
@@ -258,7 +260,7 @@ function handleMetaKey(
   tree: BlockTree,
   block: Block,
   element: HTMLElement,
-  event: KeyboardEvent<HTMLElement>,
+  event: KeyEventLike,
 ): boolean {
   const targetKind = blockKindForKey(event);
   if (targetKind) {
@@ -334,7 +336,7 @@ function handleEnterKey(
   tree: BlockTree,
   block: Block,
   element: HTMLElement,
-  event: KeyboardEvent<HTMLElement>,
+  event: KeyEventLike,
   meta: boolean,
 ): boolean {
   if (event.key !== "Enter") return false;
@@ -563,5 +565,60 @@ export function blockKeys(editor: KeyEditor) {
     handleCaretAndNavKeys(editor, block, element, event, meta);
   };
 
-  return { onBlockKeyDown, onBlockBeforeInput, onBlockCompositionCommit };
+  const onCrossBlockKeyDown = (event: globalThis.KeyboardEvent) => {
+    if (editor.readOnly || editor.blockSelection || event.defaultPrevented) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target?.tagName ?? "") || target?.closest?.(".pop")) return;
+    const root = editor.blocksRef.current;
+    if (!root) return;
+    const ranges = selectedBlockRanges(root);
+    if (ranges.length < 2) return;
+    const tree = liveTreeOf(editor);
+    const firstBlock = tree.by_id[ranges[0].blockId];
+    const firstEditable = firstBlock ? editableWithin(root, firstBlock.id) : null;
+    if (!firstBlock || !firstEditable) return;
+
+    if (imeComposing(event)) {
+      const across = editor.replaceSelection([]);
+      if (across?.focus) editor.runReplace(across);
+      return;
+    }
+
+    const meta = event.metaKey || event.ctrlKey;
+    if (!meta && !event.altKey && delimitSelection(editor, firstBlock, firstEditable, event.key)) {
+      event.preventDefault();
+      return;
+    }
+    if (handleCrossBlockKey(editor, tree, event, meta)) return;
+    if (meta) {
+      const shortcut = event.key.toLowerCase();
+      if (shortcut === "a" && !event.shiftKey) {
+        const last = editor.rows.at(-1);
+        if (last) {
+          event.preventDefault();
+          editor.selectBlocks(editor.rows[0].block.id, last.block.id);
+        }
+        return;
+      }
+      if (shortcut === "d" || (event.shiftKey && (event.key === "ArrowUp" || event.key === "ArrowDown"))) return;
+      if (handleMetaKey(editor, tree, firstBlock, firstEditable, event)) return;
+      if (event.key === "Enter" && !event.shiftKey && !event.altKey && handleEnterKey(editor, tree, firstBlock, firstEditable, event, true)) return;
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      editor.closeMenus();
+      editor.selectBlocks(ranges[0].blockId, ranges.at(-1)!.blockId);
+      return;
+    }
+    if (!event.shiftKey && !event.altKey && (event.key === "ArrowLeft" || event.key === "ArrowUp" || event.key === "ArrowRight" || event.key === "ArrowDown")) {
+      event.preventDefault();
+      const toStart = event.key === "ArrowLeft" || event.key === "ArrowUp";
+      const edge = toStart ? ranges[0] : ranges.at(-1)!;
+      const el = editableWithin(root, edge.blockId);
+      if (el) focusRange(el, toStart ? edge.start : edge.end);
+    }
+  };
+
+  return { onBlockKeyDown, onBlockBeforeInput, onBlockCompositionCommit, onCrossBlockKeyDown };
 }

@@ -343,6 +343,7 @@ export const InlineEditor = memo(function InlineEditor({
       ref={(node: HTMLElement | null) => { ref.current = node; }}
       className="block__editable"
       contentEditable={isEditable}
+      data-want-editable={isEditable ? "true" : "false"}
       suppressContentEditableWarning
       dir="ltr"
       role="textbox"

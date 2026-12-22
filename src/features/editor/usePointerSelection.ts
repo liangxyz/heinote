@@ -13,7 +13,6 @@ import {
 import { createBlock } from "../../core/block-tree";
 import { createId } from "../../core/ids";
 import { inlinePlainText, inlineToHtml, replaceRange, sliceInlineContent } from "../../core/inline-content";
-import { imeComposing } from "../../core/keyboard";
 import type { Block, BlockTree, InlineContent } from "../../core/types";
 import type { PlatformClient } from "../../platform/client";
 import { copySingleImageBlocks, writeBlocks, type CopiedBlocks } from "./block-clipboard";
@@ -26,9 +25,13 @@ import {
   caretPointFromViewport,
   caretPointNear,
   editableWithin,
+  focusRange,
+  isEditingHostsSuspended,
+  restoreEditingHosts,
   rowNear,
   selectBetweenPoints,
   selectedBlockRanges,
+  selectionMatchesPoints,
   type DomCaretPoint,
 } from "./selection";
 
@@ -50,6 +53,8 @@ interface PointerSelectionParams {
 
 type PointerDragState = {
   start: DomCaretPoint | null;
+  end: DomCaretPoint | null;
+  resynced: boolean;
   from: string;
   crossed: boolean;
   blocks: string | null;
@@ -58,6 +63,68 @@ type PointerDragState = {
   originY: number;
 };
 
+function elementOfTarget(target: EventTarget | null): Element | null {
+  if (target instanceof Element) return target;
+  if (target instanceof Node) return target.parentElement;
+  return null;
+}
+
+const FORMAT_POPOVER_SELECTOR = '[data-pop-group="format"], .mobile-edit-bar, .bottom-sheet, .popover, .pop, .menu';
+
+function settleCrossBlockSelection(root: HTMLElement | null) {
+  if (!root || !isEditingHostsSuspended(root)) return;
+  const ranges = selectedBlockRanges(root);
+  if (ranges.length >= 2) return;
+  restoreEditingHosts(root);
+  if (ranges.length === 1) {
+    const editable = editableWithin(root, ranges[0].blockId);
+    if (editable) focusRange(editable, ranges[0].start, ranges[0].end);
+  }
+}
+
+function useSuspendedHostCleanup(
+  blocksRef: RefObject<HTMLDivElement | null>,
+  pointerDown: RefObject<boolean>,
+  pointerSelection: RefObject<PointerDragState | null>,
+  applyDragSelection: RefObject<(drag: PointerDragState, root: HTMLElement) => void>,
+) {
+  useEffect(() => {
+    const initialRoot = blocksRef.current;
+    const onDocumentPointerDown = (event: PointerEvent) => {
+      if (event.button !== 0) return;
+      const root = blocksRef.current;
+      if (!root || !isEditingHostsSuspended(root)) return;
+      const target = elementOfTarget(event.target);
+      if (target && (root.contains(target) || target.closest(FORMAT_POPOVER_SELECTOR))) return;
+      restoreEditingHosts(root);
+    };
+    const onSelectionChange = () => {
+      const root = blocksRef.current;
+      if (!root) return;
+      const drag = pointerSelection.current;
+      if (drag?.crossed && drag.start && drag.end) {
+        // WebKit/Firefox can apply native mouse-drag selection after mousemove
+        // despite preventDefault(); re-apply our exact cross-block target once
+        // per pointer update so the selection never leaks into headers or truncates.
+        if (!drag.resynced && !selectionMatchesPoints(drag.start, drag.end, root)) {
+          drag.resynced = true;
+          applyDragSelection.current(drag, root);
+        }
+        return;
+      }
+      if (pointerDown.current || !isEditingHostsSuspended(root)) return;
+      if (selectedBlockRanges(root).length < 2) restoreEditingHosts(root);
+    };
+    document.addEventListener("pointerdown", onDocumentPointerDown);
+    document.addEventListener("selectionchange", onSelectionChange);
+    return () => {
+      document.removeEventListener("pointerdown", onDocumentPointerDown);
+      document.removeEventListener("selectionchange", onSelectionChange);
+      restoreEditingHosts(initialRoot);
+    };
+  }, [applyDragSelection, blocksRef, pointerDown, pointerSelection]);
+}
+
 function useCrossBlockPointerDrag(
   blocksRef: RefObject<HTMLDivElement | null>,
   pointerDown: RefObject<boolean>,
@@ -65,6 +132,20 @@ function useCrossBlockPointerDrag(
   selectBlocks: (anchor: string, focus?: string) => void,
   updateFormat: RefObject<() => void>,
 ) {
+  const applyingRef = useRef(false);
+  const applyDragSelectionRef = useRef<(drag: PointerDragState, root: HTMLElement) => void>(() => {});
+  applyDragSelectionRef.current = (drag, root) => {
+    if (!drag.start || !drag.end || applyingRef.current) return;
+    applyingRef.current = true;
+    try {
+      selectBetweenPoints(drag.start, drag.end, root);
+    } finally {
+      applyingRef.current = false;
+    }
+  };
+
+  useSuspendedHostCleanup(blocksRef, pointerDown, pointerSelection, applyDragSelectionRef);
+
   useEffect(() => {
     let frame = 0;
     let scrollFrame = 0;
@@ -93,8 +174,10 @@ function useCrossBlockPointerDrag(
       if (!end) return;
       if (drag.inEditable && !drag.crossed && end.blockId === drag.start.blockId) return;
       drag.crossed = true;
+      drag.end = end;
+      drag.resynced = false;
       event?.preventDefault();
-      selectBetweenPoints(drag.start, end, root);
+      applyDragSelectionRef.current(drag, root);
     };
 
     const scrollAtEdge = () => {
@@ -128,10 +211,18 @@ function useCrossBlockPointerDrag(
     const finish = () => {
       if (!pointerDown.current && !pointerSelection.current) return;
       pointerDown.current = false;
+      const drag = pointerSelection.current;
       pointerSelection.current = null;
-      blocksRef.current?.classList.remove("is-selecting");
+      const root = blocksRef.current;
+      root?.classList.remove("is-selecting");
       cancelAnimationFrame(scrollFrame);
       scrollFrame = 0;
+      if (drag?.crossed && root) {
+        if (drag.start && drag.end && !selectionMatchesPoints(drag.start, drag.end, root)) {
+          applyDragSelectionRef.current(drag, root);
+        }
+        settleCrossBlockSelection(root);
+      }
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => updateFormat.current());
     };
@@ -211,20 +302,23 @@ function useSelectionClipboard(params: {
   }, [execute, setFormat]);
 
   useEffect(() => {
-    if (readOnly || blockSelection) return;
-    const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.defaultPrevented || imeComposing(event)) return;
-      if (event.key !== "Backspace" && event.key !== "Delete") return;
-      const target = event.target as HTMLElement | null;
-      if (target?.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target?.tagName ?? "") || target?.closest?.(".pop")) return;
-      const across = replaceSelection([]);
-      if (!across?.focus) return;
-      event.preventDefault();
-      runReplace(across);
+    const root = blocksRef.current;
+    if (!root || readOnly || blockSelection) return;
+    // WebKit (Safari / WKWebView) disables native Edit -> Cut/Paste menu items
+    // when a cross-block selection spans non-editable text unless beforecut /
+    // beforepaste acknowledge that the editor handles them.
+    const enableEditAction = (event: Event) => {
+      if (isEditingHostsSuspended(root) && selectedBlockRanges(root).length >= 2) {
+        event.preventDefault();
+      }
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [blockSelection, readOnly, replaceSelection, runReplace]);
+    root.addEventListener("beforecut", enableEditAction);
+    root.addEventListener("beforepaste", enableEditAction);
+    return () => {
+      root.removeEventListener("beforecut", enableEditAction);
+      root.removeEventListener("beforepaste", enableEditAction);
+    };
+  }, [blockSelection, blocksRef, readOnly]);
 
   const onCutSelection = useCallback((event: ClipboardEvent<HTMLDivElement>) => {
     if (readOnly) return;
@@ -252,10 +346,18 @@ export function usePointerSelection(params: PointerSelectionParams) {
   const pointerSelection = useRef<PointerDragState | null>(null);
 
   const beginPointerSelection = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || event.shiftKey || event.pointerType === "touch") return;
+    if (event.button !== 0 || event.pointerType === "touch") return;
     const root = blocksRef.current;
-    const target = event.target as Element | null;
+    const target = elementOfTarget(event.target);
     if (!root || !target) return;
+    if (event.shiftKey) return;
+    // Restore suspended editing hosts before browser mousedown runs so clicks,
+    // double/triple-clicks, and fresh drags land cleanly in live editables.
+    if (isEditingHostsSuspended(root)) {
+      const sel = window.getSelection();
+      if (sel && !sel.isCollapsed) sel.removeAllRanges();
+      restoreEditingHosts(root);
+    }
     if (target.closest("button, input, textarea, select, .block__gutter, .block__check, .block__toggle, .block__code-bar, .stbl, .db-frame, .mount, .block__media")) {
       return;
     }
@@ -273,6 +375,8 @@ export function usePointerSelection(params: PointerSelectionParams) {
     root.classList.add("is-selecting");
     pointerSelection.current = {
       start,
+      end: null,
+      resynced: false,
       from: start?.blockId ?? row?.dataset.blockId ?? "",
       crossed: false,
       blocks: null,
@@ -288,17 +392,17 @@ export function usePointerSelection(params: PointerSelectionParams) {
   useCrossBlockPointerDrag(blocksRef, pointerDown, pointerSelection, selectBlocks, updateFormat);
 
   const blockTextDrags = useCallback((event: DragEvent<HTMLDivElement>) => {
-    if ((event.target as Element | null)?.closest?.(".block__editable")) event.preventDefault();
+    if (elementOfTarget(event.target)?.closest(".block__editable")) event.preventDefault();
   }, []);
 
   const onBlocksMouseDown = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
-    const target = event.target as Element;
-    if (target.closest(".blocks") !== event.currentTarget) return;
+    const target = elementOfTarget(event.target);
+    if (!target || target.closest(".blocks") !== event.currentTarget) return;
     if (!event.shiftKey) {
-      // Pressing down inside an existing text selection in Chromium initiates an
-      // HTML5 text drag gesture that swallows early mousemove events; clearing a
-      // non-collapsed selection on single press lets a fresh drag select smoothly.
+      // Pressing down inside an existing text selection in Chromium/WebKit can
+      // initiate an HTML5 text drag gesture that swallows early mousemove events;
+      // clearing a non-collapsed selection on single press lets a fresh drag select smoothly.
       if (event.detail === 1 && target.closest(".block__editable")) {
         const sel = window.getSelection();
         if (sel && !sel.isCollapsed && sel.rangeCount) {
@@ -314,7 +418,10 @@ export function usePointerSelection(params: PointerSelectionParams) {
     const clicked = target.closest<HTMLElement>("[data-block-id]")?.dataset.blockId;
     if (!clicked || target.closest(".page-frame__mark, .page-frame__refs")) return;
     const caretRow = document.activeElement?.closest<HTMLElement>(".blocks [data-block-id]");
-    const from = blockSelection?.anchor ?? (caretRow && blocksRef.current?.contains(caretRow) ? caretRow.dataset.blockId : undefined);
+    const selectedFrom = blocksRef.current ? selectedBlockRanges(blocksRef.current)[0]?.blockId : undefined;
+    const from = blockSelection?.anchor
+      ?? (caretRow && blocksRef.current?.contains(caretRow) ? caretRow.dataset.blockId : undefined)
+      ?? selectedFrom;
     if (!from || (from === clicked && !blockSelection)) return;
     event.preventDefault();
     selectBlocks(from, clicked);

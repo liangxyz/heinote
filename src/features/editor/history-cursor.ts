@@ -67,7 +67,11 @@ function readFocus(): HistoryFocus | null {
   const anchor = selection?.rangeCount ? selection.anchorNode : null;
   const anchorElement = anchor instanceof Element ? anchor : anchor?.parentElement;
   const blocks = anchorElement?.closest<HTMLElement>(".blocks");
-  if (selection && blocks && active && blocks.contains(active)) {
+  const inBlocks = Boolean(blocks && (
+    (active && blocks.contains(active))
+    || (!selection?.isCollapsed && (!active || active === document.body))
+  ));
+  if (selection && blocks && inBlocks) {
     const pageId = pageIdOf(blocks);
     const editable = anchorElement?.closest<HTMLElement>(".block__editable");
     const blockId = editable?.closest<HTMLElement>("[data-block-id]")?.dataset.blockId;

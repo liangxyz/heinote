@@ -41,7 +41,7 @@ import {
 import type { Editor, PendingFocus } from "./editor-state";
 import { mentionItems, pageFromLink, type MentionItem } from "./mentions";
 import { singleLinePasteContent } from "./rich-text";
-import { caretOffset, caretRect, editableWithin, focusRange, placeCaretNear, selectionOffsets } from "./selection";
+import { caretOffset, caretRect, editableWithin, focusRange, placeCaretNear, selectedBlockRanges, selectionOffsets } from "./selection";
 import { markFreshTable, tableEntryCell } from "./SimpleTable";
 import { slashCommands, type Command } from "./SlashMenu";
 import { mediaLanding, type useMedia } from "./useMedia";
@@ -245,6 +245,7 @@ function pasteSingleLineOrBlocks(
   editor: TypingEditor,
   block: Block,
   event: ClipboardEvent<HTMLElement>,
+  element: HTMLElement,
   pastedText: string,
   pastedHtml: string,
   words: { start: number; end: number } | null,
@@ -261,14 +262,14 @@ function pasteSingleLineOrBlocks(
     if (across) { editor.runReplace(across); return; }
     const currentTree = editor.latestTree?.current ?? editor.tree;
     const currentBlock = currentTree.by_id[block.id] ?? block;
-    const caret = caretOffset(event.currentTarget);
+    const caret = caretOffset(element);
     const range = words ?? { start: caret, end: caret };
     const [head, rest] = splitInlineContent(currentBlock.content, range.start);
     const [, tail] = splitInlineContent(rest, Math.max(0, range.end - range.start));
     const nextContent = normalizeInlineContent([...head, ...inserted, ...tail]);
     const nextCaret = range.start + inlinePlainText(inserted).length;
     if (sameInlineContent(currentBlock.content, nextContent)) {
-      focusRange(event.currentTarget, nextCaret, nextCaret);
+      focusRange(element, nextCaret, nextCaret);
       return;
     }
     editor.execute(updateBlockContent(currentTree, block.id, nextContent), { id: block.id, start: nextCaret, force: true });
@@ -279,14 +280,14 @@ function pasteSingleLineOrBlocks(
     return;
   }
   event.preventDefault();
-  let base = editor.tree;
+  let base = editor.latestTree?.current ?? editor.tree;
   let cleared: BlockMutation[] = [];
   let target = block.id;
-  const caret = caretOffset(event.currentTarget);
-  let range = selectionOffsets(event.currentTarget) ?? { start: caret, end: caret };
+  const caret = caretOffset(element);
+  let range = selectionOffsets(element) ?? { start: caret, end: caret };
   const across = editor.replaceSelection();
   if (across?.focus) {
-    base = applyEditorTransaction(editor.tree, across);
+    base = applyEditorTransaction(base, across);
     cleared = across.mutations;
     target = across.focus.id;
     range = { start: across.focus.offset, end: across.focus.offset };
@@ -301,12 +302,17 @@ function pasteSingleLineOrBlocks(
   editor.execute({ mutations: [...cleared, ...transaction.mutations] });
 }
 
-function handleBlockPaste(editor: TypingEditor, block: Block, event: ClipboardEvent<HTMLElement>) {
+function handleBlockPaste(
+  editor: TypingEditor,
+  block: Block,
+  event: ClipboardEvent<HTMLElement>,
+  element: HTMLElement = event.currentTarget,
+) {
   if (block.kind === "code") {
     event.preventDefault();
     const text = event.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n");
-    const caret = caretOffset(event.currentTarget);
-    const range = selectionOffsets(event.currentTarget) ?? { start: caret, end: caret };
+    const caret = caretOffset(element);
+    const range = selectionOffsets(element) ?? { start: caret, end: caret };
     const code = inlinePlainText(block.content);
     const next = code.slice(0, range.start) + text + code.slice(range.end);
     editor.execute(updateBlockContent(editor.tree, block.id, inlineFromText(next)), { id: block.id, start: range.start + text.length, force: true });
@@ -321,17 +327,17 @@ function handleBlockPaste(editor: TypingEditor, block: Block, event: ClipboardEv
     if (blank) void editor.placeFiles(pastedFiles, { kind: "line", blockId: block.id, edge: "fill" });
     else if (block.kind === "file") void editor.placeFiles(pastedFiles, { kind: "line", blockId: block.id, edge: "after" });
     else {
-      const caret = caretOffset(event.currentTarget);
-      const range = selectionOffsets(event.currentTarget) ?? { start: caret, end: caret };
+      const caret = caretOffset(element);
+      const range = selectionOffsets(element) ?? { start: caret, end: caret };
       void editor.placeFiles(pastedFiles, { kind: "words", blockId: block.id, ...range });
     }
     return;
   }
-  const words = selectionOffsets(event.currentTarget);
+  const words = selectionOffsets(element);
   const linked = pageFromLink(pastedText, editor.pagesRef.current, window.location);
   if (linked && (!words || words.start === words.end) && !editor.replaceSelection()) {
     event.preventDefault();
-    const caret = caretOffset(event.currentTarget);
+    const caret = caretOffset(element);
     const inserted = insertMention(block.content, caret, caret, { kind: "page", page_id: linked });
     editor.execute(updateBlockContent(editor.tree, block.id, inserted.content), { id: block.id, start: inserted.caret, force: true });
     return;
@@ -342,7 +348,7 @@ function handleBlockPaste(editor: TypingEditor, block: Block, event: ClipboardEv
     editor.applyMarkToBlocks([{ blockId: block.id, start: words.start, end: words.end }], "link", url);
     return;
   }
-  pasteSingleLineOrBlocks(editor, block, event, pastedText, pastedHtml, words);
+  pasteSingleLineOrBlocks(editor, block, event, element, pastedText, pastedHtml, words);
 }
 
 function runSlashAction(editor: TypingEditor, block: Block, command: Command, stripped: InlineContent, slashFrom: number, slashAnchor: NonNullable<Editor["slash"]>["anchor"]): boolean {
@@ -516,12 +522,27 @@ export function blockTyping(editor: TypingEditor) {
     runSlashKind(editor, block, command, stripped, from, anchor);
   };
 
+  const onCrossBlockPaste = (event: ClipboardEvent<HTMLDivElement>) => {
+    if (editor.readOnly || event.defaultPrevented) return;
+    const target = event.target instanceof Element ? event.target : (event.target as Node | null)?.parentElement;
+    if ((target as HTMLElement | null)?.isContentEditable) return;
+    const root = editor.blocksRef.current;
+    if (!root) return;
+    const ranges = selectedBlockRanges(root);
+    if (ranges.length < 2) return;
+    const firstBlock = (editor.latestTree?.current ?? editor.tree).by_id[ranges[0].blockId];
+    const firstEditable = firstBlock ? editableWithin(root, firstBlock.id) : null;
+    if (!firstBlock || !firstEditable) return;
+    handleBlockPaste(editor, firstBlock, event, firstEditable);
+  };
+
   return {
     onBlockChange: (block: Block, typed: InlineContent, text: string, element: HTMLElement, composing: boolean) =>
       handleBlockChange(editor, block, typed, text, element, composing),
     chooseMention: (block: Block, item: MentionItem) => chooseBlockMention(editor, block, item),
     applyBlockShortcut: (block: Block, element: HTMLElement) => applyMarkdownBlockShortcut(editor, block, element),
     onBlockPaste: (block: Block, event: ClipboardEvent<HTMLElement>) => handleBlockPaste(editor, block, event),
+    onCrossBlockPaste,
     nextEditable,
     moveCaret,
     runCommand,

@@ -56,7 +56,7 @@ import { notShown } from "./file-store";
 import type { FormatState } from "./FormatToolbar";
 import { mentionDescriber, mentionItems, referenceIndex } from "./mentions";
 import { RemoteCarets } from "./RemoteCarets";
-import { editableWithin, focusAtEnd, type PendingTextSelection } from "./selection";
+import { editableWithin, focusAtEnd, restoreEditingHosts, type PendingTextSelection } from "./selection";
 import { slashCommands } from "./SlashMenu";
 import { useBlockDrag } from "./useBlockDrag";
 import { blockKeys } from "./useBlockKeys";
@@ -316,6 +316,7 @@ export function DocumentEditor({
     const active = document.activeElement;
     if (active instanceof HTMLElement && blocksRef.current?.contains(active)) active.blur();
     window.getSelection()?.removeAllRanges();
+    restoreEditingHosts(blocksRef.current);
     setSlash(null);
     setFormat(null);
     setBlockSelection({ anchor, focus });
@@ -369,6 +370,14 @@ export function DocumentEditor({
 
   const typing = blockTyping({ ...editor, placeFiles: media.placeFiles, pickMedia: media.pickMedia });
   const keys = blockKeys({ ...editor, ...typing, latestTree });
+  const crossBlockKeyDownRef = useRef(keys.onCrossBlockKeyDown);
+  crossBlockKeyDownRef.current = keys.onCrossBlockKeyDown;
+  useEffect(() => {
+    if (readOnly || blockSelection) return;
+    const onKeyDown = (event: globalThis.KeyboardEvent) => crossBlockKeyDownRef.current(event);
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [blockSelection, readOnly]);
   useSelectedBlockKeys({ ...editor, placeFiles: media.placeFiles });
 
   const mountOps = usePageMountOps({
@@ -495,7 +504,8 @@ export function DocumentEditor({
         event.preventDefault();
         setBlockMenu({ ids: [...selectedIds], anchor: pointRect(event.clientX, event.clientY) });
       }} onCopySelection={pointerSel.onCopySelection}
-      onCutSelection={pointerSel.onCutSelection} openMentionedPage={inlineMedia.openMentionedPage}
+      onCutSelection={pointerSel.onCutSelection}
+      onPasteSelection={typing.onCrossBlockPaste} openMentionedPage={inlineMedia.openMentionedPage}
       openMentionedPageMiddle={inlineMedia.openMentionedPageMiddle}
       handleReadOnlyQuoteClick={quotes.handleReadOnlyQuoteClick}
       linkHoverOver={cardOfferOps.linkHover.onPointerOver} linkHoverOut={cardOfferOps.linkHover.onPointerOut}

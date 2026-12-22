@@ -139,11 +139,11 @@ test("the IME-committed delimiters ·, ＊, ～ mark the selection too", async (
 
 test("a delimiter marks a selection spanning blocks", async ({ page }) => {
   await openPage(page, "selmarks-cross", "Marks Across");
-  const first = page.locator('.block__editable[contenteditable="true"]').first();
+  const blocks = page.locator(".block__editable");
+  const first = blocks.first();
   await first.click();
   await first.pressSequentially("first line of text");
   await page.keyboard.press("Enter");
-  const blocks = page.locator('.block__editable[contenteditable="true"]');
   const second = blocks.nth(1);
   await expect(second).toHaveCount(1);
   await second.pressSequentially("second line of text");

@@ -106,6 +106,7 @@ export interface DocumentBlockListProps {
   onBlocksContextMenu(event: ReactMouseEvent<HTMLDivElement>): void;
   onCopySelection(event: ClipboardEvent<HTMLDivElement>): void;
   onCutSelection(event: ClipboardEvent<HTMLDivElement>): void;
+  onPasteSelection(event: ClipboardEvent<HTMLDivElement>): void;
   openMentionedPage(event: ReactMouseEvent<HTMLDivElement>): void;
   openMentionedPageMiddle(event: ReactMouseEvent<HTMLDivElement>): void;
   handleReadOnlyQuoteClick(event: ReactMouseEvent<HTMLDivElement>): void;
@@ -176,7 +177,7 @@ export function DocumentBlockList(props: DocumentBlockListProps) {
     pageMenu, slash, slashIndex, commands, mention, mentionIndex, mentionOptions, actions,
     ownerOf, canEdit, selectPage, linksOf, nameOf, followLink, setShown, setLocked, removeMount,
     nextEditable, runCommand, chooseMention, execute, endDrag, startFrameDrag, beginBlockMove,
-    beginPointerSelection, onBlocksMouseDown, onBlocksContextMenu, onCopySelection, onCutSelection,
+    beginPointerSelection, onBlocksMouseDown, onBlocksContextMenu, onCopySelection, onCutSelection, onPasteSelection,
     openMentionedPage, openMentionedPageMiddle, handleReadOnlyQuoteClick, linkHoverOver,
     linkHoverOut, leaveFiles, blockTextDrags, marksAtBlockCaret, setBlockSelection, setDragIds,
     setPageMenu, setBacklinksFor, setSlash, setMention, setSelectedToken, setFocusedBlockId,
@@ -542,6 +543,7 @@ export function DocumentBlockList(props: DocumentBlockListProps) {
       onContextMenu={onBlocksContextMenu}
       onCopy={onCopySelection}
       onCut={onCutSelection}
+      onPaste={onPasteSelection}
       onAuxClick={openMentionedPageMiddle}
       onClick={(event) => {
         openMentionedPage(event);

@@ -219,12 +219,36 @@ test("JSON code block top bar formats in place, handles invalid JSON, and hides 
   await expect(codeBlock.getByRole("button", { name: "格式化 JSON" })).toHaveCount(0);
 });
 
+async function readDomSelection(page: Page) {
+  return page.evaluate(() => {
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount || sel.isCollapsed) {
+      return { text: "", blockCount: 0, startBlockIndex: -1, endBlockIndex: -1, clientRects: 0, includesCode: false };
+    }
+    const range = sel.getRangeAt(0);
+    const editables = [...document.querySelectorAll<HTMLElement>(".blocks .block__editable")];
+    const touched = editables
+      .map((el, index) => ({ el, index }))
+      .filter(({ el }) => {
+        try { return range.intersectsNode(el); } catch { return false; }
+      });
+    return {
+      text: sel.toString(),
+      blockCount: touched.length,
+      startBlockIndex: touched[0]?.index ?? -1,
+      endBlockIndex: touched.at(-1)?.index ?? -1,
+      clientRects: range.getClientRects().length,
+      includesCode: touched.some(({ el }) => Boolean(el.closest(".block--code"))),
+    };
+  });
+}
+
 test("multi-paragraph pasted JSON supports smooth cross-block mouse drag, link-start drag, formatting, and single-step undo", async ({ page }) => {
   await openPage(page, "jsonmulti", "JSON Multi Paragraph");
   const first = page.locator('.block--text .block__editable[contenteditable="true"]').first();
   await pastePlainText(first, SAMPLE_MULTILINE_JSON);
 
-  const blocks = page.locator('.block--text .block__editable[contenteditable="true"]');
+  const blocks = page.locator(".block--text .block__editable");
   await expect(blocks).toHaveCount(13);
 
   const toolbar = page.getByRole("toolbar", { name: "Text formatting" });
@@ -240,9 +264,17 @@ test("multi-paragraph pasted JSON supports smooth cross-block mouse drag, link-s
   await page.mouse.up();
   await expect(toolbar).toBeVisible();
   await expect(formatBtn).toBeVisible();
+  const topDownSel = await readDomSelection(page);
+  expect(topDownSel.blockCount).toBe(13);
+  expect(topDownSel.startBlockIndex).toBe(0);
+  expect(topDownSel.endBlockIndex).toBe(12);
+  expect(topDownSel.clientRects).toBeGreaterThanOrEqual(13);
+  expect(topDownSel.text).toContain('"download_url"');
+  expect(topDownSel.text.trim()).toMatch(/^\{/);
+  expect(topDownSel.text.trim()).toMatch(/\}$/);
 
   // 2. Re-dragging from inside an already-selected region (bottom-up past the
-  //    top of `{`) cleanly re-selects the full JSON without HTML5 drag lag.
+  //    top of `{`) cleanly re-selects all 13 lines without leaking into page title.
   const b0Again = (await blocks.nth(0).boundingBox())!;
   const bLastAgain = (await blocks.nth(12).boundingBox())!;
   await page.mouse.move(bLastAgain.x + 40, bLastAgain.y + bLastAgain.height / 2);
@@ -251,6 +283,38 @@ test("multi-paragraph pasted JSON supports smooth cross-block mouse drag, link-s
   await page.mouse.up();
   await expect(toolbar).toBeVisible();
   await expect(formatBtn).toBeVisible();
+  const bottomUpSel = await readDomSelection(page);
+  expect(bottomUpSel.blockCount).toBe(13);
+  expect(bottomUpSel.startBlockIndex).toBe(0);
+  expect(bottomUpSel.endBlockIndex).toBe(12);
+  expect(bottomUpSel.clientRects).toBeGreaterThanOrEqual(13);
+  expect(bottomUpSel.text).toContain('"content"');
+  expect(bottomUpSel.text.trim()).toMatch(/^\{/);
+  expect(bottomUpSel.text.trim()).toMatch(/\}$/);
+
+  // 2b. Middle-row downward drag (from `"content"` to `}`) and triple-click then re-drag.
+  const bContent = (await blocks.nth(4).boundingBox())!;
+  await page.mouse.move(bContent.x + 12, bContent.y + bContent.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(bLastAgain.x + 40, bLastAgain.y + bLastAgain.height / 2, { steps: 8 });
+  await page.mouse.up();
+  const midDownSel = await readDomSelection(page);
+  expect(midDownSel.blockCount).toBe(9);
+  expect(midDownSel.startBlockIndex).toBe(4);
+  expect(midDownSel.endBlockIndex).toBe(12);
+  expect(midDownSel.text).toContain('"version"');
+  expect(midDownSel.text).toContain("}");
+
+  // Triple-click `"content"` row, then re-drag upward to `{`.
+  await page.mouse.click(bContent.x + 24, bContent.y + bContent.height / 2, { clickCount: 3 });
+  await page.mouse.move(bContent.x + 24, bContent.y + bContent.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b0Again.x + 1, b0Again.y + b0Again.height / 2, { steps: 8 });
+  await page.mouse.up();
+  const tripleRedragSel = await readDomSelection(page);
+  expect(tripleRedragSel.blockCount).toBeGreaterThanOrEqual(4);
+  expect(tripleRedragSel.startBlockIndex).toBe(0);
+  expect(tripleRedragSel.text).toContain('"query"');
 
   // 3. Starting a drag on an autolinked `<a>` URL inside a paragraph crosses
   //    into neighboring blocks instead of trapping the user in a single line.
@@ -264,13 +328,9 @@ test("multi-paragraph pasted JSON supports smooth cross-block mouse drag, link-s
   await page.mouse.move(b0Link.x + 1, b0Link.y + b0Link.height / 2, { steps: 8 });
   await page.mouse.up();
   await expect(toolbar).toBeVisible();
-  const crossedCount = await page.evaluate(() => {
-    const sel = window.getSelection();
-    if (!sel?.rangeCount) return 0;
-    const range = sel.getRangeAt(0);
-    return [...document.querySelectorAll(".block__editable")].filter((el) => range.intersectsNode(el)).length;
-  });
-  expect(crossedCount).toBeGreaterThanOrEqual(8);
+  const linkDragSel = await readDomSelection(page);
+  expect(linkDragSel.blockCount).toBeGreaterThanOrEqual(8);
+  expect(linkDragSel.text).toContain('"title"');
 
   // 4. Drag-select the full 13 lines and click "格式化 JSON" -> single JSON code block.
   const topBox = (await blocks.nth(0).boundingBox())!;
@@ -286,19 +346,168 @@ test("multi-paragraph pasted JSON supports smooth cross-block mouse drag, link-s
   const codeBlock = page.locator(".block--code").first();
   await expect(codeBlock).toBeVisible();
   await expect(codeBlock.locator(".block__code-lang")).toContainText("JSON");
-  const codeEditable = codeBlock.locator(".block__editable");
+  const codeEditable = codeBlock.locator('.block__editable[contenteditable="true"]');
   await expect(codeEditable).toContainText('"title": "测试版本1"');
   await expect(codeEditable).toContainText('color=\\"#ff3849\\"');
   await expect(codeEditable).toContainText("https://example.invalid/app/#/orgInfo/orgAccess?userId=demo123456");
   await expect(codeEditable.locator(".hljs-attr").first()).toBeVisible();
 
-  // 5. Single undo restores all 13 original paragraphs; redo restores the JSON code block.
+  // 5. Single undo restores all 13 original paragraphs (editable again); redo restores the JSON code block.
   await page.keyboard.press(`${MOD}+z`);
   await expect(page.locator(".block--code")).toHaveCount(0);
   await expect(page.locator('.block--text .block__editable[contenteditable="true"]')).toHaveCount(13);
 
   await page.keyboard.press(`${MOD}+Shift+z`);
   await expect(page.locator(".block--code")).toHaveCount(1);
+});
+
+test("bottom-up drag over multi-paragraph JSON directly below a code block selects only the JSON paragraphs", async ({ page }) => {
+  await openPage(page, "jsonbelowcode", "JSON Below Code Block");
+  const first = page.locator('.block--text .block__editable[contenteditable="true"]').first();
+  await first.click();
+  await first.pressSequentially("```json ");
+  const codeBlock = page.locator(".block--code").first();
+  await expect(codeBlock).toBeVisible();
+  const codeEditable = codeBlock.locator(".block__editable");
+  await pastePlainText(codeEditable, '{"upper": true}');
+  await page.keyboard.press(`${MOD}+Enter`);
+
+  const firstPara = page.locator('.block--text .block__editable[contenteditable="true"]').first();
+  await expect(firstPara).toBeVisible();
+  await pastePlainText(firstPara, SAMPLE_MULTILINE_JSON);
+
+  const textBlocks = page.locator(".block--text .block__editable");
+  await expect(textBlocks).toHaveCount(13);
+
+  // Drag upward from last `}` (to the right of `}`) up to the top edge of `{`
+  // (in the gap just below the code block): must capture all 13 paragraphs
+  // without pulling the code block above into the selection.
+  const openBraceBox = (await textBlocks.nth(0).boundingBox())!;
+  const closeBraceBox = (await textBlocks.nth(12).boundingBox())!;
+  await page.mouse.move(closeBraceBox.x + 48, closeBraceBox.y + closeBraceBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(closeBraceBox.x + 48, openBraceBox.y - 3, { steps: 12 });
+  await page.mouse.up();
+
+  const sel = await readDomSelection(page);
+  expect(sel.includesCode).toBe(false);
+  expect(sel.blockCount).toBe(13);
+  expect(sel.text.trim()).toMatch(/^\{/);
+  expect(sel.text.trim()).toMatch(/\}$/);
+
+  const toolbar = page.getByRole("toolbar", { name: "Text formatting" });
+  const formatBtn = toolbar.getByRole("button", { name: "格式化 JSON" });
+  await expect(toolbar).toBeVisible();
+  await expect(formatBtn).toBeVisible();
+  await formatBtn.click();
+
+  await expect(page.locator(".block--code")).toHaveCount(2);
+  await expect(page.locator(".block--code").nth(0).locator(".block__editable")).toContainText('"upper": true');
+  await expect(page.locator(".block--code").nth(1).locator(".block__editable")).toContainText('"title": "测试版本1"');
+});
+
+test("cross-block drag selection supports bold, color, copy, cut, typing replace, paste replace, and clean click-to-edit restore", async ({ page }) => {
+  await openPage(page, "jsoncrossops", "Cross Block Operations");
+  const first = page.locator('.block--text .block__editable[contenteditable="true"]').first();
+  await pastePlainText(first, "Alpha first line\nBravo second line\nCharlie third line");
+
+  const blocks = page.locator(".block--text .block__editable");
+  await expect(blocks).toHaveCount(3);
+  const toolbar = page.getByRole("toolbar", { name: "Text formatting" });
+
+  // 1. Drag across all 3 blocks and apply Bold + Text color from toolbar; selection stays cross-block.
+  const b0 = (await blocks.nth(0).boundingBox())!;
+  const b2 = (await blocks.nth(2).boundingBox())!;
+  await page.mouse.move(b2.x + b2.width - 6, b2.y + b2.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b0.x + 1, b0.y + b0.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect(toolbar).toBeVisible();
+  const initialSel = await readDomSelection(page);
+  expect(initialSel.blockCount).toBe(3);
+
+  await toolbar.getByRole("button", { name: "Bold", exact: true }).click();
+  await expect(blocks.nth(0).locator("strong")).toContainText("Alpha");
+  await expect(blocks.nth(1).locator("strong")).toContainText("Bravo");
+  await expect(blocks.nth(2).locator("strong")).toContainText("Charlie");
+  const afterBoldSel = await readDomSelection(page);
+  expect(afterBoldSel.blockCount).toBe(3);
+
+  await toolbar.getByRole("button", { name: "Text color", exact: true }).click();
+  await page.getByRole("menuitem", { name: "红色", exact: true }).click();
+  await expect(blocks.nth(0).locator('[data-color="red"]')).toContainText("Alpha");
+  await expect(blocks.nth(2).locator('[data-color="red"]')).toContainText("Charlie");
+
+  // 2. Copy event writes full multi-block plain text while cross-block selection is held.
+  const copiedText = await page.evaluate(() => {
+    const blocksEl = document.querySelector<HTMLElement>(".blocks")!;
+    const data = new DataTransfer();
+    blocksEl.dispatchEvent(new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }));
+    return data.getData("text/plain");
+  });
+  expect(copiedText).toContain("Alpha first line");
+  expect(copiedText).toContain("Bravo second line");
+  expect(copiedText).toContain("Charlie third line");
+
+  // 3. Single click inside a block immediately restores contenteditable="true" and accepts typing.
+  const b1 = (await blocks.nth(1).boundingBox())!;
+  await page.mouse.click(b1.x + b1.width - 4, b1.y + b1.height / 2);
+  await expect(page.locator('.block--text .block__editable[contenteditable="true"]')).toHaveCount(3);
+  await page.keyboard.type("!");
+  await expect(blocks.nth(1)).toContainText("Bravo second line!");
+
+  // 4. Drag across lines 0..1 and replace by typing -> collapses to 2 blocks, restores live editing, and undoes cleanly.
+  const b0b = (await blocks.nth(0).boundingBox())!;
+  const b1b = (await blocks.nth(1).boundingBox())!;
+  await page.mouse.move(b0b.x + 2, b0b.y + b0b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b1b.x + b1b.width - 4, b1b.y + b1b.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await page.keyboard.press("X");
+  await expect(blocks).toHaveCount(2);
+  await expect(blocks.nth(0)).toContainText("X");
+  await expect(page.locator('.block--text .block__editable[contenteditable="true"]')).toHaveCount(2);
+
+  // Undo restores all 3 blocks.
+  await page.keyboard.press(`${MOD}+z`);
+  await expect(blocks).toHaveCount(3);
+
+  // 5. Cut event across lines 1..2 copies text and deletes selected span cleanly.
+  const b1c = (await blocks.nth(1).boundingBox())!;
+  const b2c = (await blocks.nth(2).boundingBox())!;
+  await page.mouse.move(b1c.x + 2, b1c.y + b1c.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b2c.x + b2c.width - 4, b2c.y + b2c.height / 2, { steps: 8 });
+  await page.mouse.up();
+  const cutText = await page.evaluate(() => {
+    const blocksEl = document.querySelector<HTMLElement>(".blocks")!;
+    const data = new DataTransfer();
+    blocksEl.dispatchEvent(new ClipboardEvent("cut", { clipboardData: data, bubbles: true, cancelable: true }));
+    return data.getData("text/plain");
+  });
+  expect(cutText).toContain("Bravo second line");
+  expect(cutText).toContain("Charlie third line");
+  await expect(blocks).toHaveCount(2);
+  await expect(page.locator('.block--text .block__editable[contenteditable="true"]')).toHaveCount(2);
+
+  // 6. Undo restores 3 blocks, then drag across lines 1..2 and paste over cross-block selection replaces cleanly.
+  await page.keyboard.press(`${MOD}+z`);
+  await expect(blocks).toHaveCount(3);
+  const b1d = (await blocks.nth(1).boundingBox())!;
+  const b2d = (await blocks.nth(2).boundingBox())!;
+  await page.mouse.move(b2d.x + b2d.width - 4, b2d.y + b2d.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b1d.x + 2, b1d.y + b1d.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await page.evaluate(() => {
+    const blocksEl = document.querySelector<HTMLElement>(".blocks")!;
+    const data = new DataTransfer();
+    data.setData("text/plain", "Pasted replacement");
+    blocksEl.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await expect(blocks).toHaveCount(2);
+  await expect(blocks.nth(1)).toContainText("Pasted replacement");
+  await expect(page.locator('.block--text .block__editable[contenteditable="true"]')).toHaveCount(2);
 });
 
 test("multi-paragraph partial JSON selection preserves prefix and suffix text and undoes cleanly", async ({ page }) => {
