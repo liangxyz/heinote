@@ -15,6 +15,16 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.142",
+    "date": "2026-12-22",
+    "items": [
+      {
+        "category": "fix",
+        "text": "根治 macOS 桌面端（WKWebView）与 Safari（WebKit）跨段落鼠标拖选只能停留在单行的问题（#26）：在跨段落文字拖选与保持期间临时暂停各段落独立 `contenteditable` 编辑宿主边界，使 WebKit 与 Chromium 下向上/向下连续拖选、全文高亮、`Selection.toString()`、复制/剪切/删除/打字替换与一键「格式化 JSON」均完整顺滑；同时修复 `Text` 节点触发文本拖拽未被拦截的缺陷。"
+      }
+    ]
+  },
+  {
     "version": "0.1.141",
     "date": "2026-12-22",
     "items": [
