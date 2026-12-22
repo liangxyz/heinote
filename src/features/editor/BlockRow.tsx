@@ -1,4 +1,4 @@
-import { Check, ChevronRight, Code2, Copy, GripVertical, MessageSquareText, Plus } from "lucide-react";
+import { Braces, Check, ChevronRight, Code2, Copy, GripVertical, MessageSquareText, Plus } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -152,6 +152,7 @@ export interface BlockActions extends MediaActions, TableActions, EmbedActions {
   /** Hover enter/leave on a block's right-margin chat-quote badge. */
   hoverQuoteBadge?(block: Block | null): void;
   setLanguage(block: Block, language: string): void;
+  formatCodeJson(block: Block): void;
   copyCode(block: Block): void;
   editEquation(block: Block, anchor: AnchorRect): void;
   pickIcon(block: Block, anchor: AnchorRect): void;
@@ -296,6 +297,7 @@ function CodeBlock({
   };
 
   const showToggleButton = isDiagram && !(readOnly && sourceEmpty);
+  const showFormatJsonButton = langId === "json" && !readOnly;
 
   return (
     <div
@@ -330,6 +332,20 @@ function CodeBlock({
             >
               <Code2 size={13} aria-hidden="true" />
               <span>源码</span>
+            </button>
+          ) : null}
+          {showFormatJsonButton ? (
+            <button
+              type="button"
+              className="block__code-source-toggle block__code-format"
+              disabled={sourceEmpty}
+              aria-label="格式化 JSON"
+              title={sourceEmpty ? "输入 JSON 后可格式化" : "格式化 JSON 并还原转义中文"}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => actions.formatCodeJson(block)}
+            >
+              <Braces size={13} aria-hidden="true" />
+              <span>格式化</span>
             </button>
           ) : null}
           <button

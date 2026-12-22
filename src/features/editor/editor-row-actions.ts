@@ -4,7 +4,8 @@ import { copyText } from "../../core/clipboard";
 import { normalizeEmbed } from "../../core/embeds";
 import { normalizeStoredFile } from "../../core/files";
 import { createId } from "../../core/ids";
-import { inlinePlainText, soleLink } from "../../core/inline-content";
+import { inlineFromText, inlinePlainText, soleLink } from "../../core/inline-content";
+import { tryFormatJson } from "../../core/json-format";
 import type { TableWrite } from "../../core/simple-table";
 import type { Block, BlockTree, InlineContent, NotePage, StoredFile } from "../../core/types";
 import { rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
@@ -144,6 +145,21 @@ export function buildRowHandlers(ctx: RowHandlersContext): Omit<BlockActions, "d
     setLanguage: (block, language) => {
       rememberCodeLanguage(language);
       ctx.execute(updateBlockFields(ctx.tree, block.id, { language }));
+    },
+    formatCodeJson: (block) => {
+      if (ctx.readOnly) return;
+      const source = inlinePlainText(block.content);
+      const formatted = tryFormatJson(source);
+      if (formatted === null) {
+        ctx.toast("当前内容不是合法 JSON", "error");
+        return;
+      }
+      if (formatted === source) {
+        ctx.toast("JSON 已是标准格式", "success");
+        return;
+      }
+      ctx.execute(updateBlockContent(ctx.tree, block.id, inlineFromText(formatted)));
+      ctx.toast("已格式化 JSON", "success");
     },
     copyCode: (block) => {
       void copyText(inlinePlainText(block.content))

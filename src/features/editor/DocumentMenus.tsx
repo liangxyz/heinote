@@ -148,6 +148,7 @@ export interface DocumentMenusProps {
   execute(change: EditorTransaction | null, focus?: PendingFocus, options?: { cut?: readonly string[]; fold?: boolean }): void;
   executeOnBlocks(transaction: EditorTransaction | null, options?: { cut?: readonly string[] }): void;
   applyMark(mark: ToggleableMark | "link" | "color", value: boolean | string | undefined): void;
+  formatJson(): void;
   linkAt(token: HTMLElement): { block: Block; offset: number } | null;
   linksOf(id: string): BlockReference[];
   nameOf(id: string): string;
@@ -322,7 +323,7 @@ export function DocumentMenus(props: DocumentMenusProps) {
     setSubOverlayOpen, ownerOf, updatePage, createPage, deleteSelected, duplicateSelected,
     databaseReady, convertToDatabase, openMoveTo, moveTargets, moveToPage, makeBlock, copyPageLink,
     openChat, onQuoteInChat, openChatFromQuote, copyPicture, downloadPicture,
-    pickPictureReplacement, pickFile, writeTable, execute, executeOnBlocks, applyMark, linkAt,
+    pickPictureReplacement, pickFile, writeTable, execute, executeOnBlocks, applyMark, formatJson, linkAt,
     linksOf, nameOf, openParagraph, followLink,
   } = props;
 
@@ -557,6 +558,7 @@ export function DocumentMenus(props: DocumentMenusProps) {
             if (onQuoteInChat) onQuoteInChat({ blockId: format.blockId, preview });
             else openChat({ pageId: page.id, quoteBlockId: format.blockId, quotePreview: preview });
           } : undefined}
+          onFormatJson={format.canFormatJson ? formatJson : undefined}
           onClose={() => setFormat(null)}
           onReturn={() => selectRanges(blocksRef.current, format.ranges)}
         />

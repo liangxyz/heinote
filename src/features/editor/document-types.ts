@@ -70,7 +70,7 @@ export function soleLinkOffset(content: InlineContent): number {
 export const ROW_ACTIONS: Record<Exclude<keyof BlockActions, "describeMention" | "showFile" | "writeTable">, true> = {
   add: true, dragOver: true, drop: true, toggleCheck: true, openBacklinks: true,
   toggleLink: true, openLinkMenu: true, rowDragStart: true, rowDragEnd: true, openBlockMenu: true,
-  openLinkedPage: true, openQuoteBadge: true, hoverQuoteBadge: true, setLanguage: true, copyCode: true, editEquation: true, change: true, keyDown: true, beforeInput: true, compositionCommit: true, paste: true, pickIcon: true,
+  openLinkedPage: true, openQuoteBadge: true, hoverQuoteBadge: true, setLanguage: true, formatCodeJson: true, copyCode: true, editEquation: true, change: true, keyDown: true, beforeInput: true, compositionCommit: true, paste: true, pickIcon: true,
   pickFile: true, downloadFile: true, previewFile: true, fileStreamUrl: true, deleteFileBlock: true, resizeCard: true,
   retryUpload: true, cancelUpload: true, leaveTable: true, selectTable: true, readEmbed: true,
 };

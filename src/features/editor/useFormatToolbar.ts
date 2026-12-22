@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
-import { applyMarkToRange, inlinePlainText, rangeColor, rangeHasMark, rangeLink, type ToggleableMark } from "../../core/inline-content";
+import { createId } from "../../core/ids";
+import { applyMarkToRange, inlinePlainText, rangeColor, rangeHasMark, rangeLink, sliceInlineContent, type ToggleableMark } from "../../core/inline-content";
+import { isFormattableJson } from "../../core/json-format";
 import type { BlockMutation, BlockTree } from "../../core/types";
 import { updateBlockContent, type EditorTransaction } from "./editor-commands";
+import type { PendingFocus } from "./editor-state";
 import type { FormatState } from "./FormatToolbar";
+import { formatSelectionAsJsonCode } from "./json-commands";
 import { selectedBlockRanges, selectionRect, type BlockTextRange, type PendingTextSelection } from "./selection";
 import { MARKS } from "./marks";
 
@@ -16,7 +20,7 @@ interface FormatContext {
   pendingTextSelection: RefObject<PendingTextSelection | null>;
   format: FormatState | null;
   setFormat: Dispatch<SetStateAction<FormatState | null>>;
-  execute(change: EditorTransaction | null): void;
+  execute(change: EditorTransaction | null, focus?: PendingFocus): void;
 }
 
 /** Notion's toolbar over selected text: where it stands and what the text
@@ -71,6 +75,15 @@ export function useFormatToolbar({ readOnly, tree, blocksRef, pointerDown, pendi
           return;
         }
         const sharedLink = rangeLink(block.content, nonEmpty[0].start, nonEmpty[0].end);
+        const singleRange = nonEmpty.length === 1 ? nonEmpty[0] : null;
+        const selectedRuns = singleRange ? sliceInlineContent(block.content, singleRange.start, singleRange.end) : null;
+        const selectedText = selectedRuns ? inlinePlainText(selectedRuns) : undefined;
+        const canFormatJson = Boolean(
+          selectedRuns
+          && selectedText
+          && !selectedRuns.some((run) => Boolean(run.mention))
+          && isFormattableJson(selectedText),
+        );
         setFormat({
           anchor: {
             top: rect.top, left: rect.left, bottom: rect.bottom,
@@ -90,7 +103,8 @@ export function useFormatToolbar({ readOnly, tree, blocksRef, pointerDown, pendi
             const shared = rangeColor(block.content, nonEmpty[0].start, nonEmpty[0].end);
             return nonEmpty.every((range) => rangeColor(currentTree.by_id[range.blockId].content, range.start, range.end) === shared) ? shared : undefined;
           })(),
-          text: nonEmpty.length === 1 ? inlinePlainText(block.content).slice(nonEmpty[0].start, nonEmpty[0].end) : undefined,
+          text: selectedText,
+          canFormatJson,
         });
       }
     };
@@ -135,5 +149,25 @@ export function useFormatToolbar({ readOnly, tree, blocksRef, pointerDown, pendi
     setFormat((current) => current && { ...current, linkRequested: true });
   }, [setFormat]);
 
-  return { updateFormat, applyMark, applyMarkToBlocks, openLink };
+  /** Formats a valid JSON selection into a syntax-highlighted JSON code block. */
+  const formatJson = useCallback(() => {
+    if (!format || format.ranges.length !== 1) return;
+    const range = format.ranges[0];
+    const transaction = formatSelectionAsJsonCode(
+      treeRef.current,
+      range.blockId,
+      range.start,
+      range.end,
+      () => createId("block"),
+    );
+    if (!transaction) return;
+    setFormat(null);
+    window.getSelection()?.removeAllRanges();
+    execute(
+      transaction,
+      transaction.focus ? { id: transaction.focus.id, start: transaction.focus.offset, force: true } : undefined,
+    );
+  }, [execute, format, setFormat]);
+
+  return { updateFormat, applyMark, applyMarkToBlocks, openLink, formatJson };
 }

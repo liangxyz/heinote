@@ -62,6 +62,7 @@ const FUNCTIONAL_SPECS = [
   "mermaid-browser.test.ts",
   "plantuml-browser.test.ts",
   "selection-marks-browser.test.ts",
+  "json-format-browser.test.ts",
   "paste-styles-browser.test.ts",
   "block-format-shortcuts-browser.test.ts",
   "save-shortcut-browser.test.ts",

@@ -1590,11 +1590,16 @@ pre.block__editable {
   transition: background var(--t-tap) var(--e-out), color var(--t-tap) var(--e-out);
 }
 
-.block__code-source-toggle:hover,
-.block__code-source-toggle:focus-visible,
+.block__code-source-toggle:hover:not(:disabled),
+.block__code-source-toggle:focus-visible:not(:disabled),
 .block__code-source-toggle.is-active {
   background: var(--fill-hover);
   color: var(--ink);
+}
+
+.block__code-source-toggle:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .block__code-bar .icon-btn {
@@ -1903,6 +1908,11 @@ pre.block__editable {
 
 .format-bar__turn:hover {
   background: var(--fill-hover);
+}
+
+.format-bar__json {
+  font-size: 13px;
+  padding: 0 7px;
 }
 
 .format-bar__selection {

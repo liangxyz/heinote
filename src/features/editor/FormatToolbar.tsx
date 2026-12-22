@@ -1,4 +1,4 @@
-import { Baseline, Link2, MessageSquareQuote, Sigma } from "lucide-react";
+import { Baseline, Braces, Link2, MessageSquareQuote, Sigma } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Popover } from "../../components/Popover";
 import { imeComposing } from "../../core/keyboard";
@@ -23,6 +23,8 @@ export interface FormatState {
   color?: ContentColor;
   /** The selected words, when they are in one paragraph. */
   text?: string;
+  /** True when the single-paragraph selection parses as a JSON object/array. */
+  canFormatJson?: boolean;
   /** ⌘K: the toolbar comes with its Link box open. */
   linkRequested?: boolean;
 }
@@ -98,6 +100,7 @@ export function FormatToolbar({
   onLinkPage,
   onCreateEquation,
   onQuoteInChat,
+  onFormatJson,
   onClose,
   onReturn,
 }: {
@@ -111,6 +114,7 @@ export function FormatToolbar({
   onLinkPage?(item: MentionItem): void;
   onCreateEquation?(): void;
   onQuoteInChat?(): void;
+  onFormatJson?(): void;
   onClose(): void;
   /** Puts the caret back on the words the toolbar was opened for — after
    *  a dialog (Link, Link to page), which took focus, is left with Escape. */
@@ -270,6 +274,21 @@ export function FormatToolbar({
                 onClick={onQuoteInChat}
               >
                 <MessageSquareQuote size={15} aria-hidden="true" />
+              </button>
+            </div>
+          ) : null}
+          {state.ranges.length === 1 && state.canFormatJson && onFormatJson ? (
+            <div className="format-bar__group">
+              <button
+                type="button"
+                className="format-bar__turn format-bar__json"
+                aria-label="格式化 JSON"
+                title="格式化并转为 JSON 代码块"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={onFormatJson}
+              >
+                <Braces size={14} aria-hidden="true" />
+                <span>格式化 JSON</span>
               </button>
             </div>
           ) : null}

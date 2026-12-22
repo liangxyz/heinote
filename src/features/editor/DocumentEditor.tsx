@@ -262,7 +262,7 @@ export function DocumentEditor({
     commitPageOps, commitWrites, undo, redo, canUndo, canRedo, closeMenus, setBlockSelection,
   });
 
-  const { updateFormat, applyMark, applyMarkToBlocks, openLink } = useFormatToolbar({
+  const { updateFormat, applyMark, applyMarkToBlocks, openLink, formatJson } = useFormatToolbar({
     readOnly, tree, blocksRef, pointerDown, pendingTextSelection, format, setFormat, execute,
   });
 
@@ -530,7 +530,7 @@ export function DocumentEditor({
         copyPicture={inlineMedia.copyPicture} downloadPicture={inlineMedia.downloadPicture}
         pickPictureReplacement={media.pickPictureReplacement} pickFile={media.pickFile}
         writeTable={mountOps.writeTable} execute={execute} executeOnBlocks={executeOnBlocks}
-        applyMark={applyMark} linkAt={inlineMedia.linkAt} linksOf={mountOps.linksOf} nameOf={mountOps.nameOf}
+        applyMark={applyMark} formatJson={formatJson} linkAt={inlineMedia.linkAt} linksOf={mountOps.linksOf} nameOf={mountOps.nameOf}
         mountsOf={mountOps.mountsOf} rehomeBlock={mountOps.rehomeBlock} openParagraph={mountOps.openParagraph}
         followLink={mountOps.followLink} setShown={mountOps.setShown} removeMount={mountOps.removeMount}
         uploadCover={uploadCover} uploadIcon={uploadIcon} toast={toast}
