@@ -25,6 +25,7 @@ import { pointRect, rectOf } from "../../hooks/useAnchoredPosition";
 import { newDatabaseConfig } from "../database/database-model";
 import { markFresh } from "../database/fresh";
 import { markdownShortcut } from "./adapters";
+import { writeEditableHtml } from "./editable-dom";
 import { readBlocks } from "./block-clipboard";
 import { lastCodeLanguage, rememberCodeLanguage } from "./code-highlight";
 import {
@@ -231,7 +232,7 @@ function applyMarkdownBlockShortcut(editor: TypingEditor, block: Block, element:
   editor.execute(updateBlockContent(editor.tree, block.id, replaceRange(block.content, text.length, text.length, " ")));
   editor.annotateHistory("insert");
   editor.checkpointHistory(caretAt(editor.page.id, block.id, text.length + 1));
-  element.innerHTML = "";
+  writeEditableHtml(element, "", { force: true });
   if (inserted) {
     editor.execute({ mutations: [...converted.mutations, ...inserted.mutations], focus: inserted.focus });
   } else {

@@ -62,6 +62,7 @@ const FUNCTIONAL_SPECS = [
   "mermaid-browser.test.ts",
   "plantuml-browser.test.ts",
   "selection-marks-browser.test.ts",
+  "code-block-scroll-browser.test.ts",
   "json-format-browser.test.ts",
   "paste-styles-browser.test.ts",
   "block-format-shortcuts-browser.test.ts",
@@ -84,7 +85,13 @@ export default defineConfig({
   fullyParallel: false,
   workers: process.env.PW_WORKERS ? Number(process.env.PW_WORKERS) : (process.env.CI ? 2 : 4),
   timeout: 45000,
-  use: { headless: true, viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2, trace: "retain-on-failure" },
+  use: {
+    browserName: (process.env.PW_BROWSER as "chromium" | "webkit" | "firefox" | undefined) ?? "chromium",
+    headless: true,
+    viewport: { width: 1280, height: 900 },
+    deviceScaleFactor: 2,
+    trace: "retain-on-failure",
+  },
   projects: [
     { name: "functional", testMatch: FUNCTIONAL_SPECS },
     { name: "perf", testMatch: PERF_SPECS },

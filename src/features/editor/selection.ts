@@ -441,7 +441,7 @@ function positionAt(element: HTMLElement, offset: number): { node: Node; offset:
 export function focusRange(element: HTMLElement, start: number, end = start): void {
   const blocksRoot = blocksRootOf(element);
   if (isEditingHostsSuspended(blocksRoot)) restoreEditingHosts(blocksRoot);
-  element.focus({ preventScroll: true });
+  if (document.activeElement !== element) element.focus({ preventScroll: true });
   const selection = window.getSelection();
   if (!selection) return;
   const from = positionAt(element, start);
@@ -543,6 +543,96 @@ export function caretRect(element: HTMLElement): DOMRect | null {
   const rect = range.getBoundingClientRect();
   if (rect.width || rect.height || rect.top) return rect;
   return collapsedRect(element, caretOffset(element));
+}
+
+const CARET_SCROLL_MARGIN = 16;
+
+function isScrollableOverflow(value: string): boolean {
+  return value === "auto" || value === "scroll" || value === "overlay";
+}
+
+/** Accurate viewport rect of the live caret inside `element` without falling
+ *  back to the whole element's box (which for tall blocks such as long code
+ *  blocks would point at the block's top far above the caret). */
+export function caretViewportRect(element: HTMLElement): DOMRect | null {
+  if (typeof window === "undefined" || typeof document === "undefined") return null;
+  const selection = window.getSelection();
+  if (!selection?.rangeCount || !element.contains(selection.focusNode)) return null;
+  const range = selection.getRangeAt(0).cloneRange();
+  range.collapse(false);
+  const direct = range.getClientRects()[0] ?? range.getBoundingClientRect();
+  if (direct.height > 0) return direct;
+
+  // In Chromium, a collapsed range on a blank line (`\n\n`) or right before a
+  // trailing `<br>` reports an empty rect. Measure the character at the caret
+  // or the following sibling element so blank-line carets still resolve cleanly.
+  const { startContainer, startOffset } = range;
+  if (startContainer.nodeType === Node.TEXT_NODE) {
+    const length = startContainer.textContent?.length ?? 0;
+    if (startOffset < length) {
+      const next = document.createRange();
+      next.setStart(startContainer, startOffset);
+      next.setEnd(startContainer, startOffset + 1);
+      const nextRect = next.getClientRects()[0] ?? next.getBoundingClientRect();
+      if (nextRect.height > 0) return nextRect;
+    }
+    if (startOffset === length && startContainer.nextSibling instanceof Element) {
+      const siblingRect = startContainer.nextSibling.getClientRects()[0]
+        ?? startContainer.nextSibling.getBoundingClientRect();
+      if (siblingRect.height > 0) return siblingRect;
+    }
+    if (startOffset > 0) {
+      const prev = document.createRange();
+      prev.setStart(startContainer, startOffset - 1);
+      prev.setEnd(startContainer, startOffset);
+      const prevRect = prev.getClientRects()[0] ?? prev.getBoundingClientRect();
+      if (prevRect.height > 0) return prevRect;
+    }
+  } else if (startContainer instanceof Element) {
+    const child = startContainer.childNodes[startOffset] ?? startContainer.childNodes[startOffset - 1];
+    if (child instanceof Element) {
+      const childRect = child.getClientRects()[0] ?? child.getBoundingClientRect();
+      if (childRect.height > 0) return childRect;
+    }
+  }
+  return null;
+}
+
+/** Scrolls only as much as needed to keep the caret inside `element` visible
+ *  within its scrollable ancestor(s). Unlike `element.scrollIntoView`, this
+ *  never jumps a tall block back to its top when the caret is already visible. */
+export function scrollCaretIntoView(element: HTMLElement): boolean {
+  const rect = caretViewportRect(element);
+  if (!rect) return false;
+  for (let current = element.parentElement; current && current !== document.body && current !== document.documentElement; current = current.parentElement) {
+    const style = window.getComputedStyle(current);
+    if (isScrollableOverflow(style.overflowY) && current.scrollHeight > current.clientHeight + 1) {
+      const box = current.getBoundingClientRect();
+      const topLimit = box.top + CARET_SCROLL_MARGIN;
+      const bottomLimit = box.bottom - CARET_SCROLL_MARGIN;
+      if (rect.top < topLimit) {
+        current.scrollTop = Math.max(0, current.scrollTop - (topLimit - rect.top));
+      } else if (rect.bottom > bottomLimit) {
+        current.scrollTop += rect.bottom - bottomLimit;
+      }
+      break;
+    }
+  }
+  for (let current: HTMLElement | null = element; current && current !== document.body && current !== document.documentElement; current = current.parentElement) {
+    const style = window.getComputedStyle(current);
+    if (isScrollableOverflow(style.overflowX) && current.scrollWidth > current.clientWidth + 1) {
+      const box = current.getBoundingClientRect();
+      const leftLimit = box.left + CARET_SCROLL_MARGIN;
+      const rightLimit = box.right - CARET_SCROLL_MARGIN;
+      if (rect.left < leftLimit) {
+        current.scrollLeft = Math.max(0, current.scrollLeft - (leftLimit - rect.left));
+      } else if (rect.right > rightLimit) {
+        current.scrollLeft += rect.right - rightLimit;
+      }
+      break;
+    }
+  }
+  return true;
 }
 
 const LINE_TOLERANCE = 4;

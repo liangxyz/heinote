@@ -8,6 +8,7 @@ import { inlinePlainText, type DescribeMention } from "../../core/inline-content
 import type { TypingResume } from "../../core/inline-markdown";
 import { consumeFresh } from "../database/fresh";
 import { editableHtml } from "./block-html";
+import { writeEditableHtml } from "./editable-dom";
 import { repaintMentions } from "./mentions";
 import type { BlockTree, NotePage } from "../../core/types";
 import type { PlatformClient } from "../../platform/client";
@@ -24,7 +25,7 @@ import {
   scrollToLandingTarget,
   takeLanding,
 } from "./landing";
-import { editableWithin, focusAtEnd, focusRange, rowsWithin, selectRanges, selectionPoints, type PendingTextSelection } from "./selection";
+import { editableWithin, focusAtEnd, focusRange, rowsWithin, scrollCaretIntoView, selectRanges, selectionPoints, type PendingTextSelection } from "./selection";
 import type { SelectedToken, StandaloneEditorOptions, SubtreeEditorOptions } from "./document-types";
 
 interface EditorPersistenceParams {
@@ -309,7 +310,7 @@ export function useDocumentFocusSync(params: {
       for (const blockId of textSelection.forceIds) {
         const element = editableWithin(blocksRef.current, blockId);
         const block = tree.by_id[blockId];
-        if (element && block) element.innerHTML = editableHtml(block, describeMention);
+        if (element && block) writeEditableHtml(element, editableHtml(block, describeMention));
       }
       selectRanges(blocksRef.current, textSelection.ranges);
       return;
@@ -325,8 +326,9 @@ export function useDocumentFocusSync(params: {
     }
     pendingFocus.current = null;
     const forced = tree.by_id[focus.id];
-    if (focus.force && forced) element.innerHTML = editableHtml(forced, describeMention);
+    if (focus.force && forced) writeEditableHtml(element, editableHtml(forced, describeMention));
     focusRange(element, focus.start, focus.end ?? focus.start);
+    scrollCaretIntoView(element);
   }, [blocksEditable, blocksRef, describeMention, hasMoreItems, mobileBrowseEnabled, page.id, pendingFocus, pendingTextSelection, showAll, tree, visibleCount]);
 
   useLayoutEffect(() => {

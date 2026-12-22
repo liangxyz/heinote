@@ -19,6 +19,7 @@ import { collaborationFieldTick, consumePendingCaretOps, hasPendingRawPageWrites
 import { preserveTextDraft, refreshTextBinding, renderedText, withTextBasis, type BoundText } from "../../collaboration/binding";
 import { transformTextOffset } from "../../collaboration/ot/text";
 import { editableHtml } from "./block-html";
+import { invalidateEditableHtml, writeEditableHtml } from "./editable-dom";
 import { blockDefinition } from "./block-registry";
 import { highlighterReady, whenHighlighterReady } from "./code-highlight";
 import { BLOCK_EDITABLE_TAGS, hasCleanEditableDom, inlineFromNodes, keptOffset } from "./rich-text";
@@ -205,7 +206,7 @@ export const InlineEditor = memo(function InlineEditor({
       if (!code && !hasCleanEditableDom(element, BLOCK_EDITABLE_TAGS, { mentions: true })) {
         const selection = selectionOffsets(element);
         const html = editableHtml({ ...block, content }, describe);
-        element.innerHTML = html;
+        writeEditableHtml(element, html, { force: true });
         drawn.current = html;
         if (selection) focusRange(element, selection.start, selection.end);
       }
@@ -257,9 +258,9 @@ export const InlineEditor = memo(function InlineEditor({
         const html = editableHtml({ ...block, content }, describe);
         element.toggleAttribute("data-blank", !inlinePlainText(content));
         if (!clean || !prev || prev.element !== element) {
-          if (!clean || html || element.innerHTML) element.innerHTML = html;
+          if (!clean || html || element.innerHTML) writeEditableHtml(element, html, { force: !clean });
         } else if (drawn.current !== html) {
-          element.innerHTML = html;
+          writeEditableHtml(element, html);
         }
         drawn.current = html;
         drawnMeta.current = { element, content, kind: block.kind, language: block.language, coloured, describe };
@@ -278,7 +279,7 @@ export const InlineEditor = memo(function InlineEditor({
       if (!agree) {
         const selection = selectionOffsets(element);
         const caretOps = collaboration ? consumePendingCaretOps(collaboration.pageId, collaboration.key) : [];
-        element.innerHTML = html;
+        writeEditableHtml(element, html, { force: !clean });
         drawn.current = html;
         drawnMeta.current = { element, content, kind: block.kind, language: block.language, coloured, describe };
         if (selection) {
@@ -354,6 +355,7 @@ export const InlineEditor = memo(function InlineEditor({
       data-collaboration-page={collaboration?.pageId}
       data-collaboration-field={collaboration?.key}
       onInput={(event: FormEvent<HTMLElement>) => {
+        invalidateEditableHtml(event.currentTarget);
         event.currentTarget.toggleAttribute("data-blank", !event.currentTarget.textContent);
         if (composing.current) {
           compositionDraft.current = { bound: bound.current, content: readDom(event.currentTarget), address: collaboration };
@@ -369,6 +371,7 @@ export const InlineEditor = memo(function InlineEditor({
       }}
       onPaste={(event: ClipboardEvent<HTMLElement>) => { if (!composing.current && !run(() => onPaste(event))) event.preventDefault(); }}
       onCompositionStart={(event: CompositionEvent<HTMLElement>) => {
+        invalidateEditableHtml(event.currentTarget);
         if (compositionTimer.current !== null) {
           finishComposition(event.currentTarget, false);
         }

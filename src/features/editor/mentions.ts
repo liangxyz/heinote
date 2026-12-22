@@ -3,6 +3,7 @@ import { dateLabel, isoDate, mentionFromAttributes, type DescribeMention } from 
 import { isImageType, normalizeStoredFile } from "../../core/files";
 import { inTrash, isPurging, isShelved } from "../../core/page-tree";
 import type { BlockTree, NotePage } from "../../core/types";
+import { invalidateEditableHtml } from "./editable-dom";
 
 /* Mentions — `@` and `[[` — as Notion has them: a page named among the words
    by its title as it is NOW (renaming the page renames every mention of it),
@@ -250,6 +251,7 @@ export function repaintMentions(root: HTMLElement, describe: DescribeMention): v
     setData(token, "iconFile", view.iconFile ? JSON.stringify(view.iconFile) : undefined);
     setData(token, "glyph", view.glyph);
     setData(token, "state", view.state);
+    invalidateEditableHtml(token.closest<HTMLElement>(".block__editable"));
   }
 }
 
