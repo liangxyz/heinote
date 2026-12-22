@@ -28,7 +28,7 @@ import { extractOutline } from "../../core/outline";
 import { supportsPageChat } from "../../core/page-chat";
 import type { NotePage } from "../../core/types";
 import { isPageFullWidth } from "../../core/workspace-state";
-import type { AnchorRect } from "../../hooks/useAnchoredPosition";
+import { pointRect, type AnchorRect } from "../../hooks/useAnchoredPosition";
 import { useCopyPageLink } from "../../hooks/useCopyPageLink";
 import { useFold } from "../../hooks/useFold";
 import { KnowledgeBaseHome } from "../knowledge/KnowledgeBaseHome";
@@ -485,7 +485,16 @@ export function DocumentEditor({
       runCommand={typing.runCommand} chooseMention={typing.chooseMention} execute={execute}
       endDrag={drag.endDrag} startFrameDrag={drag.startFrameDrag} beginBlockMove={drag.beginBlockMove}
       beginPointerSelection={pointerSel.beginPointerSelection} onBlocksMouseDown={pointerSel.onBlocksMouseDown}
-      onBlocksContextMenu={inlineMedia.onBlocksContextMenu} onCopySelection={pointerSel.onCopySelection}
+      onBlocksContextMenu={(event) => {
+        inlineMedia.onBlocksContextMenu(event);
+        if (event.defaultPrevented || readOnly || !selectedIds.length) return;
+        const target = event.target as Element | null;
+        const row = target?.closest<HTMLElement>("[data-block-id]");
+        const blockId = row?.dataset.blockId;
+        if (!row || !blockId || row.closest(".blocks") !== event.currentTarget || !selectedSet.has(blockId)) return;
+        event.preventDefault();
+        setBlockMenu({ ids: [...selectedIds], anchor: pointRect(event.clientX, event.clientY) });
+      }} onCopySelection={pointerSel.onCopySelection}
       onCutSelection={pointerSel.onCutSelection} openMentionedPage={inlineMedia.openMentionedPage}
       openMentionedPageMiddle={inlineMedia.openMentionedPageMiddle}
       handleReadOnlyQuoteClick={quotes.handleReadOnlyQuoteClick}

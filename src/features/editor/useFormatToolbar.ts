@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { createId } from "../../core/ids";
 import { applyMarkToRange, inlinePlainText, rangeColor, rangeHasMark, rangeLink, sliceInlineContent, type ToggleableMark } from "../../core/inline-content";
-import { isFormattableJson } from "../../core/json-format";
 import type { BlockMutation, BlockTree } from "../../core/types";
 import { updateBlockContent, type EditorTransaction } from "./editor-commands";
 import type { PendingFocus } from "./editor-state";
 import type { FormatState } from "./FormatToolbar";
-import { formatSelectionAsJsonCode } from "./json-commands";
+import { canFormatSelectionAsJson, formatSelectionRangesAsJsonCode } from "./json-commands";
 import { selectedBlockRanges, selectionRect, type BlockTextRange, type PendingTextSelection } from "./selection";
 import { MARKS } from "./marks";
 
@@ -78,12 +77,7 @@ export function useFormatToolbar({ readOnly, tree, blocksRef, pointerDown, pendi
         const singleRange = nonEmpty.length === 1 ? nonEmpty[0] : null;
         const selectedRuns = singleRange ? sliceInlineContent(block.content, singleRange.start, singleRange.end) : null;
         const selectedText = selectedRuns ? inlinePlainText(selectedRuns) : undefined;
-        const canFormatJson = Boolean(
-          selectedRuns
-          && selectedText
-          && !selectedRuns.some((run) => Boolean(run.mention))
-          && isFormattableJson(selectedText),
-        );
+        const canFormatJson = canFormatSelectionAsJson(currentTree, nonEmpty);
         setFormat({
           anchor: {
             top: rect.top, left: rect.left, bottom: rect.bottom,
@@ -149,15 +143,13 @@ export function useFormatToolbar({ readOnly, tree, blocksRef, pointerDown, pendi
     setFormat((current) => current && { ...current, linkRequested: true });
   }, [setFormat]);
 
-  /** Formats a valid JSON selection into a syntax-highlighted JSON code block. */
+  /** Formats a valid single- or multi-paragraph JSON selection into a
+   *  syntax-highlighted JSON code block. */
   const formatJson = useCallback(() => {
-    if (!format || format.ranges.length !== 1) return;
-    const range = format.ranges[0];
-    const transaction = formatSelectionAsJsonCode(
+    if (!format || !format.ranges.length) return;
+    const transaction = formatSelectionRangesAsJsonCode(
       treeRef.current,
-      range.blockId,
-      range.start,
-      range.end,
+      format.ranges,
       () => createId("block"),
     );
     if (!transaction) return;

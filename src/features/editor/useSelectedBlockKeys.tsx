@@ -140,6 +140,7 @@ export function useSelectedBlockKeys(editor: Editor & { placeFiles(files: File[]
          and lets them go. */
       const row = target?.closest<HTMLElement>("[data-block-id]");
       if (row && blocksRef.current?.contains(row) && selectedIds.includes(row.dataset.blockId ?? "")) {
+        if (event.button === 2) return;
         const { clientX: x, clientY: y } = event;
         const settle = (up: PointerEvent) => {
           window.removeEventListener("pointerup", settle, true);

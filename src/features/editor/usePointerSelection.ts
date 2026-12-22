@@ -67,38 +67,71 @@ function useCrossBlockPointerDrag(
 ) {
   useEffect(() => {
     let frame = 0;
-    const onMove = (event: MouseEvent) => {
+    let scrollFrame = 0;
+    let pointer = { x: 0, y: 0 };
+
+    const updateSelection = (x: number, y: number, event?: MouseEvent) => {
       const drag = pointerSelection.current;
       const root = blocksRef.current;
       if (!drag || !root) return;
-      if (!(event.buttons & 1)) return;
-      if (!drag.inEditable && !drag.crossed && Math.hypot(event.clientX - drag.originX, event.clientY - drag.originY) < 4) {
+      if (!drag.inEditable && !drag.crossed && Math.hypot(x - drag.originX, y - drag.originY) < 4) {
         return;
       }
-      const row = rowNear(root, event.clientY);
+      const row = rowNear(root, y);
       const over = row?.dataset.blockId;
       const wordless = Boolean(over && (!editableWithin(root, over) || row?.querySelector(":scope > .block__content > .block__media")));
       if (!drag.start || drag.blocks || (over && over !== drag.from && wordless)) {
         if (!over || (!drag.blocks && over === drag.from)) return;
-        event.preventDefault();
+        event?.preventDefault();
         if (over !== drag.blocks) {
           drag.blocks = over;
           selectBlocks(drag.from, over);
         }
         return;
       }
-      const end = caretPointNear(root, event.clientX, event.clientY);
+      const end = caretPointNear(root, x, y);
       if (!end) return;
       if (drag.inEditable && !drag.crossed && end.blockId === drag.start.blockId) return;
       drag.crossed = true;
-      event.preventDefault();
-      selectBetweenPoints(drag.start, end);
+      event?.preventDefault();
+      selectBetweenPoints(drag.start, end, root);
+    };
+
+    const scrollAtEdge = () => {
+      const drag = pointerSelection.current;
+      const scroller = blocksRef.current?.closest<HTMLElement>(".scroller");
+      if (!drag || (!drag.crossed && !drag.blocks) || !scroller) {
+        scrollFrame = 0;
+        return;
+      }
+      const box = scroller.getBoundingClientRect();
+      const step = pointer.y < box.top + 32 ? -12 : pointer.y > box.bottom - 32 ? 12 : 0;
+      if (step) {
+        scroller.scrollTop += step;
+        updateSelection(pointer.x, pointer.y);
+      }
+      scrollFrame = requestAnimationFrame(scrollAtEdge);
+    };
+
+    const onMove = (event: MouseEvent) => {
+      const drag = pointerSelection.current;
+      if (!drag || !blocksRef.current) return;
+      if (!(event.buttons & 1)) return;
+      pointer = { x: event.clientX, y: event.clientY };
+      const wasActive = drag.crossed || Boolean(drag.blocks);
+      updateSelection(pointer.x, pointer.y, event);
+      const isActive = drag.crossed || Boolean(drag.blocks);
+      if (!wasActive && isActive && !scrollFrame) {
+        scrollFrame = requestAnimationFrame(scrollAtEdge);
+      }
     };
     const finish = () => {
       if (!pointerDown.current && !pointerSelection.current) return;
       pointerDown.current = false;
       pointerSelection.current = null;
       blocksRef.current?.classList.remove("is-selecting");
+      cancelAnimationFrame(scrollFrame);
+      scrollFrame = 0;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => updateFormat.current());
     };
@@ -107,6 +140,7 @@ function useCrossBlockPointerDrag(
     document.addEventListener("pointercancel", finish);
     window.addEventListener("blur", finish);
     return () => {
+      cancelAnimationFrame(scrollFrame);
       cancelAnimationFrame(frame);
       document.removeEventListener("mousemove", onMove);
       document.removeEventListener("pointerup", finish);
@@ -222,12 +256,14 @@ export function usePointerSelection(params: PointerSelectionParams) {
     const root = blocksRef.current;
     const target = event.target as Element | null;
     if (!root || !target) return;
-    if (target.closest("button, a, input, textarea, select, .block__gutter, .block__check, .block__toggle, .block__code-bar, .stbl, .db-frame, .mount, .block__media")) {
+    if (target.closest("button, input, textarea, select, .block__gutter, .block__check, .block__toggle, .block__code-bar, .stbl, .db-frame, .mount, .block__media")) {
       return;
     }
+    const editable = target.closest(".block__editable");
+    const link = target.closest("a");
+    if (!editable && link) return;
     const row = target.closest<HTMLElement>("[data-block-id]");
     if (row && (row.closest(".blocks") !== root || selectedSet.has(row.dataset.blockId ?? ""))) return;
-    const editable = target.closest(".block__editable");
     const whole = !editable && Boolean(target.closest(".block__rule"));
     const start = editable
       ? (caretPointFromViewport(root, event.clientX, event.clientY) ?? caretPointNear(root, event.clientX, event.clientY))
@@ -240,7 +276,10 @@ export function usePointerSelection(params: PointerSelectionParams) {
       from: start?.blockId ?? row?.dataset.blockId ?? "",
       crossed: false,
       blocks: null,
-      inEditable: Boolean(editable),
+      // Native selection inside an inline `<a>` triggers HTML5 link dragging
+      // instead of text selection, so treat link-origin drags like non-editable
+      // starts and drive selection programmatically past the 4px threshold.
+      inEditable: Boolean(editable && !link),
       originX: event.clientX,
       originY: event.clientY,
     };
@@ -253,9 +292,25 @@ export function usePointerSelection(params: PointerSelectionParams) {
   }, []);
 
   const onBlocksMouseDown = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
-    if (!event.shiftKey || event.button !== 0 || readOnly) return;
+    if (event.button !== 0) return;
     const target = event.target as Element;
     if (target.closest(".blocks") !== event.currentTarget) return;
+    if (!event.shiftKey) {
+      // Pressing down inside an existing text selection in Chromium initiates an
+      // HTML5 text drag gesture that swallows early mousemove events; clearing a
+      // non-collapsed selection on single press lets a fresh drag select smoothly.
+      if (event.detail === 1 && target.closest(".block__editable")) {
+        const sel = window.getSelection();
+        if (sel && !sel.isCollapsed && sel.rangeCount) {
+          const range = sel.getRangeAt(0);
+          if (event.currentTarget.contains(range.startContainer) || event.currentTarget.contains(range.endContainer)) {
+            sel.removeAllRanges();
+          }
+        }
+      }
+      return;
+    }
+    if (readOnly) return;
     const clicked = target.closest<HTMLElement>("[data-block-id]")?.dataset.blockId;
     if (!clicked || target.closest(".page-frame__mark, .page-frame__refs")) return;
     const caretRow = document.activeElement?.closest<HTMLElement>(".blocks [data-block-id]");

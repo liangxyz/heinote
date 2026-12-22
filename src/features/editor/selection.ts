@@ -22,6 +22,9 @@ export interface DomCaretPoint {
   node: Node;
   offset: number;
   blockId: string;
+  /** Plain-text offset within `blockId`, used to re-anchor if React redraws
+   *  the block's DOM mid-drag. */
+  textOffset?: number;
 }
 
 /** Whether an editable belongs to this surface, and not to one shown in it —
@@ -240,7 +243,14 @@ export function caretPointFromViewport(root: HTMLElement, x: number, y: number):
   }
   const blockId = blockIdForEditable(editable);
   if (!node || !editable || !blockId || !ownedBy(root, editable)) return null;
-  return { node, offset, blockId };
+  const mention = mentionOf(node);
+  if (mention?.parentNode) {
+    const index = [...mention.parentNode.childNodes].indexOf(mention);
+    const rect = mention.getBoundingClientRect();
+    node = mention.parentNode;
+    offset = x < rect.left + rect.width / 2 ? index : index + 1;
+  }
+  return { node, offset, blockId, textOffset: rangeToOffset(editable, node, offset) };
 }
 
 /** The caret a drag-selection should reach for, wherever the pointer is. Over
@@ -251,10 +261,32 @@ export function caretPointFromViewport(root: HTMLElement, x: number, y: number):
 export function caretPointNear(root: HTMLElement, x: number, y: number): DomCaretPoint | null {
   const direct = caretPointFromViewport(root, x, y);
   if (direct) return direct;
+  const editables = [...root.querySelectorAll<HTMLElement>(".block__editable")].filter((el) => ownedBy(root, el));
+  if (!editables.length) return null;
+
+  const first = editables[0];
+  const firstBounds = first.getBoundingClientRect();
+  if (y < firstBounds.top) {
+    const blockId = blockIdForEditable(first);
+    if (blockId) {
+      const edge = positionAt(first, 0);
+      return { node: edge.node, offset: edge.offset, blockId, textOffset: 0 };
+    }
+  }
+  const last = editables[editables.length - 1];
+  const lastBounds = last.getBoundingClientRect();
+  if (y > lastBounds.bottom) {
+    const blockId = blockIdForEditable(last);
+    if (blockId) {
+      const len = textLength(last);
+      const edge = positionAt(last, len);
+      return { node: edge.node, offset: edge.offset, blockId, textOffset: len };
+    }
+  }
+
   let nearest: HTMLElement | null = null;
   let distance = Infinity;
-  for (const editable of root.querySelectorAll<HTMLElement>(".block__editable")) {
-    if (!ownedBy(root, editable)) continue;
+  for (const editable of editables) {
     const bounds = editable.getBoundingClientRect();
     const gap = y < bounds.top ? bounds.top - y : y > bounds.bottom ? y - bounds.bottom : 0;
     if (gap < distance) {
@@ -272,21 +304,33 @@ export function caretPointNear(root: HTMLElement, x: number, y: number): DomCare
     Math.min(Math.max(y, bounds.top + 2), bounds.bottom - 2),
   );
   if (inside) return inside;
-  const edge = positionAt(nearest, y < bounds.top ? 0 : textLength(nearest));
-  return { node: edge.node, offset: edge.offset, blockId };
+  const fallbackOffset = y < bounds.top ? 0 : textLength(nearest);
+  const edge = positionAt(nearest, fallbackOffset);
+  return { node: edge.node, offset: edge.offset, blockId, textOffset: fallbackOffset };
+}
+
+function resolveLivePoint(point: DomCaretPoint, root?: HTMLElement | null): { node: Node; offset: number } | null {
+  if (point.node.isConnected) return { node: point.node, offset: point.offset };
+  if (!root || point.textOffset === undefined) return null;
+  const editable = editableWithin(root, point.blockId);
+  if (!editable) return null;
+  return positionAt(editable, Math.min(point.textOffset, textLength(editable)));
 }
 
 /** Extends a DOM selection across independent editing hosts. */
-export function selectBetweenPoints(start: DomCaretPoint, end: DomCaretPoint): void {
-  const startEditable = editableFromNode(start.node);
+export function selectBetweenPoints(start: DomCaretPoint, end: DomCaretPoint, root?: HTMLElement | null): void {
+  const liveStart = resolveLivePoint(start, root);
+  const liveEnd = resolveLivePoint(end, root);
+  if (!liveStart || !liveEnd) return;
+  const startEditable = editableFromNode(liveStart.node);
   if (startEditable && document.activeElement !== startEditable) {
     startEditable.focus({ preventScroll: true });
   }
   const selection = window.getSelection();
   if (!selection) return;
   selection.removeAllRanges();
-  selection.collapse(start.node, start.offset);
-  selection.extend(end.node, end.offset);
+  selection.collapse(liveStart.node, liveStart.offset);
+  selection.extend(liveEnd.node, liveEnd.offset);
 }
 
 /** Walks the text nodes to find the DOM position for a plain-text offset. */

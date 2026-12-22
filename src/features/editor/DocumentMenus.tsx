@@ -56,6 +56,7 @@ import {
   updateBlockFields,
   type EditorTransaction,
 } from "./editor-commands";
+import { canFormatBlocksAsJson, formatBlocksAsJsonCode } from "./json-commands";
 import type { EmbedOptions, EquationEditState, MountHandle, PendingFocus, ShownRef } from "./editor-state";
 import { mentionDescriber, type BlockReference } from "./mentions";
 import { coverId, type PageCover } from "./page-decoration";
@@ -363,6 +364,16 @@ export function DocumentMenus(props: DocumentMenusProps) {
           onDuplicate={() => duplicateSelected(blockMenu.ids)}
           onTurnInto={(kind: BlockKind) => executeOnBlocks(convertBlocks(tree, blockMenu.ids, kind))}
           onTurnIntoDatabase={databaseReady(blockMenu.ids) ? () => convertToDatabase(blockMenu.ids) : undefined}
+          onFormatJson={canFormatBlocksAsJson(tree, blockMenu.ids) ? () => {
+            const transaction = formatBlocksAsJsonCode(tree, blockMenu.ids, () => createId("block"));
+            if (!transaction) return;
+            setBlockSelection(null);
+            setFormat(null);
+            execute(
+              transaction,
+              transaction.focus ? { id: transaction.focus.id, start: transaction.focus.offset, force: true } : undefined,
+            );
+          } : undefined}
           onTableHeader={(block, which) => {
             const on = !normalizeSimpleTable(block.table)[which];
             writeTable(block, [{ kind: "header", which, on }]);

@@ -23,7 +23,7 @@ export interface FormatState {
   color?: ContentColor;
   /** The selected words, when they are in one paragraph. */
   text?: string;
-  /** True when the single-paragraph selection parses as a JSON object/array. */
+  /** True when the selection (single- or multi-paragraph) parses as a JSON object/array. */
   canFormatJson?: boolean;
   /** ⌘K: the toolbar comes with its Link box open. */
   linkRequested?: boolean;
@@ -277,7 +277,7 @@ export function FormatToolbar({
               </button>
             </div>
           ) : null}
-          {state.ranges.length === 1 && state.canFormatJson && onFormatJson ? (
+          {state.canFormatJson && onFormatJson ? (
             <div className="format-bar__group">
               <button
                 type="button"
