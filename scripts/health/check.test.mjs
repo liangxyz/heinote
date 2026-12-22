@@ -302,6 +302,7 @@ function loadAuthorRunPinHelpers() {
   const e = html.indexOf(endMarker);
   assert.ok(s >= 0 && e > s, "template.html must contain author-run-pins marker block");
   const code = html.slice(s, e) + "\nreturn { buildAuthorRunPins, pinLabelForRun, layoutAvatarPins };";
+  // oxlint-disable-next-line typescript/no-implied-eval -- test extracts pure helper snippet from static template.html
   return new Function(code)();
 }
 

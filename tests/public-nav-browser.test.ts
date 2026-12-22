@@ -38,7 +38,7 @@ test("the public reader's navigation shows the shared tree's levels", async ({ p
     const root = await makePage(page, server.url, { title: "母页", text: "根正文" });
     await makePage(page, server.url, { title: "子页B", parentId: root.id, text: "B" });
     const childA = await makePage(page, server.url, { title: "子页A", parentId: root.id, text: "A" });
-    const grandchild = await makePage(page, server.url, { title: "孙页", parentId: childA.id, text: "孙" });
+    await makePage(page, server.url, { title: "孙页", parentId: childA.id, text: "孙" });
     const token = await shareToken(page, server.url, root.id);
 
     const guest = await browser.newContext();

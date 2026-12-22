@@ -74,7 +74,7 @@ async function fixture(t: TestContext, opts: Parameters<typeof startServer>[0] =
       allowPrivateNet: true,
       retryDelaysMs: [15, 25, 35],
       timeoutMs: 2000,
-      ...(opts.webhooks ?? {}),
+      ...opts.webhooks,
     },
     ...opts,
   });
@@ -156,13 +156,12 @@ async function openSseStream(
 }
 
 async function apiBearer(baseUrl: string, token: string, path: string, init: RequestInit = {}) {
+  const headers = new Headers(init.headers);
+  if (!headers.has("Authorization")) headers.set("Authorization", `Bearer ${token}`);
+  if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
   const response = await fetch(`${baseUrl}${path}`, {
     ...init,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      ...(init.body ? { "Content-Type": "application/json" } : {}),
-      ...(init.headers ?? {}),
-    },
+    headers,
   });
   const text = await response.text();
   return {
@@ -1360,7 +1359,7 @@ test("Persistent agent_events replay survives server restart and enforces live s
 });
 
 test("Compiled CLI binary: listen --exec/--forward/--cursor-file and channel standard MCP heinote://inbox", async (t) => {
-  const cliBin = await ensureCliBinary();
+  const cliBin = ensureCliBinary();
   const forwardReceiver = await startReceiver(t);
   const f = await fixture(t, { webhooks: { allowPrivateNet: true, sseHeartbeatMs: 5000 } });
   const alice = f.browser();

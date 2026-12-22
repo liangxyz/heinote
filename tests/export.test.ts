@@ -129,7 +129,7 @@ test("未登录导出返回 401", async (t) => {
 test("导出 zip 含 README、export.json、页面 Markdown 与回收站镜像", async (t) => {
   const { browser } = await fixture(t);
   const b = browser();
-  const me = await register(b, "exporter");
+  await register(b, "exporter");
 
   const put = (collection: string, id: string, value: unknown) =>
     b.structure(`/api/records/personal/${collection}/${id}`, {

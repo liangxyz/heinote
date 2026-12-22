@@ -361,7 +361,7 @@ export function patchDocumentPage(store: Store, who: Actor, pageId: string, rawI
     }
     if (input.app) {
       next.app = {
-        ...(next.app ?? {}),
+        ...next.app,
         ...(input.app.draft !== undefined ? (input.app.draft ? { draft: input.app.draft } : {}) : {}),
         ...(bindings !== undefined ? { databases: bindings } : {}),
       };
@@ -369,7 +369,7 @@ export function patchDocumentPage(store: Store, who: Actor, pageId: string, rawI
     }
     if (input.canvas) {
       next.canvas = normalizeCanvasConfig({
-        ...(next.canvas ?? {}),
+        ...next.canvas,
         ...input.canvas,
       });
     }

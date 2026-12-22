@@ -156,7 +156,7 @@ async function noSuccess(page: Page) { await expect(notice(page, "照片已更�
 async function blobs(app: App): Promise<string[]> {
   const walk = async (directory: string): Promise<string[]> => {
     const entries = await readdir(directory, { withFileTypes: true });
-    return (await Promise.all(entries.map((item) => item.isDirectory() ? walk(join(directory, item.name)) : [join(directory, item.name)]))).flat();
+    return (await Promise.all(entries.map((item) => item.isDirectory() ? walk(join(directory, item.name)) : Promise.resolve([join(directory, item.name)])))).flat();
   };
   return (await walk(join(app.directory, "attachments"))).sort();
 }

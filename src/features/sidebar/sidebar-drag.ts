@@ -293,7 +293,7 @@ export function performDragOver(params: {
     setDropIndicator(null);
     return;
   }
-  const allAllowed = activeIds.length === 0 || activeIds.every((id) => {
+  const allAllowed = activeIds.every((id) => {
     const activePage = pages[id];
     if (!activePage) return false;
     return (activePage.parent_id ?? null) === placement.targetParentId ? canOrderPage(id) : canMovePage(id, placement.targetParentId);

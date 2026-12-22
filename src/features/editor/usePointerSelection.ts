@@ -244,7 +244,7 @@ export function usePointerSelection(params: PointerSelectionParams) {
       originX: event.clientX,
       originY: event.clientY,
     };
-  }, [blocksRef, selectedSet]);
+  }, [blocksRef, pointerDown, selectedSet]);
 
   useCrossBlockPointerDrag(blocksRef, pointerDown, pointerSelection, selectBlocks, updateFormat);
 

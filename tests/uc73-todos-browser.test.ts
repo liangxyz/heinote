@@ -117,7 +117,7 @@ test("ITEM-73 desktop: create todos with multi-page links, HH:mm timestamps, Sid
     data: { title: "方案文档 A", markdown: "方案详情正文" },
   });
   expect(p1.status()).toBe(201);
-  const docA = await p1.json();
+  await p1.json();
 
   const p2 = await page.request.post(`${app.url}/api/v1/pages`, {
     headers: { Origin: app.url },
@@ -305,7 +305,7 @@ test("ITEM-73 desktop: create todos with multi-page links, HH:mm timestamps, Sid
     headers: { Origin: app.url },
   });
   expect(kbRes.status()).toBe(201);
-  const kb = await kbRes.json();
+  await kbRes.json();
   await page.reload();
   await page.getByRole("button", { name: "切换空间", exact: true }).click();
   await page.getByRole("menu", { name: "切换空间", exact: true }).getByRole("menuitem", { name: /团队协作空间/ }).click();

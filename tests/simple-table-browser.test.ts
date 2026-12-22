@@ -250,7 +250,7 @@ test("a pasted HTML table's cell fills land as fills", async ({ page }) => {
 });
 
 test("the cell toolbar paints a text colour over the selection", async ({ page }) => {
-  const { table, cell } = await makeTable(page, "table_color");
+  const { cell } = await makeTable(page, "table_color");
   await dragCells(page, cell(0, 0), cell(0, 1));
   await page.getByRole("button", { name: "Color", exact: true }).click();
   await page.getByRole("menuitem", { name: "红色", exact: true }).click();

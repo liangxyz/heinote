@@ -156,7 +156,7 @@ export function BackupsPanel() {
                   <strong>{BACKUP_KIND_LABEL[state.lastResult ?? "other"] ?? "备份失败"}</strong>
                   <p className="ac-muted">{state.lastError ?? "请检查 WebDAV 地址、网络与凭据。"}</p>
                 </div>
-                <button type="button" className="btn btn--outline" disabled={busy || state.running} onClick={runNow}>{state.pending ? "立即续传" : "重试备份"}</button>
+                <button type="button" className="btn btn--outline" disabled={busy || state.running} onClick={() => { void runNow(); }}>{state.pending ? "立即续传" : "重试备份"}</button>
               </div>
             ) : null}
             {!failed && (state.pending || state.lastResult === "interrupted") ? (
@@ -166,7 +166,7 @@ export function BackupsPanel() {
                   <strong>{state.pending ? "有一份归档未完成上传" : "上次运行被中断"}</strong>
                   <p className="ac-muted">{state.pending ? "已上传的分片将自动跳过，仅补传缺失部分。" : "下次计划执行时会自动继续，也可现在手动续传。"}</p>
                 </div>
-                <button type="button" className="btn btn--outline" disabled={busy || state.running} onClick={runNow}>立即续传</button>
+                <button type="button" className="btn btn--outline" disabled={busy || state.running} onClick={() => { void runNow(); }}>立即续传</button>
               </div>
             ) : null}
           </div>
@@ -214,8 +214,8 @@ export function BackupsPanel() {
               )}
             </div>
             <div className="ac-panel__actions">
-              <button type="button" className="btn btn--outline" disabled={busy} onClick={test}>测试连接</button>
-              <button type="button" className="btn btn--primary" disabled={busy} onClick={saveWebdav}>保存</button>
+              <button type="button" className="btn btn--outline" disabled={busy} onClick={() => { void test(); }}>测试连接</button>
+              <button type="button" className="btn btn--primary" disabled={busy} onClick={() => { void saveWebdav(); }}>保存</button>
             </div>
           </div>
         </section>
@@ -223,7 +223,7 @@ export function BackupsPanel() {
         <section className="ac-panel">
           <div className="ac-panel__hd">
             <h3>备份计划与执行</h3>
-            <button type="button" className="btn btn--outline" disabled={busy || state.running || !webdavSet} onClick={runNow}>
+            <button type="button" className="btn btn--outline" disabled={busy || state.running || !webdavSet} onClick={() => { void runNow(); }}>
               <CloudUpload size={14} />
               {state.running ? "进行中…" : state.pending ? "立即备份（续传）" : "立即备份"}
             </button>

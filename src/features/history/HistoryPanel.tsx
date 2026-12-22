@@ -1,6 +1,6 @@
 import "./history.css";
 import { LocateFixed, Pin, RotateCcw, Trash2, X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { PINNED_VERSION_LIMIT } from "../../../schema";
 import { BottomSheet } from "../../components/BottomSheet";
 import { Modal } from "../../components/Modal";
@@ -119,6 +119,9 @@ export function HistoryPanel({
   const editable = Boolean(pageId && canEdit(pageId) && !pageInTrash);
   const atPinnedLimit = pinnedVersions.length >= PINNED_VERSION_LIMIT;
 
+  const historyTargetRef = useRef(historyTarget);
+  historyTargetRef.current = historyTarget;
+
   // Pull this page's history on demand and reset transient UI when opened or switched.
   useEffect(() => {
     if (!open || !pageId) {
@@ -128,7 +131,8 @@ export function HistoryPanel({
       setDeleteTarget(null);
       return;
     }
-    setSelectedId(historyTarget && historyTarget.pageId === pageId ? historyTarget.versionId : "");
+    const target = historyTargetRef.current;
+    setSelectedId(target && target.pageId === pageId ? target.versionId : "");
     setNaming(false);
     setVersionName("");
     setDeleteTarget(null);

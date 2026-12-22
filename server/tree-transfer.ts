@@ -279,10 +279,10 @@ export function transferPageTree(store: Store, actor: Actor, pageId: string, inp
       const list = Array.isArray(roots?.roots) ? (roots.roots as string[]) : [];
       if (mode === "remove") {
         if (!list.includes(id)) return;
-        store.put(personalScope, "workspace_settings", "roots", { ...(roots ?? {}), roots: list.filter((entry) => entry !== id) });
+        store.put(personalScope, "workspace_settings", "roots", { ...roots, roots: list.filter((entry) => entry !== id) });
       } else {
         if (list.includes(id)) return;
-        store.put(personalScope, "workspace_settings", "roots", { ...(roots ?? {}), roots: [...list, id] });
+        store.put(personalScope, "workspace_settings", "roots", { ...roots, roots: [...list, id] });
       }
     };
 

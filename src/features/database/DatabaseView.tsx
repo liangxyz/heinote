@@ -356,6 +356,13 @@ export function DatabaseView({
     if (columnGone) setMenu(null);
   }, [columnGone]);
 
+  /* The databases a relation may link to: every one this person can reach —
+     itself included, a self-relation being as valid as Notion's.
+     Declared before early returns so React hook order stays invariant. */
+  const databaseChoices = useWorkspaceState((state) => Object.values(state.pages)
+    .filter((page): page is NotePage => Boolean(page) && page.kind === "database" && !page.archived && !inTrash(state.pages, page.id))
+    .sort((a, b) => pageName(a).localeCompare(pageName(b))), sameItems);
+
   /* A linked view's view gone (deleted since the link named it) keeps its
      place as a named absence, where the view was drawn — the database's own
      "no view" stays silent, as before. */
@@ -544,12 +551,6 @@ export function DatabaseView({
     saveConfig(made.config);
     setMenu({ kind: "column", column: made.property.id, anchor: null });
   };
-
-  /* The databases a relation may link to: every one this person can reach —
-     itself included, a self-relation being as valid as Notion's. */
-  const databaseChoices = useWorkspaceState((state) => Object.values(state.pages)
-    .filter((page): page is NotePage => Boolean(page) && page.kind === "database" && !page.archived && !inTrash(state.pages, page.id))
-    .sort((a, b) => pageName(a).localeCompare(pageName(b))), sameItems);
 
   const insertColumn = (column: string, side: "left" | "right") => {
     const at = column === TITLE_COLUMN ? 0 : properties.findIndex((property) => property.id === column);

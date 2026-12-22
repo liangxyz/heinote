@@ -138,7 +138,7 @@ export function TodoRow({
   const titleFieldRef = useRef<HTMLElement | null>(null);
   const drawerHandleRef = useRef<TodoRowDrawerHandle | null>(null);
 
-  const serverTitleRuns = useMemo(() => todoTitleRuns(todo), [todo.title, todo.titleContent]);
+  const serverTitleRuns = useMemo(() => todoTitleRuns({ title: todo.title, titleContent: todo.titleContent }), [todo.title, todo.titleContent]);
   const serverTitleSig = useMemo(() => titleContentSignature(serverTitleRuns), [serverTitleRuns]);
 
   useLayoutEffect(() => {

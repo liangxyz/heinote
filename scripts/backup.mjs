@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, realpathSync, renameSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { cp } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { snapshotDatabaseFile, stagedDirectory } from "../server/snapshot.mjs";

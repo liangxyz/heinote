@@ -1223,7 +1223,7 @@ test("UC-22: a two-way relation syncs both sides, renames and drops its mirror",
   // The mirror sees the link from the other side — read through query so
   // the row's effective values are checked, not only its record.
   const seen = await a.query(projects.id, { filters: [{ property_id: mirror.id, op: "contains", value: task.id }] });
-  assert.deepEqual(ids(seen).sort(), [alpha.id, beta.id].sort());
+  assert.deepEqual(ids(seen).sort((a, b) => a.localeCompare(b)), [alpha.id, beta.id].sort((a, b) => a.localeCompare(b)));
   // Drop one link: the mirror cell shrinks with it.
   tasks = await a.get(tasks.id);
   task = await a.updateRow(tasks, await a.query(tasks.id, { query: "第一任务" }).then((result) => result.rows[0]), {
@@ -1234,7 +1234,6 @@ test("UC-22: a two-way relation syncs both sides, renames and drops its mirror",
   assert.deepEqual(ids(peerAlpha), [beta.id]);
   // The mirror answers back the same way: set it, and the forward cell follows.
   projects = await a.get(projects.id);
-  const alphaCurrent = (await a.query(projects.id, { query: "Alpha" })).rows[0];
   const taskCurrent = (await a.query(tasks.id, { query: "第一任务" })).rows[0];
   const gamma = await a.addRow(projects, { title: "Gamma" });
   const updated = await a.updateRow(await a.get(tasks.id), taskCurrent, { properties: { property_rel: JSON.stringify([beta.id, gamma.id]) } });
@@ -1252,7 +1251,7 @@ test("UC-22: a two-way relation syncs both sides, renames and drops its mirror",
       property: { relation_database: tasks.id } },
   }));
   // Self-relation is legal: a row links rows of its own database.
-  let self = await a.addProperty(await a.get(tasks.id), {
+  await a.addProperty(await a.get(tasks.id), {
     id: "property_self", name: "前置", type: "relation", relation_database: tasks.id, relation_limit: "1",
   });
   const first = (await a.query(tasks.id, { query: "第一任务" })).rows[0];
@@ -1308,7 +1307,7 @@ test("UC-22: relation filters, sort and calcs follow the page-id encoding", asyn
   assert.equal(linkedOne.values.property_rel, JSON.stringify([one.id]));
   // contains / is_empty / is_not_empty, by page id.
   const contains = await a.query(db.id, { filters: [{ property_id: "property_rel", op: "contains", value: one.id }] });
-  assert.deepEqual(ids(contains).sort(), [linkedTwo.id, linkedOne.id].sort());
+  assert.deepEqual(ids(contains).sort((a, b) => a.localeCompare(b)), [linkedTwo.id, linkedOne.id].sort((a, b) => a.localeCompare(b)));
   const empty = await a.query(db.id, { filters: [{ property_id: "property_rel", op: "is_empty" }] });
   assert.deepEqual(empty.rows.map((entry: Json) => entry.page.title), ["no-link"]);
   // Sort by the first linked page's title: Alpha's linker before Bravo's.

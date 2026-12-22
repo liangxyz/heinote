@@ -154,7 +154,7 @@ function splitElements(lines: string[]): Array<ElementBlock | { markdown: string
     }
     const tag = open[1];
     const head = /^(<[^>]+>)/.exec(line.trim())![1];
-    if (tag === "image" || tag === "date" || /<\/[a-z]+>\s*$/.test(head) || /\/>$/.test(head)) {
+    if (tag === "image" || tag === "date" || /<\/[a-z]+>\s*$/.test(head) || head.endsWith('/>')) {
       parts.push({ tag, attrs: attr(head), body: "", inlineOnly: true });
       continue;
     }
@@ -201,7 +201,7 @@ function markdownChildren(text: string, index: NotionIndex, hooks: ResolveHooks,
   // The export escapes punctuation as \_ and \* inside words; the reader
   // here does not collapse them, so drop the backslashes out of prose.
   const cleaned = text
-    .replace(/\\([_*`~#|>+()\[\]{}.!-])/g, "$1")
+    .replace(/\\([_*`~#|>+()[\]{}.!-])/g, "$1")
     .replace(/<p\s*\/>|<research-dir>|<\/p>/g, "");
   return Object.values(markdownToBlockTree(cleaned, idFactory, notionInline(index, hooks)).by_id)
     .sort((a, b) => a.order - b.order);

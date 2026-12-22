@@ -114,10 +114,7 @@ export function PeerLoginBox({
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (!peerUrl) {
-      const saved = readLastPeerUrl();
-      if (saved) setPeerUrl(saved);
-    }
+    setPeerUrl((current) => current || readLastPeerUrl());
   }, []);
 
   const submit = async (event: FormEvent) => {

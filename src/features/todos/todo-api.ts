@@ -80,9 +80,7 @@ export function listTodos(options: ListTodosOptions = {}): Promise<TodoListRespo
   params.set("tzOffset", String(tzOffset));
   if (options.limit !== undefined) params.set("limit", String(options.limit));
   const qs = params.toString();
-  return request<TodoListResponse>(qs ? `/api/v1/todos?${qs}` : "/api/v1/todos", {
-    ...(options.signal ? { signal: options.signal } : {}),
-  });
+  return request<TodoListResponse>(qs ? `/api/v1/todos?${qs}` : "/api/v1/todos", (options.signal ? { signal: options.signal } : {}));
 }
 
 export function createTodo(input: {

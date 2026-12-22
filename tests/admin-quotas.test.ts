@@ -169,7 +169,7 @@ test("UC-16: file uploads join usage and dedupe by hash per scope", async (t) =>
   const admin = f.browser();
   const user = f.browser();
   await register(admin, "admin");
-  const bob = await register(user, "bob");
+  await register(user, "bob");
   status(await setDefault(admin, "personal", 5_000), 200);
   const scope = "personal";
   const bytes = Buffer.alloc(2_000, 7);
@@ -290,7 +290,7 @@ test("UC-16: overview lists over-limit objects and teams endpoint reports KB usa
   const admin = f.browser();
   const user = f.browser();
   await register(admin, "admin");
-  const bob = await register(user, "bob");
+  await register(user, "bob");
 
   const kb = status(await admin.request("/api/knowledge-bases", { method: "POST", body: { requestId: crypto.randomUUID(), name: "Team" } }), 201);
   const teams = status(await admin.request("/api/admin/teams"), 200) as Json[];
@@ -329,7 +329,7 @@ test("UC-29: about endpoint reports package metadata to admins only", async (t) 
   assert.equal(about.version, manifest.version);
   assert.equal(about.repository, manifest.repository);
   assert.equal(about.contact, manifest.author.email);
-  assert.ok(/^https:\/\//.test(about.repository), "repository normalizes to an https URL");
+  assert.ok(about.repository.startsWith('https://'), "repository normalizes to an https URL");
   assert.equal(typeof about.node, "string");
   assert.ok(about.timezone.length > 0);
   assert.ok(!Number.isNaN(Date.parse(about.startedAt)), "startedAt is an ISO timestamp");

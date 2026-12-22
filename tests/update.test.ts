@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -15,7 +15,6 @@ import { Browser, type Json, type Reply } from "./helpers/github.ts";
 
 // UC-32 acceptance uses real HTTP plus the real detached runner (test mode).
 const password = "Correct-horse-battery-2026!";
-type RunningServer = Awaited<ReturnType<typeof startServer>>;
 
 function status(reply: Reply, expected: number): Json {
   assert.equal(reply.status, expected, JSON.stringify(reply.body));

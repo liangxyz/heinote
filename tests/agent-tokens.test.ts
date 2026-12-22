@@ -51,7 +51,7 @@ async function createPage(bearer: string, browser: Browser, title: string): Prom
 test("UC-27: 令牌身份、写操作记录与撤销", async (t) => {
   const f = await fixture(t);
   const alice = f.browser();
-  const owner = await register(alice, "alice");
+  await register(alice, "alice");
 
   // AC-01：预设令牌身份。
   const claude = await makeToken(alice, { name: "Claude", access: "write", displayName: "Claude 助手", avatar: "preset:claude" });

@@ -44,7 +44,7 @@ export const CANVAS_DEFAULT_FRAME: Record<
   media: { w: 320, h: 240 },
 };
 
-export function isCanvasBlockKind(kind: BlockKind | string | undefined): kind is CanvasBlockKind {
+export function isCanvasBlockKind(kind: string | undefined): kind is CanvasBlockKind {
   return typeof kind === "string" && CANVAS_KIND_SET.has(kind);
 }
 
@@ -384,7 +384,7 @@ export function simplifyStrokeRdp(
       [worldPoints[1][0], worldPoints[1][1]],
     ];
   }
-  const keep = new Array<boolean>(worldPoints.length).fill(false);
+  const keep = Array.from<boolean>({ length: worldPoints.length }).fill(false);
   keep[0] = true;
   keep[worldPoints.length - 1] = true;
   rdpIndices(worldPoints, 0, worldPoints.length - 1, Math.max(0, epsilon), keep);

@@ -199,10 +199,11 @@ export function useStandaloneFocusEffects(params: {
     return () => cancelAnimationFrame(frame);
   }, [blocksRef, latestTree, mobileBrowseEnabled, pageId, pendingFocus, readOnly, setEditingMode, setFocusedBlockId, setSelectedToken, standalone?.autoFocus, subtree?.autoFocus, subtreeRootId]);
 
+  const focusRequestNonce = standalone?.focusRequest?.nonce;
+  const focusRequestBlockId = standalone?.focusRequest?.blockId;
   useEffect(() => {
-    const req = standalone?.focusRequest;
-    if (!req?.nonce || readOnly) return;
-    const target = (req.blockId ? latestTree.current.by_id[req.blockId] : undefined)
+    if (!focusRequestNonce || readOnly) return;
+    const target = (focusRequestBlockId ? latestTree.current.by_id[focusRequestBlockId] : undefined)
       ?? orderedBlocks(latestTree.current)[0];
     if (!target) return;
     if (mobileBrowseEnabled && !blocksEditable) {
@@ -217,7 +218,7 @@ export function useStandaloneFocusEffects(params: {
       if (element) focusAtEnd(element);
     });
     return () => cancelAnimationFrame(frame);
-  }, [blocksEditable, blocksRef, latestTree, mobileBrowseEnabled, pendingFocus, readOnly, setEditingMode, setFocusedBlockId, setSelectedToken, standalone?.focusRequest?.blockId, standalone?.focusRequest?.nonce]);
+  }, [blocksEditable, blocksRef, focusRequestBlockId, focusRequestNonce, latestTree, mobileBrowseEnabled, pendingFocus, readOnly, setEditingMode, setFocusedBlockId, setSelectedToken]);
 }
 
 function useStandaloneUndoRedo(

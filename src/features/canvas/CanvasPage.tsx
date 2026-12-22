@@ -71,6 +71,8 @@ interface ViewportState {
 
 const clampZoom = (z: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
 
+const EMPTY_BLOCK_TREE: LoadedNotePage["block_tree"] = { by_id: {} };
+
 export function CanvasPage({
   page: pageProp,
   readOnly = false,
@@ -94,7 +96,7 @@ export function CanvasPage({
   const { toast, openPeek } = useUi();
   const pages = usePages();
   const page = (pages[pageProp.id] as LoadedNotePage | undefined) ?? pageProp;
-  const tree = page.block_tree ?? { by_id: {} };
+  const tree = page.block_tree ?? EMPTY_BLOCK_TREE;
   const background: CanvasBackground = page.canvas?.background ?? "dot";
 
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -248,7 +250,7 @@ export function CanvasPage({
         if (cur) {
           const patch = op.patch as Partial<Block> & Record<string, unknown>;
           const mergedFrame = patch.frame && typeof patch.frame === "object"
-            ? { ...(cur.frame ?? {}), ...(patch.frame as Record<string, unknown>) }
+            ? { ...cur.frame, ...(patch.frame as Record<string, unknown>) }
             : patch.frame === null ? undefined : cur.frame;
           nextTree[op.blockId] = { ...cur, ...patch, ...(mergedFrame !== undefined ? { frame: mergedFrame as CanvasFrame } : {}) };
         }

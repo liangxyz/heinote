@@ -95,13 +95,15 @@ export function useLayer(
   const { escape = true, phase = "capture" } = options;
   const dismissRef = useRef(onDismiss);
   dismissRef.current = onDismiss;
+  const optionsRef = useRef({ phase, escape });
+  optionsRef.current = { phase, escape };
 
   useEffect(() => {
     if (!active) return;
     return pushLayer({
       id,
-      phase,
-      escape,
+      phase: optionsRef.current.phase,
+      escape: optionsRef.current.escape,
       dismiss: () => dismissRef.current(),
     });
   }, [active, id]);

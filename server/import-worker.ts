@@ -33,7 +33,7 @@ process.on("disconnect", () => {
   process.exit(1);
 });
 
-process.on("message", async (message: StartMessage | { kind: string }) => {
+async function handleWorkerMessage(message: StartMessage | { kind: string }): Promise<void> {
   if (message.kind === "commit_ack") {
     commitAckResolver?.();
     commitAckResolver = undefined;
@@ -128,4 +128,8 @@ process.on("message", async (message: StartMessage | { kind: string }) => {
     job.phase = "失败";
     flushAndExit(0);
   }
+}
+
+process.on("message", (message: StartMessage | { kind: string }) => {
+  void handleWorkerMessage(message);
 });

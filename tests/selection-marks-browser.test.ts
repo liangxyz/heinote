@@ -648,7 +648,6 @@ test("IME composition delimiter commits over selections toggle marks in paragrap
   // 3. Table cells collapse both `code` and ·代码·, and support IME composition delimiter wrapping.
   await page.keyboard.press("End");
   await page.keyboard.press("Enter");
-  const line = page.locator('.block__editable[contenteditable="true"]').nth(1);
   await page.keyboard.insertText("、表格");
   const tableOption = page.getByRole("option", { name: "Table", exact: true });
   await expect(tableOption).toBeVisible();

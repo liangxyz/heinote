@@ -112,7 +112,7 @@ export async function copyImageBlob(
   if (!canCopyImage()) throw new Error(IMAGE_CLIPBOARD_UNSUPPORTED);
   const pngPromise = Promise.resolve().then(loadBlob).then(blobToPng);
   const extra = extraFormats ? extraFormats(pngPromise) : undefined;
-  const item = new ClipboardItem({ "image/png": pngPromise, ...(extra ?? {}) });
+  const item = new ClipboardItem({ "image/png": pngPromise, ...extra });
   await navigator.clipboard.write([item]);
 }
 

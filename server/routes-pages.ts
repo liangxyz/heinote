@@ -36,7 +36,7 @@ function handleEnableAppPage(store: Store, actor: (req: Request) => Actor, req: 
       const draft = page.app?.draft;
       if (!draft || !draft.trim()) fail(400, "没有可启用的草稿。", "bad_request");
       store.checkpoint(who, page.id, "启用应用源码前");
-      const next: LoadedNotePage = { ...page, block_tree: page.block_tree, updated_at: currentTime(), updated_by: asAuthor(who), app: { ...(page.app ?? {}), enabled: draft } };
+      const next: LoadedNotePage = { ...page, block_tree: page.block_tree, updated_at: currentTime(), updated_by: asAuthor(who), app: { ...page.app, enabled: draft } };
       delete next.app!.draft;
       store.savePage(scope, next, who, "启用了应用源码");
       recordTokenEvent(store.db, who.tokenId, { action: "edit", pageId: page.id, pageTitle: next.title });

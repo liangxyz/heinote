@@ -129,7 +129,7 @@ const MD_LINK_SOURCE = String.raw`\[([^\]\n]+)\]\(((?:[^\s()]|\([^\s()]*\))+)\)`
 
 /** Live typing rule for `[label](href)` (including Chinese/fullwidth brackets
  *  and parentheses): refuses `![alt](...)` image syntax and `[[page]]` openers. */
-const LIVE_LINK_CLOSED = /(?<![!\[【［])[\[【［]([^\[\]【】［］\n]+)[\]】］][(\uff08]((?:[^\s()\uff08\uff09]|[(](?:[^\s()]*)[)])+)[)\uff09]$/;
+const LIVE_LINK_CLOSED = /(?<![![【［])[[【［]([^[\]【】［］\n]+)[\]】］][(\uff08]((?:[^\s()\uff08\uff09]|[(](?:[^\s()]*)[)])+)[)\uff09]$/;
 
 /** What a line of Markdown holds: its marks, each read again inside but
  *  code; inline equations (`$$...$$`, `\(...\)`, `$...$`); a [link](…) to the web, email or a page; and the `<br>` a table's cell
@@ -441,7 +441,7 @@ export function mentionQueryAt(text: string, caret: number): { from: number; que
     const close = tail.search(/[\]】］]/);
     if (close > 0) {
       const afterCaret = tail.slice(0, close);
-      if (!/[\[【［\n]/.test(afterCaret) && menuQuery(beforeCaret + afterCaret, 60)) {
+      if (!/[[【［\n]/.test(afterCaret) && menuQuery(beforeCaret + afterCaret, 60)) {
         query = beforeCaret + afterCaret;
       }
     }

@@ -29,9 +29,6 @@ function switcher(page: Page) { return page.getByRole("button", { name: "切换�
 function spaceMenu(page: Page) { return page.getByRole("menu", { name: "切换空间", exact: true }).last(); }
 function settings(page: Page) { return page.getByRole("dialog", { name: "账号设置", exact: true }); }
 function files(page: Page) { return page.getByRole("tree", { name: "Files", exact: true }); }
-function sidebar(page: Page) {
-  return page.getByRole("complementary", { name: "Pages", exact: true }).or(page.getByRole("dialog", { name: "Pages", exact: true }));
-}
 function newPageButton(page: Page) { return page.getByRole("button", { name: "新建笔记", exact: true }); }
 function title(page: Page) { return page.getByRole("textbox", { name: "Page title", exact: true }); }
 function body(page: Page) { return page.getByRole("main").getByRole("textbox", { name: "Text", exact: true }).and(page.locator('[contenteditable="true"]')).first(); }

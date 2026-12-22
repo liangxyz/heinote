@@ -269,7 +269,7 @@ test("Go CLI heinote import onenote uploads .one directly and preserves stroke c
   const f = await fixture(t);
   const c = f.client();
   const { token } = await setupUserAndToken(c, "one_cli");
-  const bin = await ensureCliBinary();
+  const bin = ensureCliBinary();
 
   const { stdout } = await runExecFile(
     bin,

@@ -40,6 +40,8 @@ jobs:
       - run: npm ci
       - name: Typecheck
         run: npm run typecheck
+      - name: Static lint (oxlint --type-aware)
+        run: npm run lint
       - name: Build production client (shared with server PWA tests)
         run: npm run build
       - name: Entry bundle gzip size budget gate
@@ -83,10 +85,10 @@ jobs:
           cache-dependency-path: |
             cli/go.mod
             desktop/go.mod
-      - name: Run Go tests (CLI & Desktop)
+      - name: Run Go vet & tests (CLI & Desktop)
         run: |
-          (cd cli && go test ./...)
-          (cd desktop && CGO_ENABLED=0 go test -tags purego ./...)
+          (cd cli && go vet ./... && go test ./...)
+          (cd desktop && CGO_ENABLED=0 go vet -tags purego ./... && CGO_ENABLED=0 go test -tags purego ./...)
 
   arch-guard:
     if: github.event_name == 'pull_request'
@@ -109,7 +111,7 @@ jobs:
           if git diff -U0 "$BASE_SHA" "$HEAD_SHA" -- 'server/*.ts' 'server/migrations/*.ts' | grep -E '^\+.*CREATE[[:space:]]+(VIRTUAL[[:space:]]+)?TABLE' >/dev/null; then
             SCHEMA_FLAG=1
           fi
-          GUARD_FILES="$(printf '%s\n' "$CHANGED_FILES" | grep -E '^(scripts/health/ratchet\.json|scripts/health/check\.mjs|scripts/health/analyzer\.mjs|scripts/health/bundle_budget\.mjs|tests/style-guard\.test\.ts|tests/agent-parity\.test\.ts|tests/perf-guard\.test\.ts|tests/sql-perf-contract\.test\.ts|cli/perf_audit_test\.go|desktop/perf_audit_test\.go)$' || true)"
+          GUARD_FILES="$(printf '%s\n' "$CHANGED_FILES" | grep -E '^(\.oxlintrc\.json|scripts/health/ratchet\.json|scripts/health/check\.mjs|scripts/health/analyzer\.mjs|scripts/health/bundle_budget\.mjs|tests/style-guard\.test\.ts|tests/agent-parity\.test\.ts|tests/perf-guard\.test\.ts|tests/sql-perf-contract\.test\.ts|cli/perf_audit_test\.go|desktop/perf_audit_test\.go)$' || true)"
 
           {
             echo "## Architecture Guardrail Summary"

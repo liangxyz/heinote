@@ -298,14 +298,14 @@ test("UC-63: excludes shelved subtrees and archived knowledge bases by default a
   assert.equal(includeRes.total, 4);
   assert.equal(includeRes.archivedTotal, 3);
   const archivedPart = includeRes.hits.slice(1);
-  assert.deepEqual(archivedPart.map((hit: Json) => hit.id).sort(), [oldProject.id, oldUc.id, kbDoc.id].sort());
+  assert.deepEqual(archivedPart.map((hit: Json) => String(hit.id)).sort((a, b) => a.localeCompare(b)), [oldProject.id, oldUc.id, kbDoc.id].sort((a, b) => a.localeCompare(b)));
   for (const hit of archivedPart) assert.equal(hit.archived, true);
 
   // include_archived=only: returns only the archived matches.
   const onlyRes = ok(await agent.search("q=认证&include_archived=only"));
   assert.equal(onlyRes.total, 3);
   assert.equal(onlyRes.archivedTotal, 3);
-  assert.deepEqual(onlyRes.hits.map((hit: Json) => hit.id).sort(), [oldProject.id, oldUc.id, kbDoc.id].sort());
+  assert.deepEqual(onlyRes.hits.map((hit: Json) => String(hit.id)).sort((a, b) => a.localeCompare(b)), [oldProject.id, oldUc.id, kbDoc.id].sort((a, b) => a.localeCompare(b)));
 
   // Archive-only keyword: default hits empty, archivedTotal=1, include_archived=only finds the descendant UC card.
   const exclusiveDefault = ok(await agent.search("q=旧账本"));

@@ -981,7 +981,9 @@ export class Store {
             if (row) {
               touch(scope, eventPage, write.id, "删除了一行");
             } else {
-              touched.get(`${scope}${write.id}`) ?? touched.set(`${scope}${write.id}`, { scope, pageId: write.id, targets: new Set(), labels: new Set(), deleted: true });
+              if (!touched.has(`${scope}${write.id}`)) {
+                touched.set(`${scope}${write.id}`, { scope, pageId: write.id, targets: new Set(), labels: new Set(), deleted: true });
+              }
               touched.get(`${scope}${write.id}`)!.deleted = true;
               touch(scope, write.id, write.id, "删除了页面");
             }
@@ -1207,7 +1209,7 @@ export class Store {
       rows = this.records(scope, "versions");
     }
     const groups = new Map<string, typeof rows>();
-    for (const row of rows) { const key = `${row.value.page}/${row.value.version}`; groups.set(key, [...groups.get(key) ?? [], row]); }
+    for (const row of rows) { const key = `${String(row.value.page)}/${String(row.value.version)}`; groups.set(key, [...groups.get(key) ?? [], row]); }
     const byPage = new Map<string, Array<{ rows: typeof rows; time: string; bytes: number }>>();
     for (const parts of groups.values()) {
       if (parts.some((row) => row.value.pinned === true)) continue;

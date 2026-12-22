@@ -431,14 +431,15 @@ export async function requestForScope<T>(
   }
   let response: Response;
   try {
+    const headers = new Headers(init.headers);
+    if (!headers.has("Authorization")) headers.set("Authorization", `Bearer ${mount.token}`);
+    if (init.body && typeof init.body === "string" && !headers.has("Content-Type")) {
+      headers.set("Content-Type", "application/json");
+    }
     response = await fetch(`${mount.origin}${path}`, {
       credentials: "omit",
       ...init,
-      headers: {
-        Authorization: `Bearer ${mount.token}`,
-        ...(init.body && typeof init.body === "string" ? { "Content-Type": "application/json" } : {}),
-        ...init.headers,
-      },
+      headers,
     });
   } catch (error) {
     markRemoteMountStatus(scope, "offline");

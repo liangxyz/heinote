@@ -335,7 +335,7 @@ export function addSelectOption(
 export function recolorSelectOption(config: DatabaseConfig, propertyId: string, option: string, color: OptionColor): DatabaseConfig {
   const property = optionsProperty(config, propertyId);
   if (!property || !OPTION_COLOR_SET.has(color)) return config;
-  const colors = { ...(property.option_colors ?? {}) };
+  const colors = { ...property.option_colors };
   if (color === "default") delete colors[option];
   else colors[option] = color;
   return withProperties(config, config.properties.map((item) => (item.id === propertyId ? { ...item, option_colors: colors } : item)));
@@ -375,7 +375,7 @@ export function renameSelectOption(
   const clean = name.trim();
   if (!property || !(property.options ?? []).includes(from) || !clean || optionNameTaken(property, clean, from)) return null;
   if (clean === from) return { config, writes: [] };
-  const colors = { ...(property.option_colors ?? {}) };
+  const colors = { ...property.option_colors };
   if (Object.hasOwn(colors, from)) {
     colors[clean] = colors[from];
     delete colors[from];
@@ -409,7 +409,7 @@ export function removeSelectOption(
 ): { config: DatabaseConfig; writes: RowWrite[] } | null {
   const property = optionsProperty(config, propertyId);
   if (!property || !(property.options ?? []).includes(name)) return null;
-  const colors = { ...(property.option_colors ?? {}) };
+  const colors = { ...property.option_colors };
   delete colors[name];
   const next = withProperties(config, config.properties.map((item) => (item.id === propertyId ? { ...item, options: (item.options ?? []).filter((option) => option !== name), option_colors: colors } : item)));
   return {
@@ -1092,7 +1092,7 @@ export function changeViewKind(
 
 /** A row with values set, over the values it has. */
 export function rowValues(row: Pick<NotePage, "properties">, values: Record<string, string>): Pick<NotePage, "properties"> {
-  return { properties: { ...(row.properties ?? {}), ...values } };
+  return { properties: { ...row.properties, ...values } };
 }
 
 /** What a copy of a column writes on each row that has something in the
@@ -1106,7 +1106,7 @@ export function copiedColumn(rows: readonly NotePage[], sourceId: string, copy: 
   return rows.flatMap((row): Array<{ id: string; patch: Partial<Pick<NotePage, "properties" | "property_files">> }> => {
     if (copy.type === "image") {
       const files = row.property_files?.[sourceId];
-      return files?.length ? [{ id: row.id, patch: { property_files: { ...(row.property_files ?? {}), [copy.id]: files } } }] : [];
+      return files?.length ? [{ id: row.id, patch: { property_files: { ...row.property_files, [copy.id]: files } } }] : [];
     }
     const value = row.properties?.[sourceId];
     return value ? [{ id: row.id, patch: rowValues(row, { [copy.id]: value }) }] : [];
@@ -1712,7 +1712,7 @@ export function visibleProperties(view: Pick<DatabaseView, "hidden">, properties
 
 /** The view with `column` running `kind` in its footer — or nothing, null. */
 export function withCalc(view: DatabaseView, column: string, kind: string | null): DatabaseView {
-  const calcs: Record<string, string> = { ...(view.calcs ?? {}) };
+  const calcs: Record<string, string> = { ...view.calcs };
   if (kind) calcs[column] = kind;
   else delete calcs[column];
   const next: DatabaseView = { ...view };

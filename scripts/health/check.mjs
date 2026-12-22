@@ -240,7 +240,7 @@ export function buildInitialRatchet(scan, limits = DEFAULT_LIMITS) {
  * Returns { passed, violations, improvements }.
  */
 export function evaluateRatchet(scan, ratchet) {
-  const lim = { ...DEFAULT_LIMITS, ...(ratchet.limits || {}) };
+  const lim = { ...DEFAULT_LIMITS, ...ratchet.limits };
   const baseFiles = ratchet.files || {};
   const baseFuncs = ratchet.funcs || {};
   const baseStates = ratchet.webStates || {};
@@ -423,7 +423,7 @@ export function evaluateRatchet(scan, ratchet) {
  * Strictly one-way downward ratchet: never raises any limit or adds new exemptions.
  */
 export function computeRatcheted(scan, ratchet) {
-  const lim = { ...DEFAULT_LIMITS, ...(ratchet.limits || {}) };
+  const lim = { ...DEFAULT_LIMITS, ...ratchet.limits };
   const next = {
     version: ratchet.version || 1,
     limits: {

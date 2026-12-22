@@ -365,7 +365,7 @@ async function handleSetRowProperty(opened: OpenedHost, input: Parameters<NonNul
     });
     if (files.length > MAX_ROW_IMAGES) refuse("bad_request", `A cell holds at most ${MAX_ROW_IMAGES} pictures.`);
     return change(h, () => {
-      h.workspace.updatePage(row.id, { property_files: { ...(row.property_files ?? {}), [key]: files } });
+      h.workspace.updatePage(row.id, { property_files: { ...row.property_files, [key]: files } });
       return { page_id: row.id, property_id: key, images: files.length };
     });
   }

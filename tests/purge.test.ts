@@ -427,9 +427,7 @@ test("UC-57 AC-03 HTTP: POST /api/pages/:id/purge responds in milliseconds for 2
       collection: "pages",
       id: pid,
       action: "put",
-      value: pageValue(pid, `HTTP 2K ${i}`, aliceUser.id, {
-        ...(i > 0 ? { parent_id: `http2k_${Math.floor((i - 1) / 5)}` } : { archived: true, archived_at: new Date().toISOString() }),
-      }),
+      value: pageValue(pid, `HTTP 2K ${i}`, aliceUser.id, (i > 0 ? { parent_id: `http2k_${Math.floor((i - 1) / 5)}` } : { archived: true, archived_at: new Date().toISOString() })),
       base: null,
     });
   }
@@ -520,9 +518,7 @@ test("UC-57 AC-06 & AC-07: shared/nested trees clean up memberships & restart re
       collection: "pages",
       id: pid,
       action: "put",
-      value: pageValue(pid, `Restart ${i}`, aliceUser.id, {
-        ...(i > 0 ? { parent_id: `restart_${Math.floor((i - 1) / 3)}` } : { archived: true, archived_at: new Date().toISOString() }),
-      }),
+      value: pageValue(pid, `Restart ${i}`, aliceUser.id, (i > 0 ? { parent_id: `restart_${Math.floor((i - 1) / 3)}` } : { archived: true, archived_at: new Date().toISOString() })),
       base: null,
     });
   }

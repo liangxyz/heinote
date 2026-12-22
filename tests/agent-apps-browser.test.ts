@@ -69,7 +69,7 @@ const SCRIPTED_APP = `<!doctype html><html><body>
       });
     });
   });
-<\/script></body></html>`;
+</script></body></html>`;
 
 const PLAIN_APP = `<!doctype html><html><body><h2>静态卡片</h2><p>纯 HTML 自动运行。</p></body></html>`;
 

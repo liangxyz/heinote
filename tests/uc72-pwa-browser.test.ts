@@ -36,14 +36,6 @@ async function register(page: Page, handle: string) {
   await expect(identity).toBeVisible();
 }
 
-async function login(page: Page, handle: string) {
-  await page.goto(server.url);
-  await page.locator('input[name="handle"]').fill(handle);
-  await page.locator('input[name="password"]').fill(password);
-  await page.getByRole("button", { name: "登录", exact: true }).click();
-  await expect(page.getByRole("button", { name: "切换空间", exact: true })).toBeVisible();
-}
-
 async function waitForMirrorPersisted(page: Page, minPages = 1, expectedBlockText?: string) {
   await expect.poll(async () => {
     return page.evaluate(async ({ expectedPages, expectedText }) => {

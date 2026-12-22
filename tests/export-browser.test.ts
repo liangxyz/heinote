@@ -1,7 +1,6 @@
 import { PDFDict, PDFDocument, PDFName, PDFRawStream, PageSizes } from "pdf-lib";
 import sharp from "sharp";
 import { test, expect, type Page } from "@playwright/test";
-import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";

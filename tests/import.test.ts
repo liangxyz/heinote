@@ -276,7 +276,7 @@ test("Obsidian：子目录相对路径 ./ 与 ../ 解析", async (t) => {
   const subBlocks = (await blocks(b)).filter((x) => x.page === subNote.id);
   const runs = subBlocks.flatMap((x) => x.content ?? []);
   const images = runs.filter((r: Json) => r.embed?.mention?.kind === "image").map((r: Json) => r.embed.mention.file.name);
-  assert.deepEqual(images.sort(), ["同级图.png", "架构图.png"]);
+  assert.deepEqual(images.sort((a, b) => a.localeCompare(b)), ["同级图.png", "架构图.png"]);
   const pageLink = runs.find((r: Json) => r.embed?.mention?.kind === "page");
   assert.equal(pageLink?.embed?.mention?.page_id, overview.id);
 });
@@ -311,7 +311,6 @@ test("导入进行中：读请求正常响应，写请求明确拒绝", async (t
 
   // While it runs: reads keep working, including the job's own progress.
   let sawRunning = false;
-  let saw503 = false;
   let sawDone = false;
   for (let i = 0; i < 600; i += 1) {
     const job = await b.request(`/api/account/import/${started.body.id}`);
@@ -322,8 +321,7 @@ test("导入进行中：读请求正常响应，写请求明确拒绝", async (t
     const probe = await b.request("/api/session");
     assert.equal(probe.status, 200, "session endpoint must answer during import");
     const write = await b.request("/api/spaces", { method: "POST", body: { name: "x" } });
-    if (write.status === 503) saw503 = true;
-    else assert.ok(write.status === 200 || write.status === 201, `unexpected write status ${write.status}`);
+    assert.ok(write.status === 200 || write.status === 201 || write.status === 503, `unexpected write status ${write.status}`);
     await new Promise((resolve) => setTimeout(resolve, 30));
   }
   assert.ok(sawRunning, "import should still be running when we poll");

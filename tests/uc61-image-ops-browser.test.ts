@@ -285,7 +285,6 @@ test("handles Finder filename pastes, items-only pastes, replace, resize reset, 
 
   // AC-02: items-only clipboard paste into a new line with inline words.
   await page.locator(".doc__pad").click();
-  const secondEditable = page.locator(".block__editable").last();
   await page.keyboard.type("同行保留文字 ");
   await dispatchPaste(page, ".block:last-child .block__editable", { file: imgC, itemsOnly: true });
   await expect(page.locator('.mention[data-mention="image"]')).toHaveCount(2);

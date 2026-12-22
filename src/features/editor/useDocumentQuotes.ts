@@ -201,14 +201,14 @@ function useQuoteHighlightSync(
 
     const rafId = window.requestAnimationFrame(syncQuoteVisuals);
     const stopHover = subscribeHoveredQuoteAnchor(syncQuoteVisuals);
+    const mountedRoot = blocksRef.current;
     return () => {
       window.cancelAnimationFrame(rafId);
       stopHover();
       clearChatQuoteHighlights(surfaceId);
       quotePhraseHitsRef.current = [];
-      const root = blocksRef.current;
-      if (root) {
-        for (const prev of root.querySelectorAll<HTMLElement>(".block.is-quote-hover")) {
+      if (mountedRoot) {
+        for (const prev of mountedRoot.querySelectorAll<HTMLElement>(".block.is-quote-hover")) {
           prev.classList.remove("is-quote-hover");
         }
       }

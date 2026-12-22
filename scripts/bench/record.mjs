@@ -42,8 +42,8 @@ export function mergeBenchRecord(history, entry) {
     records[idx] = {
       ...prev,
       ...entry,
-      server: { ...(prev.server || {}), ...(entry.server || {}) },
-      web: { ...(prev.web || {}), ...(entry.web || {}) },
+      server: { ...prev.server, ...entry.server },
+      web: { ...prev.web, ...entry.web },
     };
   } else {
     records.push({

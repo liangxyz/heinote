@@ -613,7 +613,7 @@ export function App() {
     }
     if (selectedPageId) setDrawerOpen(false);
     closePeek();
-  }, [closeHistory, closePeek, selectedPageId, setDrawerOpen]);
+  }, [closeHistory, closePeek, selectedPageId, setDrawerOpen, setHistoryOpen]);
 
   // The graph opened in the page pane takes the page's history with it.
   useEffect(() => {

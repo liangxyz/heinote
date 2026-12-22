@@ -96,9 +96,9 @@ export function AudioPlayer({
       setError(null);
       claimActiveAudio(el);
       el.playbackRate = rate;
-      const promise = el.play();
-      if (promise && typeof promise.catch === "function") {
-        promise.catch(() => {
+      const promise = el.play() as Promise<void> | undefined;
+      if (promise !== undefined && typeof promise.catch === "function") {
+        void promise.catch(() => {
           releaseActiveAudio(el);
           setPlaying(false);
           setError("当前浏览器暂不支持播放此音频格式");

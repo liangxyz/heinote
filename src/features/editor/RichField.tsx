@@ -257,12 +257,14 @@ export function RichField({
   }, []);
 
   /* Capture a basis only after these shared runs are actually in the DOM. */
+  const collabPageId = collaboration?.pageId;
+  const collabKey = collaboration?.key;
   useLayoutEffect(() => {
     sync.current = () => {
       const element = ref.current;
       if (!element || composing.current) return;
-      const nextBound = collaboration ? renderedText(collaboration.pageId, collaboration.key) : null;
-      const useBound = Boolean(nextBound && collaboration && !hasPendingRawPageWrites(collaboration.pageId));
+      const nextBound = collabPageId && collabKey ? renderedText(collabPageId, collabKey) : null;
+      const useBound = Boolean(nextBound && collabPageId && !hasPendingRawPageWrites(collabPageId));
       const wantedContent = useBound && nextBound ? grammar.normalize(contentOfRuns(nextBound.shown)) : content;
       const html = grammar.html(wantedContent);
       if (document.activeElement !== element) {
@@ -271,7 +273,7 @@ export function RichField({
         const showing = shownWords(element, grammar);
         if (!sameInlineContent(showing, wantedContent) || !hasCleanEditableDom(element, grammar.tags)) {
           const selection = selectionOffsets(element);
-          const caretOps = collaboration ? consumePendingCaretOps(collaboration.pageId, collaboration.key) : [];
+          const caretOps = collabPageId && collabKey ? consumePendingCaretOps(collabPageId, collabKey) : [];
           const shown = inlinePlainText(showing);
           const wanted = inlinePlainText(wantedContent);
           element.innerHTML = html;
@@ -282,8 +284,8 @@ export function RichField({
               caretOps.length ? transformTextOffset(selection.end, caretOps, "right") : keptOffset(shown, wanted, selection.end),
             );
           }
-        } else if (collaboration) {
-          consumePendingCaretOps(collaboration.pageId, collaboration.key);
+        } else if (collabPageId && collabKey) {
+          consumePendingCaretOps(collabPageId, collabKey);
         }
       }
       element.toggleAttribute("data-blank", !element.textContent);
@@ -291,7 +293,7 @@ export function RichField({
       lastInput.current = wantedContent;
     };
     sync.current();
-  }, [content, grammar, collaboration?.pageId, collaboration?.key, collaborationTick]);
+  }, [content, grammar, collabPageId, collabKey, collaborationTick]);
 
   useLayoutEffect(() => {
     const element = ref.current;

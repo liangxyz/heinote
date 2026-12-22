@@ -404,6 +404,7 @@ export function DocumentEditor({
   });
 
   const rowHandlers = useRef<Omit<BlockActions, "describeMention"> | null>(null);
+  // oxlint-disable-next-line react-hooks/exhaustive-deps -- intentionally syncs ref with latest render closures without calling setState
   useLayoutEffect(() => {
     rowHandlers.current = buildRowHandlers({
       page, tree, embed, subtreeRootId, readOnly, effectiveChatOpen: quotes.effectiveChatOpen,

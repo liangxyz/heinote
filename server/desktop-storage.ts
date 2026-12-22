@@ -96,7 +96,7 @@ export function createDesktopStorageBridge(options: {
       return await fetch(`${base}${path}`, {
         method,
         headers,
-        body: encoded,
+        ...(encoded !== undefined ? { body: encoded } : {}),
         signal: controller.signal,
       });
     } finally {

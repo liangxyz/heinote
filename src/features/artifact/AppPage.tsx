@@ -100,6 +100,8 @@ function BindingDetail({
   );
 }
 
+const EMPTY_BINDINGS: NonNullable<NonNullable<NotePage["app"]>["databases"]> = [];
+
 export function AppPage({ page, fullscreen = false, onToggleFullscreen }: Props) {
   const pages = usePages();
   const { canEdit, updatePage, selectPage, preferences } = useWorkspace();
@@ -116,7 +118,7 @@ export function AppPage({ page, fullscreen = false, onToggleFullscreen }: Props)
   const [adding, setAdding] = useState(false);
 
   const shown = dirty ? draft : (app.draft ?? app.enabled ?? "");
-  const bindings = app.databases ?? [];
+  const bindings = app.databases ?? EMPTY_BINDINGS;
   const appScope = spaceOfPage(pages, page.id);
   const databases = useMemo(
     () => Object.values(pages).filter((entry) => entry.kind === "database" && !inTrash(pages, entry.id) && spaceOfPage(pages, entry.id) === appScope),
@@ -139,7 +141,7 @@ export function AppPage({ page, fullscreen = false, onToggleFullscreen }: Props)
   }, [bindings, pages]);
 
   const patchApp = (next: Partial<NonNullable<NotePage["app"]>>) =>
-    updatePage(page.id, { app: { ...(page.app ?? {}), ...next } });
+    updatePage(page.id, { app: { ...page.app, ...next } });
   const saveDraft = () => { patchApp({ draft: shown }); setDirty(false); };
   const enable = () => {
     if (!shown.trim()) return;

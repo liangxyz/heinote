@@ -51,7 +51,7 @@ export function isHealthyStructuralEdge(edge) {
  * and longest chain depth on the condensed DAG.
  */
 export function analyzeCouplingGraph(edgeSet) {
-  const allEdges = [...edgeSet].sort();
+  const allEdges = [...edgeSet].sort((a, b) => a.localeCompare(b));
   const netEdges = allEdges.filter((e) => !isHealthyStructuralEdge(e));
 
   const adj = new Map();
@@ -97,12 +97,12 @@ export function analyzeCouplingGraph(edgeSet) {
         comp.push(w);
         if (w === v) break;
       }
-      comp.sort();
+      comp.sort((a, b) => a.localeCompare(b));
       sccs.push(comp);
     }
   }
 
-  for (const n of [...nodes].sort()) {
+  for (const n of [...nodes].sort((a, b) => a.localeCompare(b))) {
     if (!indices.has(n)) strongconnect(n);
   }
 
@@ -157,7 +157,7 @@ export const DUP_WINDOW = 12;
 export const DUP_MIN_WINDOW_CHARS = 220;
 export const DUP_MAX_IDIOM_FILES = 8;
 
-const TRIVIAL_NORM_LINE_RE = /^(?:[{}\[\](),;:]+|(?:package|import|export\s+type)\b.*|\}\s*else\s*\{|if\s+err\s*!=\s*nil\s*\{|return(?:\s+(?:nil|err|null|undefined|false|true))?;?)$/;
+const TRIVIAL_NORM_LINE_RE = /^(?:[{}[\](),;:]+|(?:package|import|export\s+type)\b.*|\}\s*else\s*\{|if\s+err\s*!=\s*nil\s*\{|return(?:\s+(?:nil|err|null|undefined|false|true))?;?)$/;
 
 export function normalizeCodeLine(line) {
   const trimmed = line.trim();
@@ -197,7 +197,7 @@ export function extractDupShingles(lines) {
   }
   const normCount = norm.length;
   const winCount = Math.max(0, normCount - DUP_WINDOW + 1);
-  const hashes = new Array(winCount);
+  const hashes = Array.from({ length: winCount });
   const starts = new Int32Array(winCount);
   const ends = new Int32Array(winCount);
 
@@ -350,7 +350,7 @@ export class DuplicationTracker {
     const pairHashes = new Map(); // "fileA\0fileB" -> Set<hash>
     for (const [h, fileSet] of this.hashIndex.entries()) {
       if (fileSet.size < 2 || fileSet.size > DUP_MAX_IDIOM_FILES) continue;
-      const arr = [...fileSet].sort();
+      const arr = [...fileSet].sort((a, b) => a.localeCompare(b));
       for (let i = 0; i < arr.length; i++) {
         for (let j = i + 1; j < arr.length; j++) {
           const a = arr[i];
@@ -629,7 +629,7 @@ const TS_DECL_RE = /^(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s+([A-Za
 const TS_ARROW_RE = /^(?:export\s+)?(?:const|let)\s+([A-Za-z_$][A-Za-z0-9_$]*)(?:\s*:[^=]+)?\s*=\s*(?:async\s+)?(?:\(|[A-Za-z_$][A-Za-z0-9_$]*\s*=>)/;
 const TS_METHOD_RE = /^\s{2}(?:(?:public|private|protected|readonly|static|override|async)\s+)*([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>]*>)?\s*\(/;
 const TS_KW_IGNORE = new Set(["if", "for", "while", "switch", "catch", "constructor", "return", "else", "try", "do", "new", "typeof", "delete", "throw"]);
-const TYPE_BRACE_PREFIX_RE = /[:|&<,(=[\?;]/;
+const TYPE_BRACE_PREFIX_RE = /[:|&<,(=[?;]/;
 
 function extractTsLongFuncs(filePath, lines) {
   const isTsx = filePath.endsWith(".tsx");
