@@ -1,5 +1,5 @@
 import { FileDown, FileType, FileText, FileCode, Image as ImageIcon, Table } from "lucide-react";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Modal } from "../../components/Modal";
 import { Select } from "../../components/Select";
 import { pageName } from "../../core/block-tree";
@@ -72,11 +72,22 @@ export function ExportDialog({
   const formats = isDatabase
     ? DATABASE_FORMATS
     : (sourceOption ? [sourceOption, ...documentFormats] : documentFormats);
-  const [format, setFormat] = useState<DialogFormat>(formats[0].id);
+  // Keep user's explicit choice, while defaulting to `formats[0]` so late-loaded
+  // `block_tree` / `sourceSpec` automatically promotes `"source"` without stale `"markdown"`.
+  const [selectedFormat, setSelectedFormat] = useState<DialogFormat | null>(null);
+  const format: DialogFormat = selectedFormat && formats.some((item) => item.id === selectedFormat)
+    ? selectedFormat
+    : formats[0].id;
   const views = isDatabase ? page.database!.views : [];
   const [viewId, setViewId] = useState<string>(() => isDatabase ? activeView(page.database!, preferences.database_views[page.id]).id : "");
   const [busy, setBusy] = useState(false);
   const viewSelectId = useId();
+
+  useEffect(() => {
+    if (document && page.block_tree === undefined) {
+      void document.loadPages([page.id]).catch(() => undefined);
+    }
+  }, [document, page.block_tree, page.id]);
 
   const run = async () => {
     if (format === "png") {
@@ -114,7 +125,7 @@ export function ExportDialog({
               aria-checked={format === item.id}
               disabled={busy}
               className={`export-dialog__format${format === item.id ? " is-on" : ""}`}
-              onClick={() => setFormat(item.id)}
+              onClick={() => setSelectedFormat(item.id)}
             >
               <Icon size={19} aria-hidden="true" />
               <span className="export-dialog__format-text">

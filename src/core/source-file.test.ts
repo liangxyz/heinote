@@ -183,36 +183,78 @@ describe("resolveSourceFileExport and extractSourceFileContent", () => {
     expect(resolveSourceFileExport(txtRenamed)?.fileName).toBe("说明.txt");
   });
 
-  it("auto-recognizes legacy pure-code pages without source_file metadata and typst pages, while ignoring normal notes", () => {
+  it("auto-recognizes legacy source/text pages without source_file (even with mixed blocks), while ignoring prose notes", () => {
     const sqlBlock = makeBlock("code", "SELECT now();", 1024, { language: "sql" });
+    const zwspEmpty = makeBlock("text", "\u200B  \uFEFF", 1536);
     const legacySql = makePage({
       id: "p_legacy",
-      title: "stevedb.sql",
-      block_tree: { by_id: { [sqlBlock.id]: sqlBlock } },
+      title: " stevedb.sql\u200B ",
+      block_tree: { by_id: { [sqlBlock.id]: sqlBlock, [zwspEmpty.id]: zwspEmpty } },
     });
     expect(resolveSourceFileExport(legacySql)).toMatchObject({
       fileName: "stevedb.sql",
       ext: ".sql",
       mode: "code",
     });
+    // Invisible-whitespace placeholder block is ignored rather than adding a blank line.
     expect(extractSourceFileContent(legacySql)).toBe("SELECT now();");
 
-    // Legacy page with mixed prose text + code is treated as a regular note (not misclassified).
-    const prose = makeBlock("text", "这是一篇关于 SQL 的笔记", 512);
+    // Legacy .sql page with mixed remarks, divider, heading, or child mention still resolves to .sql.
+    const remark = makeBlock("text", "-- 备注：线上库导出", 512);
+    const divider = makeBlock("divider", "", 2048);
+    const heading = makeBlock("heading2", "补充说明", 3072);
     const mixedLegacy = makePage({
       id: "p_mixed",
       title: "stevedb.sql",
-      block_tree: { by_id: { [prose.id]: prose, [sqlBlock.id]: sqlBlock } },
+      block_tree: {
+        by_id: {
+          [remark.id]: remark,
+          [sqlBlock.id]: sqlBlock,
+          [zwspEmpty.id]: zwspEmpty,
+          [divider.id]: divider,
+          [heading.id]: heading,
+        },
+      },
     });
-    expect(resolveSourceFileExport(mixedLegacy)).toBeNull();
+    expect(resolveSourceFileExport(mixedLegacy)).toMatchObject({
+      fileName: "stevedb.sql",
+      ext: ".sql",
+      labelSuffix: ".sql",
+      mode: "code",
+    });
+    expect(extractSourceFileContent(mixedLegacy)).toBe("-- 备注：线上库导出\nSELECT now();\n---\n补充说明");
 
-    // Ordinary document & database pages return null.
+    // Explicit legacy `.txt` document without source_file resolves to plain-text export.
+    const txtLine1 = makeBlock("text", "第一行说明", 1024);
+    const txtLine2 = makeBlock("text", "第二行说明", 2048);
+    const legacyTxt = makePage({
+      id: "p_legacy_txt",
+      title: "部署说明.txt",
+      block_tree: { by_id: { [txtLine1.id]: txtLine1, [txtLine2.id]: txtLine2 } },
+    });
+    expect(resolveSourceFileExport(legacyTxt)).toMatchObject({
+      fileName: "部署说明.txt",
+      ext: ".txt",
+      labelSuffix: ".txt",
+      mode: "text",
+    });
+    expect(extractSourceFileContent(legacyTxt)).toBe("第一行说明\n第二行说明");
+
+    // Pure-prose notes with code-like or domain titles (no code block) are NOT misclassified.
+    const prose = makeBlock("text", "这是一篇关于技术选型的纯散文笔记", 512);
+    expect(resolveSourceFileExport(makePage({ id: "p_node", title: "Node.js", block_tree: { by_id: { [prose.id]: prose } } }))).toBeNull();
+    expect(resolveSourceFileExport(makePage({ id: "p_us", title: "U.S", block_tree: { by_id: { [prose.id]: prose } } }))).toBeNull();
+    expect(resolveSourceFileExport(makePage({ id: "p_mk", title: "Makefile", block_tree: { by_id: { [prose.id]: prose } } }))).toBeNull();
+    expect(resolveSourceFileExport(makePage({ id: "p_org", title: "python.org", block_tree: { by_id: { [prose.id]: prose } } }))).toBeNull();
+
+    // Ordinary document (even with code blocks) & database pages return null.
     const normalNote = makePage({
       id: "p_normal",
       title: "周会纪要",
-      block_tree: { by_id: { [prose.id]: prose } },
+      block_tree: { by_id: { [prose.id]: prose, [sqlBlock.id]: sqlBlock } },
     });
     expect(resolveSourceFileExport(normalNote)).toBeNull();
+    expect(resolveSourceFileExport(makePage({ id: "p_about_sql", title: "关于 stevedb.sql 的笔记", block_tree: { by_id: { [sqlBlock.id]: sqlBlock } } }))).toBeNull();
     expect(resolveSourceFileExport(makePage({ id: "p_db", kind: "database", title: "清单.sql" }))).toBeNull();
 
     // Typst pages export as `.typ`.

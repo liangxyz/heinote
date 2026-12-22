@@ -152,7 +152,7 @@ X-HeiNote-Profile: ra_...   # 可选：一机共享设备令牌时指定已注�
 
 `GET /pages/:id/markdown` 返回 `{"id","title","revision","scope","markdown"}`，其中 `markdown` 是正文按复制与导出相同规则序列化的结果：文档页将标题、列表、todo、引用、代码块、数学公式块（`$$...$$`）、表格、分割线展开为 Markdown 结构并保留行内标记与公式；画布页（`kind: "canvas"`）按空间阅读顺序 `(y, x)` 线性展开分组（`##`）、卡片正文、形状文字与末尾连线关系清单；Typst 排版页（`kind: "typst"`）返回带 ```` ```typst ```` 围栏的源码（多模块按文件名分段）。页面提及写为页面标题，附件写为可下载链接（`/api/v1/files/<scope>?path=…`，需要同一令牌访问）。这是可读投影，不保留块 ID、画布坐标、提及身份或不可序列化的结构；写回请使用 `PATCH` 的 `markdown`/`text` 或 `insert_blocks` / `operations`。应用与数据库页面返回 400。
 
-`GET /pages/:id/raw` 仅适用于导入的源码/配置/纯文本页面（带 `source_file` 元数据或存量纯代码块源码页）以及 Typst 页面（`kind: "typst"`），返回 `{"id","title","revision","scope","fileName","ext","mimeType","mode","content"}`，`content` 为去掉 Markdown 标题与代码围栏的原始纯文本（大文件多分片代码块自动无缝拼接，纯文本页按行还原）。普通手写笔记、数据库、画布、演示文稿及应用页面返回 400（`code: "not_source_file"`）。
+`GET /pages/:id/raw` 仅适用于导入的源码/配置/纯文本页面（带 `source_file` 元数据，或带源码/纯文本后缀的存量页面）以及 Typst 页面（`kind: "typst"`），返回 `{"id","title","revision","scope","fileName","ext","mimeType","mode","content"}`，`content` 为去掉 Markdown 标题与代码围栏的原始纯文本（大文件多分片代码块自动无缝拼接，纯文本页按行还原）。普通手写笔记、数据库、画布、演示文稿及应用页面返回 400（`code: "not_source_file"`）。
 
 更新输入：
 

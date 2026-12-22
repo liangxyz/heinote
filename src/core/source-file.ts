@@ -43,8 +43,22 @@ const SOURCE_MIMES: Record<string, string> = {
   ".sql": "application/sql;charset=utf-8",
 };
 
+const INVISIBLE_WS_RE = /[\s\u200B-\u200D\u2060\uFEFF]+/g;
+const EDGE_INVISIBLE_WS_RE = /^[\s\u200B-\u200D\u2060\uFEFF]+|[\s\u200B-\u200D\u2060\uFEFF]+$/g;
+/** Plain-text extensions recognized on legacy pages without `source_file` metadata
+ *  when explicitly present in the title (excludes `.org` to avoid domain titles). */
+const LEGACY_TEXT_EXTS = new Set(["txt", "text", "rst", "adoc", "asciidoc"]);
+
 function mimeForSourceExt(ext: string): string {
   return SOURCE_MIMES[ext.toLowerCase()] ?? "text/plain;charset=utf-8";
+}
+
+function cleanTitle(page: NotePage): string {
+  return pageName(page).replace(EDGE_INVISIBLE_WS_RE, "");
+}
+
+function hasVisibleText(text: string): boolean {
+  return text.replace(INVISIBLE_WS_RE, "").length > 0;
 }
 
 function isEmptyPlaceholderBlock(block: Block): boolean {
@@ -52,24 +66,20 @@ function isEmptyPlaceholderBlock(block: Block): boolean {
   if (block.file || block.table || block.embed) return false;
   for (const run of block.content ?? []) {
     if (run.mention) return false;
-    if (run.text.trim().length > 0) return false;
+    if (hasVisibleText(run.text)) return false;
   }
   return true;
 }
 
 /** Legacy compatibility: recognizes pages imported before `source_file` existed
- *  (single document whose title has a known source/config filename and whose
- *  non-empty body consists solely of `code` blocks). */
-function isLegacyPureCodeBody(tree: BlockTree): boolean {
-  let codeCount = 0;
+ *  (document whose title has a known source/config filename and whose body
+ *  contains at least one `code` block, even if user remarks or other blocks
+ *  were mixed in later). */
+function hasCodeBlock(tree: BlockTree): boolean {
   for (const block of Object.values(tree.by_id)) {
-    if (block.kind === "code") {
-      codeCount += 1;
-      continue;
-    }
-    if (!isEmptyPlaceholderBlock(block)) return false;
+    if (block.kind === "code") return true;
   }
-  return codeCount > 0;
+  return false;
 }
 
 /** Resolves the download filename when `page.source_file` metadata is present,
@@ -77,7 +87,7 @@ function isLegacyPureCodeBody(tree: BlockTree): boolean {
 function fileNameFromMetadata(page: NotePage, metaName: string, metaKind: "code" | "text"): string {
   const safeMeta = safeName(metaName);
   const { ext: origExt } = splitFileName(safeMeta);
-  const currentTitle = pageName(page).trim();
+  const currentTitle = cleanTitle(page);
   if (!currentTitle || currentTitle === "未命名笔记") return safeMeta;
   const safeTitle = safeName(currentTitle);
   if (!origExt) return safeTitle;
@@ -94,7 +104,7 @@ function fileNameFromMetadata(page: NotePage, metaName: string, metaKind: "code"
  *  Returns `null` for ordinary notes, databases, canvases, slides, apps, etc. */
 export function resolveSourceFileExport(page: NotePage): SourceFileSpec | null {
   if (page.kind === "typst") {
-    const rawTitle = pageName(page).trim();
+    const rawTitle = cleanTitle(page);
     const base = rawTitle && rawTitle !== "未命名笔记" ? rawTitle : DEFAULT_TYPST_MAIN_FILE;
     const withExt = /\.typ$/i.test(base) ? base : `${base}.typ`;
     const fileName = safeName(withExt);
@@ -122,11 +132,16 @@ export function resolveSourceFileExport(page: NotePage): SourceFileSpec | null {
   }
 
   if (!page.block_tree) return null;
-  const rawTitle = pageName(page).trim();
+  const rawTitle = cleanTitle(page);
   if (!rawTitle || rawTitle === "未命名笔记") return null;
   const classified = classifyImportFile(rawTitle);
-  if (classified.kind !== "code") return null;
-  if (!isLegacyPureCodeBody(page.block_tree)) return null;
+  let mode: "code" | "text" | null = null;
+  if (classified.kind === "code" && hasCodeBlock(page.block_tree)) {
+    mode = "code";
+  } else if (classified.kind === "text" && LEGACY_TEXT_EXTS.has(classified.ext)) {
+    mode = "text";
+  }
+  if (!mode) return null;
 
   const fileName = safeName(rawTitle);
   const ext = splitFileName(fileName).ext.toLowerCase();
@@ -135,7 +150,7 @@ export function resolveSourceFileExport(page: NotePage): SourceFileSpec | null {
     ext,
     labelSuffix: ext || fileName,
     mimeType: mimeForSourceExt(ext),
-    mode: "code",
+    mode,
   };
 }
 

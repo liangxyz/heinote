@@ -473,21 +473,28 @@ test("Issue #29: source/text pages default to raw file export and directory ZIP 
   });
   expect(folder.status).toBe(201);
 
-  // 1. Legacy-style pure code page (no source_file metadata, .sql title + code block only).
+  // 1. Legacy-style .sql page (no source_file metadata) with code block + mixed remark text & divider.
   const legacySql = await agent(token, "POST", "/api/v1/pages", {
     title: "stevedb.sql",
-    markdown: "```sql\nCREATE TABLE demo (id INT);\nSELECT * FROM demo;\n```",
+    markdown: "```sql\nCREATE TABLE demo (id INT);\nSELECT * FROM demo;\n```\n\n---\n\n-- 补充查询备注",
     parentId: folder.body.id,
   });
   expect(legacySql.status).toBe(201);
 
-  // 2. Ordinary note (must NOT show raw source option).
+  // 2. Ordinary note and prose-only code-like title note (must NOT show raw source option).
   const normalNote = await agent(token, "POST", "/api/v1/pages", {
     title: "普通笔记页",
     text: "普通正文内容。",
     parentId: folder.body.id,
   });
   expect(normalNote.status).toBe(201);
+
+  const proseJsNote = await agent(token, "POST", "/api/v1/pages", {
+    title: "Node.js",
+    text: "纯文字笔记，没有代码块。",
+    parentId: folder.body.id,
+  });
+  expect(proseJsNote.status).toBe(201);
 
   // 3. Imported .txt file via sidebar file input (writes `source_file` metadata on client import).
   await page.reload();
@@ -496,16 +503,18 @@ test("Issue #29: source/text pages default to raw file export and directory ZIP 
   if (await expand.count()) await expand.click();
 
   // Verify ordinary note export dialog is unchanged (4 options, Markdown checked by default, no 原文件).
-  await page.locator(".tree-row__main").filter({ hasText: "普通笔记页" }).first().click();
-  await page.getByRole("button", { name: "More page actions", exact: true }).click();
-  await page.getByRole("menuitem", { name: "导出…", exact: true }).click();
-  const normalDialog = page.locator(".export-dialog");
-  await expect(normalDialog.getByRole("radio")).toHaveCount(4);
-  await expect(normalDialog.getByRole("radio", { name: /原文件/ })).toHaveCount(0);
-  await expect(normalDialog.getByRole("radio", { name: /Markdown/ })).toHaveAttribute("aria-checked", "true");
-  await normalDialog.getByRole("button", { name: "取消", exact: true }).click();
+  for (const proseTitle of ["普通笔记页", "Node.js"]) {
+    await page.locator(".tree-row__main").filter({ hasText: proseTitle }).first().click();
+    await page.getByRole("button", { name: "More page actions", exact: true }).click();
+    await page.getByRole("menuitem", { name: "导出…", exact: true }).click();
+    const normalDialog = page.locator(".export-dialog");
+    await expect(normalDialog.getByRole("radio")).toHaveCount(4);
+    await expect(normalDialog.getByRole("radio", { name: /原文件/ })).toHaveCount(0);
+    await expect(normalDialog.getByRole("radio", { name: /Markdown/ })).toHaveAttribute("aria-checked", "true");
+    await normalDialog.getByRole("button", { name: "取消", exact: true }).click();
+  }
 
-  // Verify stevedb.sql export dialog shows 原文件（.sql） first and selected by default, downloading pure SQL.
+  // Verify legacy stevedb.sql (even with mixed divider/remark text) shows 原文件（.sql） first and selected by default.
   await page.locator(".tree-row__main").filter({ hasText: "stevedb.sql" }).first().click();
   await page.getByRole("button", { name: "More page actions", exact: true }).click();
   await page.getByRole("menuitem", { name: "导出…", exact: true }).click();
@@ -522,7 +531,7 @@ test("Issue #29: source/text pages default to raw file export and directory ZIP 
   const sqlDownload = await sqlDownloaded;
   expect(sqlDownload.suggestedFilename()).toBe("stevedb.sql");
   const sqlText = await readFile((await sqlDownload.path())!, "utf-8");
-  expect(sqlText).toBe("CREATE TABLE demo (id INT);\nSELECT * FROM demo;");
+  expect(sqlText).toBe("CREATE TABLE demo (id INT);\nSELECT * FROM demo;\n---\n-- 补充查询备注");
   expect(sqlText).not.toContain("```");
   expect(sqlText).not.toContain("# stevedb.sql");
 

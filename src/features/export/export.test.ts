@@ -523,6 +523,20 @@ describe("exportPages + buildExport", () => {
       title: "settings.json",
       block_tree: blockTree(legacyJsonBlock),
     });
+    const legacyMixedSql = page({
+      id: "raw_legacy_mixed_sql",
+      title: "stevedb.sql",
+      block_tree: blockTree(
+        { id: id(), kind: "code", parent_id: null, order: 1024, language: "sql", content: [{ text: "SELECT 1;" }] } as Block,
+        textBlock("\u200B", null, 1536),
+        textBlock("-- 补充备注", null, 2048),
+      ),
+    });
+    const proseNodeNote = page({
+      id: "raw_prose_node",
+      title: "Node.js",
+      block_tree: blockTree(textBlock("这是一篇纯文字学习笔记")),
+    });
     const normalDoc = page({
       id: "raw_normal",
       title: "普通笔记",
@@ -530,7 +544,14 @@ describe("exportPages + buildExport", () => {
     });
     const rawSource: ExportSource = {
       ...source,
-      pages: { raw_sql: sqlPage, raw_txt: txtPage, raw_legacy_json: legacyJson, raw_normal: normalDoc },
+      pages: {
+        raw_sql: sqlPage,
+        raw_txt: txtPage,
+        raw_legacy_json: legacyJson,
+        raw_legacy_mixed_sql: legacyMixedSql,
+        raw_prose_node: proseNodeNote,
+        raw_normal: normalDoc,
+      },
     };
 
     const sqlFile = await buildExport(rawSource, await exportPages(rawSource, "raw_sql"), "source");
@@ -545,12 +566,17 @@ describe("exportPages + buildExport", () => {
     expect(jsonFile.name).toBe("settings.json");
     expect(await jsonFile.body.text()).toBe('{"ok":true}');
 
+    const legacyMixedFile = await buildExport(rawSource, await exportPages(rawSource, "raw_legacy_mixed_sql"), "source");
+    expect(legacyMixedFile.name).toBe("stevedb.sql");
+    expect(await legacyMixedFile.body.text()).toBe("SELECT 1;\n-- 补充备注");
+
     // Choosing Markdown explicitly on a source page still yields Markdown.
     const mdChoice = await buildExport(rawSource, await exportPages(rawSource, "raw_sql"), "markdown");
     expect(mdChoice.name).toBe("stevedb.sql.md");
     expect(await mdChoice.body.text()).toContain("```sql");
 
     await expect(buildExport(rawSource, await exportPages(rawSource, "raw_normal"), "source")).rejects.toThrow("原文件");
+    await expect(buildExport(rawSource, await exportPages(rawSource, "raw_prose_node"), "source")).rejects.toThrow("原文件");
   });
 
   it("restores original filenames and raw content inside directory ZIP exports with extension-preserving deduplication", async () => {
