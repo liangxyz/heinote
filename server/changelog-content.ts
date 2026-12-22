@@ -15,6 +15,24 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.138",
+    "date": "2026-12-22",
+    "items": [
+      {
+        "category": "feature",
+        "text": "管理后台全站面板与统计图表适配宽屏布局，在大屏显示器下充分舒展概览指标、趋势曲线与数据明细。"
+      },
+      {
+        "category": "improvement",
+        "text": "核心读写与实时协作性能提速：重写富文本 OT 变换热路径（耗时降低约 37%），引入 SQLite 有界语句缓存与 `/api/records` 原始 JSON 直出，并优化页面元数据投影与 FTS5 全文搜索（协作快照、页面列表与搜索提速 7%–37%）。"
+      },
+      {
+        "category": "fix",
+        "text": "接入类型感知静态质量门禁（`oxlint --type-aware` 与 Go `go vet`）并修复全仓存量问题，消除数据库视图在加载态切换时的条件 Hook 崩溃隐患、HTTP 请求头合并边界问题及多处 React Hooks 依赖与内存泄漏风险。"
+      }
+    ]
+  },
+  {
     "version": "0.1.137",
     "date": "2026-12-22",
     "items": [
