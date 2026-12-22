@@ -15,6 +15,16 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.137",
+    "date": "2026-12-22",
+    "items": [
+      {
+        "category": "fix",
+        "text": "修复数据库表格默认未显示底部统计入口的问题：可编辑的非精简表格始终保留底部统计栏，未设置统计的列在悬停或聚焦时柔和显示「计算」选择器，已设置列常驻展示汇总结果并支持一键清除，同时统一统计项为中文标签。"
+      }
+    ]
+  },
+  {
     "version": "0.1.136",
     "date": "2026-12-22",
     "items": [
