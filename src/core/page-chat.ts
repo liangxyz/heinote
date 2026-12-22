@@ -1,5 +1,6 @@
 import { blocksInOrder } from "./block-tree";
 import { inlinePlainText } from "./inline-content";
+import { orderedSlides, slideTitleText } from "./slides";
 import type { Block, BlockKind, NotePage, PageVersion, StoredFile } from "./types";
 import { versionList } from "./versions";
 
@@ -232,7 +233,7 @@ export interface ChatRealtimeEvent {
   run?: ChatAgentRunStatus;
 }
 
-export const CHAT_SUPPORTED_KINDS = new Set<NotePage["kind"]>(["document", "database", "app", "canvas", "typst"]);
+export const CHAT_SUPPORTED_KINDS = new Set<NotePage["kind"]>(["document", "database", "app", "canvas", "typst", "slides"]);
 
 export function supportsPageChat(kind: string | undefined): boolean {
   return typeof kind === "string" && CHAT_SUPPORTED_KINDS.has(kind as NotePage["kind"]);
@@ -378,6 +379,15 @@ export function buildQuoteSnapshot(
   selectedText?: string | null,
 ): ChatQuoteSnapshot | null {
   if (!page?.block_tree || !blockId) return null;
+  if (page.kind === "slides") {
+    const slides = orderedSlides(page.block_tree);
+    const idx = slides.findIndex((s) => s.id === blockId);
+    if (idx >= 0) {
+      const label = `第 ${idx + 1} 页 · ${slideTitleText(slides[idx], idx)}`;
+      const selected = (selectedText?.trim() || label).slice(0, 400);
+      return { selected, blockText: label.slice(0, 1200), sectionTitle: `第 ${idx + 1} 页` };
+    }
+  }
   const entries: Array<{ block: Block; text: string }> = [];
   for (const block of blocksInOrder(page.block_tree)) {
     if (SKIP_QUOTE_KINDS.has(block.kind)) continue;
@@ -426,6 +436,22 @@ export function buildQuoteSnapshot(
 /** Extracts non-empty quotable paragraphs of a document page in reading order. */
 export function extractQuotableBlocks(page: NotePage | null | undefined): ChatBlockCandidate[] {
   if (!page || !page.block_tree) return [];
+  if (page.kind === "slides") {
+    return orderedSlides(page.block_tree).map((slide, idx) => {
+      const label = `第 ${idx + 1} 页 · ${slideTitleText(slide, idx)}`;
+      const preview = label.slice(0, 140);
+      return {
+        id: slide.id,
+        kind: slide.kind,
+        preview,
+        snapshot: {
+          selected: preview,
+          blockText: preview,
+          sectionTitle: `第 ${idx + 1} 页`,
+        },
+      };
+    });
+  }
   const entries: Array<{ block: Block; text: string }> = [];
   for (const block of blocksInOrder(page.block_tree)) {
     if (SKIP_QUOTE_KINDS.has(block.kind)) continue;

@@ -19,6 +19,7 @@ import {
 } from "./canvas";
 import { normalizeEmbed } from "./embeds";
 import { createTypstSourceBlock, extractTypstTitle, typstMainSourceText } from "./typst";
+import { createDefaultDeckBlocks, normalizeSlideMeta, normalizeSlidesConfig, orderedSlides, slideTitleText } from "./slides";
 import { normalizeSimpleTable } from "./simple-table";
 import { normalizeTodoColor } from "./todos";
 import type { Block, BlockKind, BlockTree, InlineContent, LoadedNotePage, NotePage } from "./types";
@@ -72,6 +73,7 @@ export function createBlock(
     ...(kind === "canvas_shape" && normalizeCanvasShape(options.shape) ? { shape: normalizeCanvasShape(options.shape) } : {}),
     ...(kind === "canvas_edge" && normalizeCanvasEdge(options.edge) ? { edge: normalizeCanvasEdge(options.edge) } : {}),
     ...(kind === "canvas_ink" && normalizeCanvasInk(options.ink) ? { ink: normalizeCanvasInk(options.ink) } : {}),
+    ...(kind === "slide" && normalizeSlideMeta(options.slide) ? { slide: normalizeSlideMeta(options.slide) } : {}),
   };
 }
 
@@ -139,8 +141,11 @@ export function newPage(
       ? { by_id: {} }
       : kind === "typst"
         ? { by_id: { [blockId]: createTypstSourceBlock(blockId) } }
-        : { by_id: { [blockId]: createBlock(blockId) } },
+        : kind === "slides"
+          ? { by_id: createDefaultDeckBlocks(blockId) }
+          : { by_id: { [blockId]: createBlock(blockId) } },
     ...(kind === "canvas" ? { canvas: { background: "dot" } } : {}),
+    ...(kind === "slides" ? { slides: { theme: "paper", ratio: "16:9", transition: "fade" } } : {}),
     created_at: stamp.now,
     updated_at: stamp.now,
     created_by: stamp.author,
@@ -213,6 +218,10 @@ function firstLineUnder(tree: BlockTree, parentId: string | null, describe?: Des
 export function pageFirstLine(page: Pick<NotePage, "block_tree"> & { kind?: NotePage["kind"] }, describe?: DescribeMention): string {
   if (!page.block_tree) return "";
   if (page.kind === "typst") return extractTypstTitle(typstMainSourceText({ block_tree: page.block_tree }));
+  if (page.kind === "slides") {
+    const first = orderedSlides(page.block_tree)[0];
+    return first ? slideTitleText(first, 0) : "";
+  }
   return firstLineUnder(page.block_tree, null, describe);
 }
 
@@ -309,6 +318,7 @@ function normalizeStoredBlock(value: unknown): Block | null {
     ...(candidate.shape === undefined ? {} : { shape: candidate.shape as Block["shape"] }),
     ...(candidate.edge === undefined ? {} : { edge: candidate.edge as Block["edge"] }),
     ...(candidate.ink === undefined ? {} : { ink: candidate.ink as Block["ink"] }),
+    ...(candidate.slide === undefined ? {} : { slide: candidate.slide as Block["slide"] }),
   });
 }
 
@@ -363,12 +373,15 @@ export function normalizePageFields(value: unknown, pageId?: string): Omit<NoteP
         ? "canvas"
         : candidate.kind === "typst"
           ? "typst"
-          : candidate.kind === "memo"
-          ? "memo"
-          : candidate.kind === "todo"
-            ? "todo"
-            : "document";
+          : candidate.kind === "slides"
+            ? "slides"
+            : candidate.kind === "memo"
+              ? "memo"
+              : candidate.kind === "todo"
+                ? "todo"
+                : "document";
   const canvas = kind === "canvas" ? normalizeCanvasConfig(candidate.canvas) : undefined;
+  const slides = kind === "slides" ? normalizeSlidesConfig(candidate.slides) : undefined;
   const pinned = typeof candidate.pinned === "boolean" ? candidate.pinned : undefined;
   const tags = Array.isArray(candidate.tags)
     ? candidate.tags.filter((tag): tag is string => typeof tag === "string" && tag.length > 0)
@@ -392,6 +405,7 @@ export function normalizePageFields(value: unknown, pageId?: string): Omit<NoteP
   if (pageId !== undefined) out.parent_id = typeof candidate.parent_id === "string" ? candidate.parent_id : null;
   out.kind = kind;
   if (canvas !== undefined) out.canvas = canvas;
+  if (slides !== undefined) out.slides = slides;
   if (pinned !== undefined) out.pinned = pinned;
   if (tags !== undefined) out.tags = tags;
   if (completed_at !== undefined) out.completed_at = completed_at;
@@ -407,7 +421,7 @@ export function normalizePage(value: unknown, ensureParagraph = true): NotePage 
   if (!fields) return null;
   const candidate = value as Record<string, unknown>;
   const blockTree = normalizeBlockTree(candidate.block_tree);
-  if (ensureParagraph && fields.kind !== "canvas" && !Object.keys(blockTree.by_id).length) {
+  if (ensureParagraph && fields.kind !== "canvas" && fields.kind !== "slides" && !Object.keys(blockTree.by_id).length) {
     const block = fields.kind === "typst"
       ? createTypstSourceBlock(`block_${fields.id}_root`, "")
       : createBlock(`block_${fields.id}_root`);

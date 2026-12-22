@@ -28,6 +28,9 @@ X-HeiNote-Profile: ra_...   # 可选：一机共享设备令牌时指定已注�
 | POST | `/pages` | 创建文档、画布或应用页面（支持可选 `requestId` 幂等） |
 | GET | `/pages/:id` | 读取正文、块树及修订值 |
 | GET | `/pages/:id/markdown` | 读取正文的 Markdown 投影 |
+| GET | `/pages/:id/slides` | 读取演示文稿（`slides`）的按页结构 JSON、几何坐标与排版体检告警（支持 `?slide=N\|ID`） |
+| GET | `/pages/:id/slides/:slideRef/svg` | 获取单张幻灯片的纯矢量 SVG 预览（零浏览器依赖，供视觉复核） |
+| POST | `/pages/:id/slides` | 对演示文稿执行语义化原子增删改重排（支持 `requestId` 幂等与 `baseRevision`） |
 | POST | `/pages/trash` | 批量将页面及其子树移入回收站 |
 | POST | `/pages/untrash` | 批量从回收站恢复页面 |
 | POST | `/pages/archive` | 批量收纳（归档）或取消收纳页面树 |
@@ -320,6 +323,15 @@ POST /api/v1/pages/:id/copy
 - 创建：`POST /api/v1/pages` 传 `{ "kind": "typst", "title": "技术简报", "text": "= 标题\n正文..." }`（省略 `text` 时写入默认中文起步模板；不支持 `markdown`）。
 - 覆盖主源码：`PATCH /api/v1/pages/:id` 传 `{ "baseRevision": "...", "text": "..." }`，更新 `main.typ` 并保留其余副模块与附件块。
 - 读取：`GET /api/v1/pages/:id` 或 `GET /api/v1/pages/:id/markdown`。
+
+### 演示文稿页面（Slides）
+
+`kind: "slides"` 表示 16:9 演示文稿页面（逻辑画板 `1600×900`）：每张幻灯片为顶层 `kind: "slide"` 块，页内元素作为其子块复用 `canvas_card`、`file`、`table`、`canvas_shape`、`canvas_edge`（支持 `from_point` / `to_point` 归一化 `[0..1, 0..1]` 锚定到图片内部相对点）与 `canvas_ink`，共享语义 OT 共编、公开分享与页面讨论区。
+
+- 创建：`POST /api/v1/pages` 传 `{ "kind": "slides", "title": "架构复盘", "slides": { "theme": "paper", "transition": "fade", "show_public_notes": false }, "deck": [{ "title": "封面", "layout": "cover", "subtitle": "..." }] }`（省略 `deck` 时创建默认封面页）。
+- 结构化读取：`GET /api/v1/pages/:id/slides`（支持 `?slide=2` 或 `slideId`）返回按页分组的结构 JSON 与毫秒级几何体检 `warnings`（`out_of_bounds`、`overlap`、`text_overflow`）；`GET /api/v1/pages/:id/markdown` 返回按页线性化的 Markdown 与演讲者备注。
+- 纯矢量视觉预览：`GET /api/v1/pages/:id/slides/:slideRef/svg` 返回单页 `image/svg+xml`，零浏览器依赖供 Agent 复核版面。
+- 语义化编辑：`POST /api/v1/pages/:id/slides` 传 `{ "operations": [...], "baseRevision"?, "requestId"? }`，支持 `add_slide`、`update_slide`、`relayout_slide`、`move_slide`、`duplicate_slide`、`delete_slide`、`upsert_element`、`delete_element`、`set_deck_config`；`PATCH /api/v1/pages/:id` 支持更新 `slides` 页级主题与翻页动效配置。
 
 ## 搜索接口
 

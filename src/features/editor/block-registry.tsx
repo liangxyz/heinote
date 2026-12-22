@@ -224,6 +224,7 @@ export const BLOCK_MENU_LABELS: Record<BlockKind, string> = {
   canvas_shape: "画布形状",
   canvas_edge: "画布连线",
   canvas_ink: "手写墨迹",
+  slide: "幻灯片",
 };
 
 /** Normalizes Chinese/fullwidth IME punctuation in a block-shortcut trigger so

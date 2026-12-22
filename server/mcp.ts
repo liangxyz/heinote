@@ -7,6 +7,8 @@ import type { NotePage } from "../src/core/types.ts";
 import { createDatabaseRow, getDatabaseSummary, queryDatabaseRows, updateDatabaseRow } from "./agent-databases.ts";
 import { submitPageOperations } from "./agent-operations.ts";
 import { createDocumentPage, exportPageMarkdown, patchDocumentPage } from "./agent-pages.ts";
+import { mutateAgentSlides } from "./agent-slides.ts";
+import { serializeSlidesForAgent } from "../src/core/slides-agent.ts";
 import { searchPages } from "./agent-search.ts";
 import { importCommitting } from "./import.ts";
 import { createPersonalMemo, getPersonalMemoTags, listPersonalMemos, readPersonalMemo, updatePersonalMemo } from "./memos.ts";
@@ -136,9 +138,10 @@ const pageAppearanceArgs = {
 
 const createPageArgsSchema = z.object({
   title: z.string().max(500),
-  kind: z.enum(["document", "canvas", "typst"]).optional(),
+  kind: z.enum(["document", "canvas", "typst", "slides"]).optional(),
   markdown: z.string().max(100000).optional(),
   text: z.string().max(100000).optional(),
+  deck: z.array(z.unknown()).max(100).optional(),
   ...pageAppearanceArgs,
   parentId: z.string().min(1).max(256).optional(),
   spaceId: z.string().min(1).max(256).optional(),
@@ -146,10 +149,11 @@ const createPageArgsSchema = z.object({
 
 const editPageArgsSchema = z.object({
   pageId: z.string().min(1).max(256),
-  action: z.enum(["append", "replace", "rename", "decorate"]),
+  action: z.enum(["append", "replace", "rename", "decorate", "slides"]),
   markdown: z.string().max(100000).optional(),
   text: z.string().max(100000).optional(),
   title: z.string().max(500).optional(),
+  operations: z.array(z.unknown()).max(50).optional(),
   ...pageAppearanceArgs,
   baseRevision: z.string().min(1).max(100).optional(),
 }).strict();
@@ -414,6 +418,7 @@ const TOOLS: ToolDefinition[] = [
         ...md,
         kind: page.kind,
         ...(page.kind === "canvas" ? { canvas: page.canvas ?? { background: "dot" }, blocks: Object.values(page.block_tree.by_id) } : {}),
+        ...(page.kind === "slides" ? { deck: serializeSlidesForAgent(page) } : {}),
         spaceId: externalScope(scope),
         parentId: page.parent_id ?? null,
         children,
@@ -530,7 +535,8 @@ const TOOLS: ToolDefinition[] = [
       type: "object",
       properties: {
         title: { type: "string", description: "页面标题" },
-        kind: { type: "string", enum: ["document", "canvas", "typst"], description: "可选：页面类型（默认 document；canvas 为无限画布；typst 为 Typst 排版文档）" },
+        kind: { type: "string", enum: ["document", "canvas", "typst", "slides"], description: "可选：页面类型（默认 document；canvas 为无限画布；typst 为 Typst 排版文档；slides 为演示文稿）" },
+        deck: { type: "array", description: "可选：演示文稿页面（kind: \"slides\"）的初始幻灯片声明数组" },
         markdown: { type: "string", description: "可选：Markdown 格式正文（仅 document）" },
         text: { type: "string", description: "可选：纯文本正文或 Typst 源码（用于 document 或 typst）" },
         icon: { type: ["string", "null"], description: "可选：页面 emoji 图标（与 iconImage 互斥）" },
@@ -549,6 +555,7 @@ const TOOLS: ToolDefinition[] = [
         ...(input.kind !== undefined ? { kind: input.kind } : {}),
         ...(input.markdown !== undefined ? { markdown: input.markdown } : {}),
         ...(input.text !== undefined ? { text: input.text } : {}),
+        ...(input.deck !== undefined ? { deck: input.deck } : {}),
         ...(input.icon !== undefined ? { icon: input.icon } : {}),
         ...(input.iconImage !== undefined ? { iconImage: input.iconImage } : {}),
         ...(input.cover !== undefined ? { cover: input.cover } : {}),
@@ -575,7 +582,8 @@ const TOOLS: ToolDefinition[] = [
       type: "object",
       properties: {
         pageId: { type: "string", description: "目标页面 ID" },
-        action: { type: "string", enum: ["append", "replace", "rename", "decorate"], description: "编辑方式（decorate 用于修改图标或封面）" },
+        action: { type: "string", enum: ["append", "replace", "rename", "decorate", "slides"], description: "编辑方式（decorate 修改图标封面；slides 对演示文稿执行语义增删改重排）" },
+        operations: { type: "array", description: "action=slides 时提供的幻灯片语义操作数组" },
         markdown: { type: "string", description: "append 或 replace 时提供的 Markdown 正文（document）" },
         text: { type: "string", description: "replace 时提供的 Typst 源码或纯文本（typst / document）" },
         title: { type: "string", description: "rename、replace 或 decorate 时的新标题" },
@@ -620,6 +628,11 @@ const TOOLS: ToolDefinition[] = [
       const found = store.page(who, input.pageId);
       const currentRev = store.revision(found.scope, input.pageId);
       const baseRevision = input.baseRevision ?? currentRev;
+
+      if (input.action === "slides") {
+        if (!input.operations?.length) fail(400, "slides 操作必须提供非空 operations 数组。", "bad_request");
+        return mutateAgentSlides(store, who, input.pageId, { baseRevision, operations: input.operations });
+      }
 
       if (input.action === "replace") {
         if (found.page.kind === "typst") {

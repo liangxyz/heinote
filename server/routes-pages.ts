@@ -12,6 +12,7 @@ import {
   patchDocumentPage,
   resolveTargetScopeForCreate,
 } from "./agent-pages.ts";
+import { getAgentSlides, getAgentSlideSvg, mutateAgentSlides } from "./agent-slides.ts";
 import { activePage, mutation } from "./mutation.ts";
 import { asAuthor, fail, type Actor, type Store } from "./store.ts";
 import { recordTokenEvent } from "./token-identity.ts";
@@ -97,6 +98,35 @@ export function attachV1PageRoutes(
 
   app.get("/api/v1/pages/:id", (req, res) => res.json(store.pageDto(actor(req), text(req.params.id))));
   app.get("/api/v1/pages/:id/markdown", (req, res) => res.json(exportPageMarkdown(store, actor(req), text(req.params.id))));
+  app.get("/api/v1/pages/:id/slides", (req, res) => {
+    const slideRef = typeof req.query.slide === "string" && req.query.slide.trim() ? req.query.slide.trim() : undefined;
+    res.json(getAgentSlides(store, actor(req), text(req.params.id), slideRef));
+  });
+  app.get("/api/v1/pages/:id/slides/:slideRef/svg", (req, res) => {
+    const svg = getAgentSlideSvg(store, actor(req), text(req.params.id), text(req.params.slideRef));
+    res.type("image/svg+xml; charset=utf-8").send(svg);
+  });
+  app.post("/api/v1/pages/:id/slides", (req, res) => {
+    const pageId = text(req.params.id);
+    if (typeof req.body?.requestId === "string" && req.body.requestId.trim()) {
+      mutation(
+        store,
+        actor,
+        req,
+        res,
+        req.body,
+        (who) => activePage(store, who, pageId, true),
+        (who, found) => ({
+          status: 200,
+          body: mutateAgentSlides(store, who, pageId, req.body),
+          scope: found.scope,
+          pageIds: [pageId],
+        }),
+      );
+      return;
+    }
+    res.json(mutateAgentSlides(store, actor(req), pageId, req.body));
+  });
   app.patch("/api/v1/pages/:id", (req, res) => res.json(patchDocumentPage(store, actor(req), text(req.params.id), req.body)));
   app.post("/api/v1/pages/:id/enable", (req, res) => handleEnableAppPage(store, actor, req, res));
 

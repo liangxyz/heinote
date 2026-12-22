@@ -180,8 +180,11 @@ heinote link [<id>] [--chat M] [--memos|--todos|--new]
                                               # 生成直达链接（本机桌面端优先 heinote://，远端返回 https 与 web+heinote://）
 heinote open [<id>] [--chat M] [--memos|--todos|--new] [--desktop|--web|--pwa]
                                               # 直接在桌面客户端或浏览器中打开指定页面或视图
-heinote create-page [--title T] [--icon E | --icon-file F] [--cover P | --cover-file F] [--text STR | --markdown STR | --markdown-file F] [--kind document|app|canvas|typst] [--canvas JSON] [--assets-dir D] [--parent-id P] [--space-id S]
-                                              # 创建文档页、应用页、画布页或 Typst 排版页（支持图标/封面与 --markdown-file 自动传图）
+heinote create-page [--title T] [--icon E | --icon-file F] [--cover P | --cover-file F] [--text STR | --markdown STR | --markdown-file F] [--kind document|app|canvas|typst|slides] [--canvas JSON] [--assets-dir D] [--parent-id P] [--space-id S]
+                                              # 创建文档页、应用页、画布页、Typst 排版页或演示文稿页（支持图标/封面与 --markdown-file 自动传图）
+heinote slides <id> [--slide N|ID]            # 读取演示文稿按页结构 JSON 与几何体检告警
+heinote slides-svg <id> --slide N|ID [--out F]# 导出单张幻灯片纯矢量 SVG 供视觉复核
+heinote slides-edit <id> --ops <JSON|FILE|->  # 执行演示文稿语义增删改重排（add_slide / relayout_slide / upsert_element 等）
 heinote update-page <id> [--title T] [--icon E | --icon-file F | --clear-icon] [--cover P | --cover-file F | --clear-cover] [--canvas JSON] [--text STR | --markdown STR | --markdown-file F] [--assets-dir D]
                                               # 修改标题、图标/封面、画布配置或整页替换正文（支持本地带图文件直传）
 heinote trash <id...>                         # 将页面（含子树）移入回收站（可撤销）
@@ -284,6 +287,7 @@ heinote req <METHOD> <path> [--data F]        # 透传任意 /api/v1 请求
 | 修改或清除页面图标与封面 | `heinote update-page <id> --icon "📘" --cover dawn` / `--icon-file ./icon.png --cover-file ./banner.png` / `--clear-icon --clear-cover` |
 | 创建画布页并排版卡片/连线 | `heinote create-page "架构图" --kind canvas` 后 `heinote ops <id> --ops canvas-ops.json`；配置背景 `heinote update-page <id> --canvas '{"background":"grid"}'` |
 | 创建并更新 Typst 排版页 | `heinote create-page "简报" --kind typst --text "= 标题\n正文"`；更新源码 `heinote update-page <id> --text -` |
+| 创建、编辑与视觉复核演示文稿 | `heinote create-page "复盘" --kind slides`；`heinote slides-edit <id> --ops deck-ops.json`；`heinote slides <id>`；`heinote slides-svg <id> --slide 2 --out s2.svg` |
 | 整页替换正文 | `heinote update-page <id> --markdown-file note.md`（或 `--markdown`） |
 | 移入回收站/恢复 | `heinote trash <id...>` / `heinote untrash <id...>` |
 | 收纳/取消收纳 | `heinote archive <id...>` / `heinote archive <id...> --undo` |

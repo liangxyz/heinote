@@ -318,7 +318,7 @@ export const TreeRow = memo(function TreeRow({
           >
             <MoreHorizontal size={14} />
           </button>
-          {editable && page.kind !== "app" && page.kind !== "canvas" && page.kind !== "typst" ? (
+          {editable && page.kind !== "app" && page.kind !== "canvas" && page.kind !== "typst" && page.kind !== "slides" ? (
             <Tooltip label={page.kind === "database" ? "Add a row" : "Add a page inside"}>
               <button type="button" className="icon-btn" aria-label={`New page inside ${label}`} onClick={() => actions.createInside(page.id)}>
                 <Plus size={14} />

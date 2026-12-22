@@ -10,6 +10,7 @@ import {
   FolderInput,
   Frame,
   Link,
+  Presentation,
   Type,
   Plus,
   Star,
@@ -228,6 +229,7 @@ export function SidebarMenus({
           ) : null}
           <MenuItem icon={<Frame size={16} />} label="画布" disabled={!writable} onSelect={() => onCreateIn(null, "canvas")} />
           <MenuItem icon={<Type size={16} />} label="Typst 排版" disabled={!writable} onSelect={() => onCreateIn(null, "typst")} />
+          <MenuItem icon={<Presentation size={16} />} label="演示文稿" disabled={!writable} onSelect={() => onCreateIn(null, "slides")} />
           <MenuItem icon={<Table2 size={16} />} label="数据库" disabled={!writable} onSelect={() => onCreateIn(null, "database")} />
           <MenuItem icon={<AppWindow size={16} />} label="小应用" disabled={!writable} onSelect={() => onCreateIn(null, "app")} />
           <MenuDivider />

@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from "react";
-import { AppWindow, FileText, Frame, ListTodo, Table2, Type, Zap } from "lucide-react";
+import { AppWindow, FileText, Frame, ListTodo, Presentation, Table2, Type, Zap } from "lucide-react";
 import { useWorkspace } from "../../app/workspace-context";
 import { normalizeStoredFile } from "../../core/files";
 import type { NotePage, StoredFile } from "../../core/types";
@@ -87,6 +87,7 @@ function kindFallbackIcon(kind: NotePage["kind"] | undefined, size: number): Rea
   if (kind === "app") return <AppWindow size={size} />;
   if (kind === "canvas") return <Frame size={size} />;
   if (kind === "typst") return <Type size={size} />;
+  if (kind === "slides") return <Presentation size={size} />;
   if (kind === "memo") return <Zap size={size} />;
   if (kind === "todo") return <ListTodo size={size} />;
   return <FileText size={size} />;

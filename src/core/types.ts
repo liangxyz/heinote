@@ -41,6 +41,13 @@ export type CanvasInk = NonNullable<BlockRecord["ink"]>;
 export type CanvasInkStroke = CanvasInk["strokes"][number];
 export type CanvasConfig = NonNullable<PageRecord["canvas"]>;
 export type CanvasBackground = NonNullable<CanvasConfig["background"]>;
+export type SlidesConfig = NonNullable<PageRecord["slides"]>;
+export type SlideTheme = NonNullable<SlidesConfig["theme"]>;
+export type SlideTransition = NonNullable<SlidesConfig["transition"]>;
+export type SlideMeta = NonNullable<BlockRecord["slide"]>;
+export type SlideLayout = NonNullable<SlideMeta["layout"]>;
+export type SlideBackground = NonNullable<SlideMeta["background"]>;
+export type SlidePageTransition = NonNullable<SlideMeta["transition"]>;
 
 /** Notion's nine colours. A block or a run of text takes one as its text
  *  colour, or — with `_background` — as a highlight behind it. They are the

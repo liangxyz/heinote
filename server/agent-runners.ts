@@ -1197,7 +1197,7 @@ export class AgentRunnerHub {
       const updatedAt = String(page.updated_at || "");
       let full = "";
 
-      if (page.kind === "document" || page.kind === "canvas" || page.kind === "typst") {
+      if (page.kind === "document" || page.kind === "canvas" || page.kind === "typst" || page.kind === "slides") {
         const exported = exportPageMarkdown(this.store, scopedActor, pageId);
         full = `# ${exported.title || title}\n\n${exported.markdown}`;
       } else if (page.kind === "database") {

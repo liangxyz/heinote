@@ -46,6 +46,7 @@ func init() {
 	registerPageReadCommands()
 	registerPageWriteCommands()
 	registerPageManageCommands()
+	registerSlidesCommands()
 	registerAppCoreCommands()
 	registerAppRuntimeCommands()
 	registerDatabaseCommands()

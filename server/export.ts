@@ -1,6 +1,7 @@
 import type { Actor, Row, Store } from "./store.ts";
 import { pageName } from "../src/core/block-tree.ts";
 import { blockTreeToMarkdown, canvasTreeToMarkdown, wikilinkDescriber } from "../src/core/export-markdown.ts";
+import { slidesPageToMarkdown } from "../src/core/slides-agent.ts";
 import { typstPageToMarkdown } from "../src/core/typst.ts";
 import { cleanAttachmentPath, Namer, safeName } from "../src/core/export-names.ts";
 import { isPurging, purgingPageIds } from "../src/core/page-tree.ts";
@@ -230,7 +231,9 @@ function pageMarkdown(pages: Record<string, LoadedNotePage>, page: LoadedNotePag
     ? canvasTreeToMarkdown(page.block_tree, titleOf, href, wikilinkDescriber(titleOf))
     : page.kind === "typst"
       ? typstPageToMarkdown(page)
-      : blockTreeToMarkdown(page.block_tree, titleOf, href, wikilinkDescriber(titleOf));
+      : page.kind === "slides"
+        ? slidesPageToMarkdown(page, titleOf, href, wikilinkDescriber(titleOf))
+        : blockTreeToMarkdown(page.block_tree, titleOf, href, wikilinkDescriber(titleOf));
   const name = pageName(page);
   if (page.kind === "database" && page.database) {
     const columns = page.database.properties.map((property) =>

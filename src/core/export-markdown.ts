@@ -88,6 +88,7 @@ function markdownLine(block: Block, number: number, describe: DescribeMention, h
     case "canvas_shape":
     case "canvas_edge":
     case "canvas_ink":
+    case "slide":
       return text;
     default: {
       const _exhaustive: never = block.kind;

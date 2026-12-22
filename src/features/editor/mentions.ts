@@ -41,6 +41,7 @@ export function mentionDescriber(
       ...(page.kind === "app" ? { glyph: "app" as const } : {}),
       ...(page.kind === "canvas" ? { glyph: "canvas" as const } : {}),
       ...(page.kind === "typst" ? { glyph: "typst" as const } : {}),
+      ...(page.kind === "slides" ? { glyph: "slides" as const } : {}),
       ...(state ? { state } : {}),
     };
   };

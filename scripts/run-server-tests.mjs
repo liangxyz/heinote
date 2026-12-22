@@ -16,6 +16,7 @@ export const SERVER_TEST_FILES = [
   "tests/server.test.ts",
   "tests/canvas.test.ts",
   "tests/typst-page.test.ts",
+  "tests/slides-page.test.ts",
   "tests/pinned-versions.test.ts",
   "tests/collaboration.test.ts",
   "tests/files.test.ts",

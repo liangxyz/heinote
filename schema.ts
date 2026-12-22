@@ -32,7 +32,7 @@ import { schema, t } from "./src/platform/schema";
  *  else is it on a line of its own. A page lives in its parent, as a file in
  *  a folder (`parent_id`); its words only link to pages. */
 export const CANVAS_BLOCK_KINDS = ["canvas_card", "canvas_group", "canvas_shape", "canvas_edge", "canvas_ink"] as const;
-export const BLOCK_KINDS = ["text", "heading1", "heading2", "heading3", "heading4", "heading5", "todo", "bullet", "numbered", "quote", "callout", "divider", "code", "equation", "file", "table", "embed", ...CANVAS_BLOCK_KINDS] as const;
+export const BLOCK_KINDS = ["text", "heading1", "heading2", "heading3", "heading4", "heading5", "todo", "bullet", "numbered", "quote", "callout", "divider", "code", "equation", "file", "table", "embed", "slide", ...CANVAS_BLOCK_KINDS] as const;
 
 /** Notion's nine colours, in the order Notion lists them. A block or a run of
  *  text takes one as its text colour, or — with `_background` — as a
@@ -92,7 +92,7 @@ const paragraphs = t.list(t.id(), 100).describe("The paragraphs.");
 const COLORS = ["", ...CONTENT_COLORS];
 const CANVAS_BLOCK_KIND_SET = new Set<string>(CANVAS_BLOCK_KINDS);
 /** What an agent may make a paragraph: every kind but a table or canvas node. */
-const PARAGRAPH_KINDS = BLOCK_KINDS.filter((kind) => kind !== "table" && !CANVAS_BLOCK_KIND_SET.has(kind));
+const PARAGRAPH_KINDS = BLOCK_KINDS.filter((kind) => kind !== "table" && kind !== "slide" && !CANVAS_BLOCK_KIND_SET.has(kind));
 const options = t.list(t.name(), 100).optional().describe("A Select's or Multi-select's options.");
 
 /** A run of words with its marks, or a mention. */
@@ -164,12 +164,13 @@ const canvasShape = t.object({
 const canvasEdgeSide = t.choice("auto", "top", "right", "bottom", "left");
 
 const canvasEdge = t.object({
-  from: t.string(),
-  to: t.string(),
-  from_side: canvasEdgeSide.optional(),
-  to_side: canvasEdgeSide.optional(),
-  arrow: t.choice("end", "both", "none").optional(),
-  style: t.choice("solid", "dashed").optional(),
+  from: t.string(), to: t.string(), from_side: canvasEdgeSide.optional(), to_side: canvasEdgeSide.optional(),
+  from_point: t.list(t.number(), 2).optional(), to_point: t.list(t.number(), 2).optional(),
+  arrow: t.choice("end", "both", "none").optional(), style: t.choice("solid", "dashed").optional(),
+});
+const slideMeta = t.object({
+  layout: t.choice("cover", "title-body", "split-left", "split-right", "big-media", "two-col", "table", "blank").optional(),
+  background: t.choice("inherit", "paper", "sand", "ink").optional(), transition: t.choice("inherit", "none", "fade", "slide", "zoom").optional(), notes: t.string(16000).optional(),
 });
 
 const canvasInkStroke = t.object({
@@ -222,6 +223,8 @@ const paragraphFields = {
   edge: canvasEdge.optional(),
   /** Normalized vector strokes inside `frame` for `canvas_ink` blocks. */
   ink: canvasInk.optional(),
+  /** Metadata for `slide` container blocks inside `kind: "slides"` pages. */
+  slide: slideMeta.optional(),
 };
 
 /** A database's properties, as the pages it holds keep their values. */
@@ -347,7 +350,7 @@ export default schema({
         id: t.string(),
         title_content: t.richText().describe("Its name: the only place it is kept."),
         icon: t.string(),
-        kind: t.choice("document", "database", "app", "canvas", "typst", "memo", "todo"),
+        kind: t.choice("document", "database", "app", "canvas", "typst", "slides", "memo", "todo"),
         /** Whether a memo card or todo item is pinned at the top. */
         pinned: t.bool().optional(),
         /** Extracted #tag paths for memo cards (personal scope only). */
@@ -389,10 +392,8 @@ export default schema({
         }).optional(),
         /** Shared canvas surface preferences (`background`, optional `locked`).
          *  Pan and zoom viewport remain strictly client-local. */
-        canvas: t.object({
-          background: t.choice("dot", "grid", "blank").optional(),
-          locked: t.bool().optional(),
-        }).optional(),
+        canvas: t.object({ background: t.choice("dot", "grid", "blank").optional(), locked: t.bool().optional() }).optional(),
+        slides: t.object({ theme: t.choice("paper", "sand", "ink").optional(), ratio: t.choice("16:9").optional(), transition: t.choice("none", "fade", "slide", "zoom").optional(), show_public_notes: t.bool().optional() }).optional(),
         created_at: t.string(),
         updated_at: t.string(),
         created_by: t.string(),
@@ -545,7 +546,7 @@ export default schema({
         icon: t.string(64).optional().describe("An emoji."),
         text: t.string(32000).optional().describe("Its first paragraph."),
         parent_id: t.id().optional().describe("The page or database it goes in; left out, the top level."),
-        kind: t.choice("document", "database", "app", "canvas", "typst").default("document").describe("A page of words, a database, an HTML app, an infinite canvas, or a Typst typesetting document."),
+        kind: t.choice("document", "database", "app", "canvas", "typst", "slides").default("document").describe("A page of words, a database, an HTML app, an infinite canvas, a Typst typesetting document, or a slide presentation deck."),
         view: t.choice(...VIEW_KINDS).optional().describe("A database's first view."),
         expanded: t.bool().optional().describe("Its link in its parent page shows it in place, as a block."),
         locked: t.bool().optional().describe("Its link in its parent page keeps it read only there; with expanded, on a database, the link pins its first view — a linked view."),

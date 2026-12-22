@@ -246,6 +246,7 @@ function ShareItemBody({ item, context }: { item: ShareFlowItem; context: Reader
     case "canvas_shape":
     case "canvas_edge":
     case "canvas_ink":
+    case "slide":
       return null;
     default: {
       const _exhaustive: never = block.kind;

@@ -48,6 +48,8 @@ const canvasEdgeSchema = z.object({
   to: identifier,
   from_side: canvasEdgeSideSchema.optional(),
   to_side: canvasEdgeSideSchema.optional(),
+  from_point: z.tuple([z.number().finite().min(0).max(1), z.number().finite().min(0).max(1)]).optional(),
+  to_point: z.tuple([z.number().finite().min(0).max(1), z.number().finite().min(0).max(1)]).optional(),
   arrow: z.enum(["end", "both", "none"]).optional(),
   style: z.enum(["solid", "dashed"]).optional(),
 }).strict();

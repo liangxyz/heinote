@@ -289,7 +289,7 @@ function ReaderArticle({
   context: ReaderContext;
 }) {
   const compare = comparePages("manual");
-  const childPages = pdf || page.kind === "database" || page.kind === "canvas" || page.kind === "app" || page.kind === "typst"
+  const childPages = pdf || page.kind === "database" || page.kind === "canvas" || page.kind === "app" || page.kind === "typst" || page.kind === "slides"
     ? []
     : [...context.pages.values()]
         .filter((item) => item.parent_id === page.id && !inTrash(context.pages, item.id))
@@ -301,7 +301,7 @@ function ReaderArticle({
 
   return (
     <article
-      className={`public-reader__document${page.full_width || page.kind === "database" || page.kind === "canvas" || page.kind === "app" || page.kind === "typst" ? " public-reader__document--wide" : ""}`}
+      className={`public-reader__document${page.full_width || page.kind === "database" || page.kind === "canvas" || page.kind === "app" || page.kind === "typst" || page.kind === "slides" ? " public-reader__document--wide" : ""}`}
       aria-label={titleOf(page)}
     >
       {cover?.kind === "image" ? (

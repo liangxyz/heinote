@@ -490,7 +490,7 @@ export class Projector {
         continue;
       }
       // A page with no paragraph yet shows one to write in (empty canvases remain empty).
-      if (!blocks.length && fields.kind !== "canvas") {
+      if (!blocks.length && fields.kind !== "canvas" && fields.kind !== "slides") {
         let blank = this.blankBlocks.get(id);
         if (!blank) {
           blank = fields.kind === "typst" ? createTypstSourceBlock(`block_${id}_root`, "") : createBlock(`block_${id}_root`);

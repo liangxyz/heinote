@@ -98,7 +98,7 @@ func registerPageWriteCommands() {
 			{name: "markdown", valueName: "MD", help: "Markdown 正文；传 - 从 stdin 读取（与 --text/--markdown-file 互斥）"},
 			{name: "markdown-file", valueName: "FILE", help: "本地 Markdown 文件，自动上传引用图片/附件；缺省标题取文件名"},
 			{name: "assets-dir", valueName: "DIR", help: "本地附件补充搜索目录（配合 --markdown-file）"},
-			{name: "kind", valueName: "KIND", choices: []string{"document", "app", "canvas", "typst"}, help: "页面类型"},
+			{name: "kind", valueName: "KIND", choices: []string{"document", "app", "canvas", "typst", "slides"}, help: "页面类型"},
 			{name: "canvas", valueName: "JSON|FILE|-", help: "画布初始配置 JSON（仅 --kind canvas，如 '{\"background\":\"grid\"}'）"},
 			{name: "parent-id", valueName: "ID", help: "父页面 ID"},
 			{name: "space-id", valueName: "ID", help: "目标空间或知识库 ID"},
