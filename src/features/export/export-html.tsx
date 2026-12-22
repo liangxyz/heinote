@@ -197,8 +197,8 @@ function CanvasStaticView({ page, context }: { page: NotePage; context: ReaderCo
   );
 }
 
-function renderPropertyValue(row: NotePage, property: DatabaseProperty, context: ReaderContext): ReactNode | null {
-  const value = propertyValue(row, property);
+function renderPropertyValue(row: NotePage, property: DatabaseProperty, allProperties: readonly DatabaseProperty[], context: ReaderContext): ReactNode | null {
+  const value = propertyValue(row, property, allProperties);
   switch (property.type) {
     case "image": {
       const files = rowImages(row, property.id);
@@ -257,7 +257,7 @@ function OfflineRowProperties({ page, database, context }: { page: NotePage; dat
   const properties = database.database?.properties ?? [];
   if (!properties.length) return null;
   const rows = properties
-    .map((property) => ({ property, rendered: renderPropertyValue(page, property, context) }))
+    .map((property) => ({ property, rendered: renderPropertyValue(page, property, properties, context) }))
     .filter((item) => item.rendered !== null);
   if (!rows.length) return null;
   return (
@@ -289,7 +289,7 @@ function ReaderArticle({
   context: ReaderContext;
 }) {
   const compare = comparePages("manual");
-  const childPages = pdf || page.kind === "database" || page.kind === "canvas" || page.kind === "app"
+  const childPages = pdf || page.kind === "database" || page.kind === "canvas" || page.kind === "app" || page.kind === "typst" || page.kind === "slides"
     ? []
     : [...context.pages.values()]
         .filter((item) => item.parent_id === page.id && !inTrash(context.pages, item.id))
@@ -301,7 +301,7 @@ function ReaderArticle({
 
   return (
     <article
-      className={`public-reader__document${page.full_width || page.kind === "database" || page.kind === "canvas" || page.kind === "app" ? " public-reader__document--wide" : ""}`}
+      className={`public-reader__document${page.full_width || page.kind === "database" || page.kind === "canvas" || page.kind === "app" || page.kind === "typst" || page.kind === "slides" ? " public-reader__document--wide" : ""}`}
       aria-label={titleOf(page)}
     >
       {cover?.kind === "image" ? (

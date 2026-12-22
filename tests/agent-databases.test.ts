@@ -542,7 +542,7 @@ test("UC-14: invalid definitions, references and typed values are atomic and pre
   for (const databaseInput of [
     { properties: [{ id: "name", name: "Reserved", type: "text" }] },
     { properties: [{ id: UC, name: "A", type: "text" }, { id: UC, name: "B", type: "text" }] },
-    { properties: [{ id: UC, name: "Bad type", type: "formula" }] },
+    { properties: [{ id: UC, name: "Bad type", type: "unknown_type" }] },
     { properties: [], views: [{ id: TABLE, name: "Bad", kind: "timeline" }] },
     { properties: [], views: [{ id: TABLE, name: "A", kind: "table" }, { id: TABLE, name: "B", kind: "list" }] },
     { properties: [], unsupported: true },
@@ -1223,7 +1223,7 @@ test("UC-22: a two-way relation syncs both sides, renames and drops its mirror",
   // The mirror sees the link from the other side — read through query so
   // the row's effective values are checked, not only its record.
   const seen = await a.query(projects.id, { filters: [{ property_id: mirror.id, op: "contains", value: task.id }] });
-  assert.deepEqual(ids(seen).sort(), [alpha.id, beta.id].sort());
+  assert.deepEqual(ids(seen).sort((a, b) => a.localeCompare(b)), [alpha.id, beta.id].sort((a, b) => a.localeCompare(b)));
   // Drop one link: the mirror cell shrinks with it.
   tasks = await a.get(tasks.id);
   task = await a.updateRow(tasks, await a.query(tasks.id, { query: "第一任务" }).then((result) => result.rows[0]), {
@@ -1234,7 +1234,6 @@ test("UC-22: a two-way relation syncs both sides, renames and drops its mirror",
   assert.deepEqual(ids(peerAlpha), [beta.id]);
   // The mirror answers back the same way: set it, and the forward cell follows.
   projects = await a.get(projects.id);
-  const alphaCurrent = (await a.query(projects.id, { query: "Alpha" })).rows[0];
   const taskCurrent = (await a.query(tasks.id, { query: "第一任务" })).rows[0];
   const gamma = await a.addRow(projects, { title: "Gamma" });
   const updated = await a.updateRow(await a.get(tasks.id), taskCurrent, { properties: { property_rel: JSON.stringify([beta.id, gamma.id]) } });
@@ -1252,7 +1251,7 @@ test("UC-22: a two-way relation syncs both sides, renames and drops its mirror",
       property: { relation_database: tasks.id } },
   }));
   // Self-relation is legal: a row links rows of its own database.
-  let self = await a.addProperty(await a.get(tasks.id), {
+  await a.addProperty(await a.get(tasks.id), {
     id: "property_self", name: "前置", type: "relation", relation_database: tasks.id, relation_limit: "1",
   });
   const first = (await a.query(tasks.id, { query: "第一任务" })).rows[0];
@@ -1308,7 +1307,7 @@ test("UC-22: relation filters, sort and calcs follow the page-id encoding", asyn
   assert.equal(linkedOne.values.property_rel, JSON.stringify([one.id]));
   // contains / is_empty / is_not_empty, by page id.
   const contains = await a.query(db.id, { filters: [{ property_id: "property_rel", op: "contains", value: one.id }] });
-  assert.deepEqual(ids(contains).sort(), [linkedTwo.id, linkedOne.id].sort());
+  assert.deepEqual(ids(contains).sort((a, b) => a.localeCompare(b)), [linkedTwo.id, linkedOne.id].sort((a, b) => a.localeCompare(b)));
   const empty = await a.query(db.id, { filters: [{ property_id: "property_rel", op: "is_empty" }] });
   assert.deepEqual(empty.rows.map((entry: Json) => entry.page.title), ["no-link"]);
   // Sort by the first linked page's title: Alpha's linker before Bravo's.
@@ -1330,4 +1329,43 @@ test("UC-22: relation filters, sort and calcs follow the page-id encoding", asyn
     method: "PATCH", body: { requestId: randomUUID(), baseRevision: db.revision,
       view: { calcs: { property_rel: "sum" } } },
   }));
+});
+
+test("database formula property validates syntax, evaluates on read/query/sort, and refuses direct writes", async (t) => {
+  const { agent: a } = await fixture(t);
+  let db = await a.create({ title: "采购单", database: {
+    properties: [
+      { id: "prop_price", name: "单价", type: "number" },
+      { id: "prop_qty", name: "数量", type: "number" },
+      { id: "prop_total", name: "小计", type: "formula", formula: 'prop("单价") * prop("数量")' },
+    ],
+    views: [{ id: TABLE, name: "全部", kind: "table" }],
+  } });
+
+  // Invalid formula syntax is rejected on property creation and update.
+  invalid(await a.request(`/databases/${db.id}/properties`, {
+    method: "POST",
+    body: { requestId: randomUUID(), baseRevision: db.revision, property: { id: "prop_bad", name: "坏公式", type: "formula", formula: "1 + (" } },
+  }));
+  invalid(await a.request(`/databases/${db.id}/properties`, {
+    method: "POST",
+    body: { requestId: randomUUID(), baseRevision: db.revision, property: { id: "prop_wrong", name: "误字段", type: "text", formula: "1 + 1" } },
+  }));
+
+  const cheap = await a.addRow(db, { title: "线缆", properties: { prop_price: "15", prop_qty: "2" } });
+  const pricey = await a.addRow(db, { title: "显卡", properties: { prop_price: "100", prop_qty: "3" } });
+  assert.equal(cheap.values.prop_total, "30");
+  assert.equal(pricey.values.prop_total, "300");
+
+  // Formula column is read-only on row writes.
+  invalid(await a.request(`/databases/${db.id}/rows/${cheap.id}`, {
+    method: "PATCH",
+    body: { requestId: randomUUID(), baseRevision: cheap.revision, databaseRevision: db.revision, properties: { prop_total: "999" } },
+  }));
+
+  // Numeric sorting and text filtering work over evaluated formula results.
+  const desc = await a.query(db.id, { sorts: [{ property_id: "prop_total", direction: "desc" }] });
+  assert.deepEqual(desc.rows.map((entry: Json) => entry.page.title), ["显卡", "线缆"]);
+  const filtered = await a.query(db.id, { filters: [{ property_id: "prop_total", op: "is", value: "30" }] });
+  assert.deepEqual(filtered.rows.map((entry: Json) => entry.page.title), ["线缆"]);
 });

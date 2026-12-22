@@ -60,7 +60,7 @@ async function openImportWizard(
   page: Page,
   app: App,
   handle: string,
-  settingKey: "import-obsidian" | "import-onenote" | "import-markdown",
+  settingKey: "import-obsidian" | "import-onenote" | "import-folder",
   groupName: string,
 ) {
   await register(page, app, handle);
@@ -197,14 +197,14 @@ test("单文件 zip 预览按切片读中央目录，不触发整包 arrayBuffer
   await expect(dialog.getByRole("alert")).toBeHidden();
 });
 
-test("导入 Markdown 文件失败时给出带文件名的错误且允许取消", async ({ page, app }) => {
-  const dialog = await openImportWizard(page, app, "scanmd", "import-markdown", "导入 Markdown 文件");
+test("导入本地文件失败时给出带文件名的错误且允许重试", async ({ page, app }) => {
+  const dialog = await openImportWizard(page, app, "scanmd", "import-folder", "导入本地文件 / 文件夹");
 
   await page.evaluate(() => {
-    const input = document.querySelector('.import-wizard input[type="file"][accept*=".md"]');
-    if (!(input instanceof HTMLInputElement)) throw new Error("md input not found");
-    const file = new File(["# broken"], "locked.md", { type: "text/markdown" });
-    Object.defineProperty(file, "text", {
+    const input = document.querySelector('.import-wizard input[type="file"]:not([webkitdirectory])');
+    if (!(input instanceof HTMLInputElement)) throw new Error("file input not found");
+    const file = new File(["# broken"], "locked.txt", { type: "text/plain" });
+    Object.defineProperty(file, "arrayBuffer", {
       value: () => Promise.reject(new Error("句柄不可用")),
     });
     const transfer = new DataTransfer();
@@ -214,7 +214,7 @@ test("导入 Markdown 文件失败时给出带文件名的错误且允许取消"
   });
 
   const alert = dialog.getByRole("alert");
-  await expect(alert).toContainText("locked.md");
+  await expect(alert).toContainText("locked.txt");
   await expect(alert).toContainText("句柄不可用");
   await expect(dialog.getByRole("button", { name: "重试", exact: true })).toBeVisible();
 });

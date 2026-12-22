@@ -16,7 +16,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -382,14 +382,20 @@ async function buildWindowsInstaller({ target, tag, version, nodeBin, appBundleD
     const iscc = !makensis && process.platform === "win32" ? findISCC() : null;
     if (makensis) {
       rmSync(setupPath, { force: true });
-      const defFlag = process.platform === "win32" ? "/D" : "-D";
+      const flagPrefix = process.platform === "win32" ? "/" : "-";
+      const defFlag = `${flagPrefix}D`;
+      const hasUtf8Locale = /utf-?8/i.test(process.env.LC_ALL || process.env.LC_CTYPE || process.env.LANG || "");
+      const nsisEnv = process.platform !== "win32" && !hasUtf8Locale
+        ? { ...process.env, LC_CTYPE: "en_US.UTF-8" }
+        : process.env;
       run(makensis, [
+        `${flagPrefix}INPUTCHARSET`, "UTF8",
         `${defFlag}APP_VERSION=${version}`,
         `${defFlag}STAGE_DIR=${payloadDir}`,
         `${defFlag}OUT_FILE=${setupPath}`,
         `${defFlag}ICON_FILE=${join(DESKTOP_DIR, "assets", "tray.ico")}`,
         join(DESKTOP_DIR, "packaging", "heinote.nsi"),
-      ]);
+      ], { env: nsisEnv });
       const exeSha = writeSha256(setupPath);
       console.log(`Built Windows Setup EXE (NSIS): ${setupPath}`);
       console.log(`SHA-256: ${exeSha}`);

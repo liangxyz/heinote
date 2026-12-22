@@ -93,12 +93,12 @@ export function transferPageTree(store: Store, actor: Actor, pageId: string, inp
       for (let i = 0; i < descendantIds.length; i += 400) {
         const chunk = descendantIds.slice(i, i + 400);
         const marks = chunk.map(() => "?").join(",");
-        store.db.prepare(
+        store.stmt(
           `INSERT INTO records(scope,collection,id,value)
            SELECT ?,collection,id,value FROM records WHERE scope=? AND collection='pages' AND id IN (${marks})
            ON CONFLICT(scope,collection,id) DO UPDATE SET value=excluded.value`,
         ).run(toScope, fromScope, ...chunk);
-        store.db.prepare(
+        store.stmt(
           `DELETE FROM records WHERE scope=? AND collection='pages' AND id IN (${marks})`,
         ).run(fromScope, ...chunk);
       }
@@ -106,12 +106,12 @@ export function transferPageTree(store: Store, actor: Actor, pageId: string, inp
         for (let i = 0; i < allIds.length; i += 400) {
           const chunk = allIds.slice(i, i + 400);
           const marks = chunk.map(() => "?").join(",");
-          store.db.prepare(
+          store.stmt(
             `INSERT INTO records(scope,collection,id,value)
              SELECT ?,collection,id,value FROM records WHERE scope=? AND collection=? AND json_extract(value,'$.page') IN (${marks})
              ON CONFLICT(scope,collection,id) DO UPDATE SET value=excluded.value`,
           ).run(toScope, fromScope, collection, ...chunk);
-          store.db.prepare(
+          store.stmt(
             `DELETE FROM records WHERE scope=? AND collection=? AND json_extract(value,'$.page') IN (${marks})`,
           ).run(fromScope, collection, ...chunk);
         }
@@ -131,12 +131,12 @@ export function transferPageTree(store: Store, actor: Actor, pageId: string, inp
           let changed = false;
           for (const file of files) {
             if (typeof file.path === "string" && file.path) {
-              store.db.prepare(
+              store.stmt(
                 `INSERT OR IGNORE INTO files(scope,path,type,size,hash,created_at)
                  SELECT ?,path,type,size,hash,created_at FROM files WHERE scope=? AND path=?`,
               ).run(toScope, fromScope, file.path);
               if (typeof file.preview === "string" && file.preview) {
-                store.db.prepare(
+                store.stmt(
                   `INSERT OR IGNORE INTO files(scope,path,type,size,hash,created_at)
                    SELECT ?,path,type,size,hash,created_at FROM files WHERE scope=? AND path=?`,
                 ).run(toScope, fromScope, file.preview);
@@ -150,25 +150,25 @@ export function transferPageTree(store: Store, actor: Actor, pageId: string, inp
             }
           }
           if (changed) {
-            store.db.prepare("UPDATE page_messages SET attachments_json=? WHERE id=?").run(JSON.stringify(files), String(row.id));
+            store.stmt("UPDATE page_messages SET attachments_json=? WHERE id=?").run(JSON.stringify(files), String(row.id));
           }
         }
-        store.db.prepare(`UPDATE page_messages SET scope=? WHERE scope=? AND page_id IN (${marks})`).run(toScope, fromScope, ...chunk);
-        store.db.prepare(
+        store.stmt(`UPDATE page_messages SET scope=? WHERE scope=? AND page_id IN (${marks})`).run(toScope, fromScope, ...chunk);
+        store.stmt(
           `INSERT INTO page_chat_reads(user_id, scope, page_id, last_read_at, last_read_message_id)
            SELECT user_id, ?, page_id, last_read_at, last_read_message_id FROM page_chat_reads WHERE scope=? AND page_id IN (${marks})
            ON CONFLICT(user_id, scope, page_id) DO UPDATE SET
              last_read_at = CASE WHEN excluded.last_read_at > page_chat_reads.last_read_at THEN excluded.last_read_at ELSE page_chat_reads.last_read_at END,
              last_read_message_id = COALESCE(excluded.last_read_message_id, page_chat_reads.last_read_message_id)`,
         ).run(toScope, fromScope, ...chunk);
-        store.db.prepare(`DELETE FROM page_chat_reads WHERE scope=? AND page_id IN (${marks})`).run(fromScope, ...chunk);
+        store.stmt(`DELETE FROM page_chat_reads WHERE scope=? AND page_id IN (${marks})`).run(fromScope, ...chunk);
       }
     };
 
     const revokeJoinRequestsForShares = (scope: string, ids?: readonly string[]) => {
       const resolvedAt = new Date().toISOString();
       if (!ids) {
-        store.db.prepare(
+        store.stmt(
           "UPDATE share_join_requests SET status='revoked', resolved_at=? WHERE status='pending' AND share_id IN (SELECT id FROM shares WHERE scope=?)",
         ).run(resolvedAt, scope);
         return;
@@ -176,7 +176,7 @@ export function transferPageTree(store: Store, actor: Actor, pageId: string, inp
       for (let i = 0; i < ids.length; i += 400) {
         const chunk = ids.slice(i, i + 400);
         const marks = chunk.map(() => "?").join(",");
-        store.db.prepare(
+        store.stmt(
           `UPDATE share_join_requests SET status='revoked', resolved_at=? WHERE status='pending' AND share_id IN (SELECT id FROM shares WHERE scope=? AND page_id IN (${marks}))`,
         ).run(resolvedAt, scope, ...chunk);
       }
@@ -187,7 +187,7 @@ export function transferPageTree(store: Store, actor: Actor, pageId: string, inp
       for (let i = 0; i < ids.length; i += 400) {
         const chunk = ids.slice(i, i + 400);
         const marks = chunk.map(() => "?").join(",");
-        store.db.prepare(`DELETE FROM shares WHERE scope=? AND page_id IN (${marks})`).run(scope, ...chunk);
+        store.stmt(`DELETE FROM shares WHERE scope=? AND page_id IN (${marks})`).run(scope, ...chunk);
       }
     };
 
@@ -195,7 +195,7 @@ export function transferPageTree(store: Store, actor: Actor, pageId: string, inp
       for (let i = 0; i < ids.length; i += 400) {
         const chunk = ids.slice(i, i + 400);
         const marks = chunk.map(() => "?").join(",");
-        store.db.prepare(`UPDATE shares SET scope=? WHERE scope=? AND page_id IN (${marks})`).run(toScope, fromScope, ...chunk);
+        store.stmt(`UPDATE shares SET scope=? WHERE scope=? AND page_id IN (${marks})`).run(toScope, fromScope, ...chunk);
       }
     };
 
@@ -207,7 +207,7 @@ export function transferPageTree(store: Store, actor: Actor, pageId: string, inp
       ids: readonly string[],
     ) => {
       const copyFileRow = (path: string) => {
-        store.db.prepare(
+        store.stmt(
           `INSERT OR IGNORE INTO files(scope,path,type,size,hash,created_at)
            SELECT ?,path,type,size,hash,created_at FROM files WHERE scope=? AND path=?`,
         ).run(toScope, fromScope, path);
@@ -267,10 +267,10 @@ export function transferPageTree(store: Store, actor: Actor, pageId: string, inp
     };
 
     const revokeShareSpace = (spaceId: string) => {
-      store.db.prepare("DELETE FROM members WHERE space_id=? AND role!='owner'").run(spaceId);
-      store.db.prepare("UPDATE invitations SET status='revoked' WHERE space_id=? AND status='pending'").run(spaceId);
+      store.stmt("DELETE FROM members WHERE space_id=? AND role!='owner'").run(spaceId);
+      store.stmt("UPDATE invitations SET status='revoked' WHERE space_id=? AND status='pending'").run(spaceId);
       revokeJoinRequestsForShares(spaceId);
-      store.db.prepare("DELETE FROM shares WHERE scope=?").run(spaceId);
+      store.stmt("DELETE FROM shares WHERE scope=?").run(spaceId);
       store.collaboration.notifyPermissionChange({ scope: spaceId });
     };
 
@@ -279,10 +279,10 @@ export function transferPageTree(store: Store, actor: Actor, pageId: string, inp
       const list = Array.isArray(roots?.roots) ? (roots.roots as string[]) : [];
       if (mode === "remove") {
         if (!list.includes(id)) return;
-        store.put(personalScope, "workspace_settings", "roots", { ...(roots ?? {}), roots: list.filter((entry) => entry !== id) });
+        store.put(personalScope, "workspace_settings", "roots", { ...roots, roots: list.filter((entry) => entry !== id) });
       } else {
         if (list.includes(id)) return;
-        store.put(personalScope, "workspace_settings", "roots", { ...(roots ?? {}), roots: [...list, id] });
+        store.put(personalScope, "workspace_settings", "roots", { ...roots, roots: [...list, id] });
       }
     };
 
@@ -328,7 +328,7 @@ export function transferPageTree(store: Store, actor: Actor, pageId: string, inp
       const descendants = subtreeIds.slice(1);
       store.put(targetScope, "pages", pageId, privateRoot);
       moveRecordsBulk(sourceScope, targetScope, descendants, subtreeIds);
-      store.db.prepare("DELETE FROM records WHERE scope=? AND collection='pages' AND id=?").run(sourceScope, pageId);
+      store.stmt("DELETE FROM records WHERE scope=? AND collection='pages' AND id=?").run(sourceScope, pageId);
       revokeShareSpace(sourceScope);
       store.collaboration.migrateScope(sourceScope, targetScope, subtreeIds, pageId);
       return { ok: true, pageId, sourceScope: externalScope(sourceScope), targetScope: externalScope(targetScope), movedPages: subtreeIds.length };
@@ -366,6 +366,12 @@ export function transferPageTree(store: Store, actor: Actor, pageId: string, inp
       }
       if (targetParent.kind === "canvas") {
         fail(400, "不能将页面移入画布页面。", "bad_request");
+      }
+      if (targetParent.kind === "typst") {
+        fail(400, "不能将页面移入 Typst 页面。", "bad_request");
+      }
+      if (targetParent.kind === "slides") {
+        fail(400, "不能将页面移入演示文稿页面。", "bad_request");
       }
       if (targetParent.kind === "database" && sourceRoot.kind !== "document") {
         fail(400, "只有普通页面可以移入数据库。", "bad_request");
@@ -459,10 +465,10 @@ export function transferPageTree(store: Store, actor: Actor, pageId: string, inp
     const descendants = subtreeIds.slice(1);
     store.put(targetScope, "pages", pageId, movedRoot);
     moveRecordsBulk(sourceScope, targetScope, descendants, subtreeIds);
-    store.db.prepare("DELETE FROM records WHERE scope=? AND collection='pages' AND id=?").run(sourceScope, pageId);
+    store.stmt("DELETE FROM records WHERE scope=? AND collection='pages' AND id=?").run(sourceScope, pageId);
     if (leavingShareRoot) {
       if (targetScope !== personalScope) {
-        store.db.prepare("DELETE FROM records WHERE scope=? AND collection='pages' AND id=?").run(personalScope, pageId);
+        store.stmt("DELETE FROM records WHERE scope=? AND collection='pages' AND id=?").run(personalScope, pageId);
       }
       revokeShareSpace(sourceScope);
     } else {

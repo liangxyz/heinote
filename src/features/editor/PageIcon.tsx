@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from "react";
-import { AppWindow, FileText, Frame, ListTodo, Table2, Zap } from "lucide-react";
+import { AppWindow, FileText, Frame, ListTodo, Presentation, Table2, Type, Zap } from "lucide-react";
 import { useWorkspace } from "../../app/workspace-context";
 import { normalizeStoredFile } from "../../core/files";
 import type { NotePage, StoredFile } from "../../core/types";
@@ -82,14 +82,24 @@ export function IconImage({ file, size = 16, className = "page-icon-image", fall
 
 /** How a page is marked wherever it is named — the picture or emoji it was
  *  given, or its glyph, a database's being its table. */
+function kindFallbackIcon(kind: NotePage["kind"] | undefined, size: number): ReactNode {
+  if (kind === "database") return <Table2 size={size} />;
+  if (kind === "app") return <AppWindow size={size} />;
+  if (kind === "canvas") return <Frame size={size} />;
+  if (kind === "typst") return <Type size={size} />;
+  if (kind === "slides") return <Presentation size={size} />;
+  if (kind === "memo") return <Zap size={size} />;
+  if (kind === "todo") return <ListTodo size={size} />;
+  return <FileText size={size} />;
+}
+
 export function PageIconMark({ page, size = 16 }: { page: Pick<NotePage, "icon" | "icon_image" | "kind"> | undefined; size?: number }) {
   const icon = page ? pageIcon(page) : null;
   if (icon?.kind === "image") {
-    return <IconImage file={icon.file} size={size}
-      fallback={page?.kind === "database" ? <Table2 size={size} /> : page?.kind === "app" ? <AppWindow size={size} /> : page?.kind === "canvas" ? <Frame size={size} /> : page?.kind === "memo" ? <Zap size={size} /> : page?.kind === "todo" ? <ListTodo size={size} /> : <FileText size={size} />} />;
+    return <IconImage file={icon.file} size={size} fallback={kindFallbackIcon(page?.kind, size)} />;
   }
   if (icon?.kind === "emoji") return <>{icon.emoji}</>;
-  return page?.kind === "database" ? <Table2 size={size} /> : page?.kind === "app" ? <AppWindow size={size} /> : page?.kind === "canvas" ? <Frame size={size} /> : page?.kind === "memo" ? <Zap size={size} /> : page?.kind === "todo" ? <ListTodo size={size} /> : <FileText size={size} />;
+  return <>{kindFallbackIcon(page?.kind, size)}</>;
 }
 
 /** An icon's picture back as stored — its smaller copy made, or its bytes

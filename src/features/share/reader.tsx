@@ -1,4 +1,4 @@
-import { FileText, Frame } from "lucide-react";
+import { FileText, Frame, Presentation, Type } from "lucide-react";
 import { Fragment, useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { AudioPlayer } from "../../components/AudioPlayer";
 import { lineLink, orderedBlocks, pageFirstLine } from "../../core/block-tree";
@@ -393,6 +393,7 @@ function BlockBody({ block, context }: { block: Block; context: ReaderContext })
     case "text":
     case "bullet":
     case "numbered":
+    case "slide":
       return <div className="public-reader__paragraph">{text}<br className="public-reader__empty-line" /></div>;
     default: {
       const _exhaustive: never = block.kind;
@@ -447,5 +448,7 @@ export function ReaderPageIcon({ page, context, size = 16 }: { page: NotePage; c
   }
   if (icon?.kind === "emoji") return <span aria-hidden="true">{icon.emoji}</span>;
   if (page.kind === "canvas") return <Frame size={size} aria-hidden="true" />;
+  if (page.kind === "typst") return <Type size={size} aria-hidden="true" />;
+  if (page.kind === "slides") return <Presentation size={size} aria-hidden="true" />;
   return <FileText size={size} aria-hidden="true" />;
 }

@@ -155,7 +155,7 @@ test("UC-22: new property types, relation, views and linked view render and are 
       prop_due: "2026-11-10/2026-11-15", prop_rel: JSON.stringify([alpha.id, beta.id]),
     },
   });
-  const second = await addRow(token, tasksId, "uc22-t2", {
+  await addRow(token, tasksId, "uc22-t2", {
     title: "编写验收脚本",
     properties: {
       prop_num: "3", prop_url: "https://example.com/tests", prop_priority: "P2",
@@ -302,7 +302,6 @@ test("UC-22: new property types, relation, views and linked view render and are 
   await expect(linkedCommand).toBeVisible();
   await linkedCommand.click();
   // Step one names the database; the shot holds it before the pick.
-  const linkMenu = page.locator(".popover").filter({ hasText: "Search databases" });
   await expect(page.getByRole("menuitem", { name: "任务" })).toBeVisible();
   await shot(page, join(evidence, "uc22-linkview-pick@2x.png"));
   await page.getByRole("menuitem", { name: "任务" }).click();
@@ -436,7 +435,6 @@ test("table text cells and wrapped titles clamp to 2 lines and open an in-place 
   await expect(databaseTable(page)).toBeVisible();
 
   const row1El = page.locator(`tbody tr[data-page-id="${row1.id}"]`);
-  const row3El = page.locator(`tbody tr[data-page-id="${row3.id}"]`);
   const cell1 = row1El.getByLabel("当前水位", { exact: true });
   await expect(cell1).toBeVisible();
 

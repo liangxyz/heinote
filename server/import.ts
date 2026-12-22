@@ -9,9 +9,10 @@ import { indexVault, noteToBlocks, planVault } from "../src/core/obsidian.ts";
 import { indexNotion, notionPageToBlocks, notionTitle } from "../src/core/notion.ts";
 import type { OneNoteImportMode } from "../src/core/onenote.ts";
 import { storedRuns } from "../src/core/stored-runs.ts";
-import type { Block, CanvasConfig } from "../src/core/types.ts";
+import type { Block, CanvasConfig, SourceFileMeta } from "../src/core/types.ts";
 import { compareNaturalText } from "../src/features/database/database-model.ts";
 import { blockRecordId } from "../src/platform/record-ids.ts";
+import { runFolderServerImport } from "./import-folder.ts";
 import { runOneNoteServerImport } from "./import-onenote.ts";
 import { openZipFile, readZip, type ZipEntryRead } from "./import-zip.ts";
 import { formatLimitLabel, maxAttachmentBytes } from "./files.ts";
@@ -36,12 +37,20 @@ const MAX_OPEN_IMPORT_SESSIONS_PER_USER = 3;
 const MAX_OPEN_IMPORT_SESSIONS_GLOBAL = 12;
 const WORKER_MAX_HEAP_MB = Math.max(128, Number(process.env.IMPORT_WORKER_MAX_HEAP_MB ?? 512) || 512);
 
-export type ImportSource = "obsidian" | "notion" | "onenote";
+export type ImportSource = "obsidian" | "notion" | "onenote" | "folder";
 export type OneNotePageMode = OneNoteImportMode;
 export type ImportStatus = "uploading" | "queued" | "scanning" | "importing" | "committing" | "done" | "failed";
 
+function defaultImportTitle(source: ImportSource): string {
+  if (source === "notion") return "Notion 导入";
+  if (source === "onenote") return "OneNote 导入";
+  if (source === "folder") return "本地文件夹导入";
+  return "Obsidian 导入";
+}
+
 export interface ImportJobOptions {
   mode?: OneNotePageMode;
+  keepRootFolder?: boolean;
 }
 
 export interface ImportInitiator {
@@ -60,6 +69,7 @@ export interface ImportReport {
   canvasPages?: number;
   documentPages?: number;
   skippedSections?: number;
+  skippedFiles?: number;
   attachments: number;
   links: number;
   unresolved: string[];
@@ -326,7 +336,7 @@ function rowToJob(row: Row): { job: ImportJob; actor?: Actor; receivedSet: Set<n
     ...(row.parent_id ? { parentId: String(row.parent_id) } : {}),
     title: row.title
       ? String(row.title)
-      : (row.source === "notion" ? "Notion 导入" : row.source === "onenote" ? "OneNote 导入" : "Obsidian 导入"),
+      : defaultImportTitle(row.source as ImportSource),
     totalBytes,
     partSize,
     partCount,
@@ -875,12 +885,7 @@ export function createImportSession(store: Store, actor: Actor, input: CreateImp
   }
 
   const nowMs = Date.now();
-  const defaultTitle = input.source === "notion"
-    ? "Notion 导入"
-    : input.source === "onenote"
-      ? "OneNote 导入"
-      : "Obsidian 导入";
-  const title = input.title?.trim() || defaultTitle;
+  const title = input.title?.trim() || defaultImportTitle(input.source);
   const job: ImportJob = {
     id: jobId,
     userId: actor.user.id,
@@ -1059,7 +1064,7 @@ export function startImport(store: Store, actor: Actor, source: ImportSource, zi
     done: 0,
     total: 0,
     targetScope: `user:${actor.user.id}`,
-    title: source === "notion" ? "Notion 导入" : source === "onenote" ? "OneNote 导入" : "Obsidian 导入",
+    title: defaultImportTitle(source),
     totalBytes: zip.length,
     partSize: zip.length || DEFAULT_PART_SIZE,
     partCount: 1,
@@ -1242,8 +1247,29 @@ export async function runImportBody(
     // failed import leaves neither index rows nor unreferenced bytes.
     store.files.beginBatch();
     try {
-      if (job.source === "obsidian") await importObsidian(store, actor, job, entries, hooks);
-      else await importNotion(store, actor, job, entries, hooks);
+      if (job.source === "folder") {
+        const scope = job.targetScope || `user:${actor.user.id}`;
+        const result = runFolderServerImport({ store, scope, job, entries });
+        await commit(store, actor, scope, job, result.pages, result.reportTitle, result.rootPageId, hooks);
+        job.result = {
+          rootPageId: result.rootPageId,
+          ...(job.parentId ? { parentPageId: job.parentId } : {}),
+          topLevelPageIds: result.topLevelPageIds,
+          title: result.reportTitle,
+          pages: result.pages.length,
+          ...(result.skippedFiles ? { skippedFiles: result.skippedFiles } : {}),
+          attachments: 0,
+          links: 0,
+          unresolved: [],
+          warnings: result.warnings,
+        };
+        job.status = "done";
+        job.phase = "完成";
+      } else if (job.source === "obsidian") {
+        await importObsidian(store, actor, job, entries, hooks);
+      } else {
+        await importNotion(store, actor, job, entries, hooks);
+      }
     } catch (error) {
       store.files.abortBatch();
       throw error;
@@ -1264,6 +1290,7 @@ interface PageBuild {
   properties?: Record<string, string>;
   row_order?: number;
   shareSpaceId?: string;
+  sourceFile?: SourceFileMeta;
 }
 
 /** Write pages + their blocks in one transaction. Nothing lands on failure. */
@@ -1302,6 +1329,7 @@ async function commit(
         ...(page.row_order !== undefined ? { row_order: page.row_order } : {}),
         ...(page.database ? { database: page.database } : {}),
         ...(page.canvas ? { canvas: page.canvas } : {}),
+        ...(page.sourceFile ? { source_file: page.sourceFile } : {}),
         created_at: stamp,
         updated_at: stamp,
         created_by: who,

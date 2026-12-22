@@ -259,6 +259,10 @@ export class SearchIndex {
   private stmt(sql: string): ReturnType<DatabaseSync["prepare"]> {
     let prepared = this.stmts.get(sql);
     if (!prepared) {
+      if (this.stmts.size >= 128) {
+        const oldest = this.stmts.keys().next();
+        if (!oldest.done) this.stmts.delete(oldest.value);
+      }
       prepared = this.db.prepare(sql);
       this.stmts.set(sql, prepared);
     }
@@ -793,7 +797,7 @@ export class SearchIndex {
   pagesInScopes(scopes: readonly string[]): IndexedPageRow[] {
     if (!scopes.length) return [];
     const marks = scopes.map(() => "?").join(",");
-    return this.db.prepare(
+    return this.stmt(
       `SELECT scope, page_id, kind, parent_id, share_space_id, icon,
               archived, purging, shelved, created_at, updated_at, completed_at,
               title, folded_title, tags_json, folded_tags, linked_page_ids_json
@@ -817,17 +821,15 @@ export class SearchIndex {
     if (canUseTrigram(foldedQuery)) {
       const phrase = ftsPhrase(foldedQuery);
       try {
-        rows = this.db.prepare(`
+        rows = this.stmt(`
           SELECT b.scope, b.page_id,
-                 MAX(instr(b.folded_text, ?) > 0) AS text_hit,
-                 MAX(instr(b.file_name_folded, ?) > 0) AS file_hit
+                 (instr(b.folded_text, ?) > 0) AS text_hit,
+                 (b.file_name_folded != '' AND instr(b.file_name_folded, ?) > 0) AS file_hit
           FROM search_blocks_fts f
           JOIN search_blocks b ON b.rowid = f.rowid
           WHERE search_blocks_fts MATCH ?
             AND b.scope IN (${marks})
-            AND (instr(b.folded_text, ?) > 0 OR instr(b.file_name_folded, ?) > 0)
-          GROUP BY b.scope, b.page_id
-        `).all(foldedQuery, foldedQuery, phrase, ...scopes, foldedQuery, foldedQuery) as Array<{
+        `).all(foldedQuery, foldedQuery, phrase, ...scopes) as Array<{
           scope: string; page_id: string; text_hit: number; file_hit: number;
         }>;
       } catch {
@@ -838,6 +840,7 @@ export class SearchIndex {
     }
 
     for (const row of rows) {
+      if (!row.text_hit && !row.file_hit) continue;
       const key = `${row.scope}\0${row.page_id}`;
       if (row.text_hit) textKeys.add(key);
       if (row.file_hit) fileKeys.add(key);
@@ -850,14 +853,13 @@ export class SearchIndex {
     marks: string,
     foldedQuery: string,
   ): Array<{ scope: string; page_id: string; text_hit: number; file_hit: number }> {
-    return this.db.prepare(`
+    return this.stmt(`
       SELECT scope, page_id,
-             MAX(instr(folded_text, ?) > 0) AS text_hit,
-             MAX(instr(file_name_folded, ?) > 0) AS file_hit
+             (instr(folded_text, ?) > 0) AS text_hit,
+             (file_name_folded != '' AND instr(file_name_folded, ?) > 0) AS file_hit
       FROM search_blocks
       WHERE scope IN (${marks})
-        AND (instr(folded_text, ?) > 0 OR instr(file_name_folded, ?) > 0)
-      GROUP BY scope, page_id
+        AND (instr(folded_text, ?) > 0 OR (file_name_folded != '' AND instr(file_name_folded, ?) > 0))
     `).all(foldedQuery, foldedQuery, ...scopes, foldedQuery, foldedQuery) as Array<{
       scope: string; page_id: string; text_hit: number; file_hit: number;
     }>;
@@ -880,7 +882,7 @@ export class SearchIndex {
       const phrase = ftsPhrase(foldedQuery);
       try {
         if (includeFiles) {
-          rows = this.db.prepare(`
+          rows = this.stmt(`
             SELECT DISTINCT b.scope, b.page_id
             FROM search_blocks_fts f
             JOIN search_blocks b ON b.rowid = f.rowid
@@ -889,7 +891,7 @@ export class SearchIndex {
               AND (instr(b.folded_text, ?) > 0 OR instr(b.file_name_folded, ?) > 0)
           `).all(phrase, ...scopes, foldedQuery, foldedQuery) as Array<{ scope: string; page_id: string }>;
         } else {
-          rows = this.db.prepare(`
+          rows = this.stmt(`
             SELECT DISTINCT b.scope, b.page_id
             FROM search_blocks_fts f
             JOIN search_blocks b ON b.rowid = f.rowid
@@ -918,14 +920,14 @@ export class SearchIndex {
     includeFiles: boolean,
   ): Array<{ scope: string; page_id: string }> {
     if (includeFiles) {
-      return this.db.prepare(`
+      return this.stmt(`
         SELECT DISTINCT scope, page_id
         FROM search_blocks
         WHERE scope IN (${marks})
           AND (instr(folded_text, ?) > 0 OR instr(file_name_folded, ?) > 0)
       `).all(...scopes, foldedQuery, foldedQuery) as Array<{ scope: string; page_id: string }>;
     }
-    return this.db.prepare(`
+    return this.stmt(`
       SELECT DISTINCT scope, page_id
       FROM search_blocks
       WHERE scope IN (${marks})

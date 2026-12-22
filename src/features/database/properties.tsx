@@ -1,5 +1,5 @@
 import { useRef, useState, type CSSProperties } from "react";
-import { ALargeSmall, ArrowLeftRight, AtSign, Calendar, Check, Clock, Fingerprint, Hash, History, ImageIcon, Link as LinkIcon, ListFilter, Phone, SquareCheckBig, Tags, Text as TextIcon, UserCheck, UserPlus, UserRound } from "lucide-react";
+import { ALargeSmall, ArrowLeftRight, AtSign, Calendar, Check, Clock, Fingerprint, Hash, History, ImageIcon, Link as LinkIcon, ListFilter, Phone, Sigma, SquareCheckBig, Tags, Text as TextIcon, UserCheck, UserPlus, UserRound } from "lucide-react";
 import { Avatar } from "../../components/Avatar";
 import { ImeInput, useImeValue } from "../../components/ImeInput";
 import { Popover } from "../../components/Popover";
@@ -7,9 +7,10 @@ import { Select } from "../../components/Select";
 import { imeComposing } from "../../core/keyboard";
 import type { DatabaseProperty, NotePage, OptionColor } from "../../core/types";
 import { rectOf, type AnchorRect } from "../../hooks/useAnchoredPosition";
-import { dateRange, ISO_DAY, isMetaType, OPTION_COLORS as OPTION_COLOR_NAMES, propertyName, propertyOptions, propertyValue, STATUS_GROUPS, statusOf, statusOptions } from "./database-model";
+import { dateRange, ISO_DAY, isMetaType, OPTION_COLORS as OPTION_COLOR_NAMES, propertyName, propertyValue, STATUS_GROUPS, statusOf, statusOptions } from "./database-model";
+import { evaluateFormula } from "./formula";
 import { ImageProperty } from "./ImageProperty";
-import { MultiSelect } from "./MultiSelect";
+import { OptionPicker } from "./MultiSelect";
 import { RelationPicker } from "./RelationPicker";
 import { useColumnIcon } from "./property-icon-store";
 
@@ -61,6 +62,7 @@ export function TypeIcon({ type, size = 14 }: { type: DatabaseProperty["type"]; 
   if (type === "last_edited_by") return <UserCheck size={size} />;
   if (type === "id") return <Fingerprint size={size} />;
   if (type === "relation") return <ArrowLeftRight size={size} />;
+  if (type === "formula") return <Sigma size={size} />;
   return <TextIcon size={size} />;
 }
 
@@ -295,6 +297,7 @@ export function PropertyEditor({
   onChange,
   readOnly = false,
   row,
+  allProperties,
   wrap = true,
   surface = "page",
 }: {
@@ -305,6 +308,9 @@ export function PropertyEditor({
   /** The row the value is on: an Image property reads and writes its
    *  pictures there, not through `value`. */
   row?: NotePage;
+  /** Full database property list, used by formula properties to resolve
+   *  references to any column (including hidden columns). */
+  allProperties?: readonly DatabaseProperty[];
   /** A Text value's words wrap onto more lines (a page's properties, and a
    *  table column that wraps) or keep to one (a column set not to). */
   wrap?: boolean;
@@ -312,6 +318,34 @@ export function PropertyEditor({
    *  open a floating overlay on focus; on a page/peek they expand inline. */
   surface?: "table" | "page";
 }) {
+  if (property.type === "formula") {
+    if (!property.formula?.trim()) {
+      return <span className="db__meta db__formula is-empty"><span className="db__meta-value">未设置公式</span></span>;
+    }
+    const result = row ? evaluateFormula(row, property, allProperties ?? [property]) : { value: null, text: value };
+    if (result.error) {
+      return (
+        <span className="db__meta db__formula db__formula--error" title={result.error}>
+          <span className="db__meta-value">公式错误</span>
+        </span>
+      );
+    }
+    if (typeof result.value === "boolean") {
+      return (
+        <span className="db__check db__formula">
+          <span className={`checkbox ${result.value ? "is-checked" : ""}`} aria-label={`${propertyName(property)}: ${result.value ? "true" : "false"}`}>
+            {result.value ? <Check size={12} strokeWidth={3} /> : null}
+          </span>
+        </span>
+      );
+    }
+    const numeric = typeof result.value === "number";
+    return (
+      <span className={`db__meta db__formula ${result.text ? "" : "is-empty"} ${numeric ? "db__formula--number" : ""}`} title={result.text || undefined}>
+        <span className="db__meta-value">{result.text}</span>
+      </span>
+    );
+  }
   if (property.type === "image") {
     return row ? <ImageProperty row={row} property={property} readOnly={readOnly} /> : null;
   }
@@ -336,22 +370,15 @@ export function PropertyEditor({
       </span>
     );
   }
-  if (property.type === "select") {
-    // A select starts genuinely empty, the way an unset Notion property does.
-    const options = propertyOptions(property);
+  if (property.type === "select" || property.type === "multi_select") {
     return (
-      <span className="db__cell db__cell--select">
-        <Select
-          aria-label={propertyName(property)}
-          data-history-field={`property:${property.id}`}
-          value={value}
-          disabled={readOnly}
-          onValueChange={onChange}
-          variant="cell"
-          className="db__cell-select"
-          options={[{ value: "", label: "Empty" }, ...options.map((option) => ({ value: option, label: option, content: <OptionTag property={property} value={option} /> }))]}
-        />
-      </span>
+      <OptionPicker
+        property={property}
+        value={value}
+        row={row}
+        readOnly={readOnly}
+        onChange={onChange}
+      />
     );
   }
   if (property.type === "person") {
@@ -409,21 +436,12 @@ export function PropertyEditor({
       </span>
     );
   }
-  if (property.type === "multi_select") {
-    return (
-      <MultiSelect
-        property={property}
-        value={value}
-        readOnly={readOnly}
-        onChange={onChange}
-      />
-    );
-  }
   if (property.type === "relation") {
     return (
       <RelationPicker
         property={property}
         value={value}
+        row={row}
         readOnly={readOnly}
         onChange={onChange}
       />

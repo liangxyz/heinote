@@ -536,6 +536,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         void opened.close().finally(() => opened?.platform.close());
       }
     };
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- sessionUser and initialUrlPage are bootstrap-once inputs for mounting the workspace provider
   }, [applySpaceLayout, store, setSpaceCatalog]);
 
   useEffect(() => {

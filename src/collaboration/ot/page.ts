@@ -41,6 +41,7 @@ const NON_MERGEABLE_KINDS = new Set([
   "canvas_shape",
   "canvas_edge",
   "canvas_ink",
+  "slide",
 ]);
 
 const isObj = (value: unknown): value is JsonRecord =>

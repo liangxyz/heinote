@@ -116,7 +116,7 @@ export function ImportProgressView({ job }: { job: ImportJobDto }) {
           <h1>{job.title || "导入笔记"}</h1>
           <div className="import-view__meta">
             <span><FolderTree size={13} aria-hidden="true" /> 导入至：{targetLabel}</span>
-            <span><Upload size={13} aria-hidden="true" /> 来源：{job.source === "obsidian" ? "Obsidian" : job.source === "onenote" ? "OneNote" : "Notion"}</span>
+            <span><Upload size={13} aria-hidden="true" /> 来源：{job.source === "obsidian" ? "Obsidian" : job.source === "onenote" ? "OneNote" : job.source === "folder" ? "本地文件夹" : "Notion"}</span>
             {job.initiator ? (
               <span>
                 {job.initiator.tokenId ? <Bot size={13} aria-hidden="true" /> : <User size={13} aria-hidden="true" />}
@@ -165,7 +165,8 @@ export function ImportProgressView({ job }: { job: ImportJobDto }) {
                 ? `（内容画布 ${job.result.canvasPages ?? 0} 页、文档 ${job.result.documentPages ?? 0} 页）`
                 : ""}
               {job.result.attachments ? `、${job.result.attachments} 个附件` : ""}
-              {job.result.links ? `、${job.result.links} 条双链` : ""}。
+              {job.result.links ? `、${job.result.links} 条双链` : ""}
+              {job.result.skippedFiles ? `（已跳过 ${job.result.skippedFiles} 个非文本文件）` : ""}。
             </p>
             {job.result.warnings.length ? (
               <ul className="import-view__warnings">

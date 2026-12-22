@@ -9,6 +9,7 @@ import type { DatabaseProperty, NotePage } from "../../core/types";
 import { useWorkspace } from "../../app/workspace-context";
 import { useWorkspaceState } from "../../app/workspace-store";
 import { databaseRows, relationIds, toMultiValue } from "./database-model";
+import { subItemDescendants } from "./sub-items";
 
 /* A relation's cell: the linked pages as chips — each its title, opening on
  *  a click — and the pick one popover away: the target database's rows,
@@ -72,11 +73,13 @@ function RelationChip({
 export function RelationPicker({
   property,
   value,
+  row,
   readOnly,
   onChange,
 }: {
   property: DatabaseProperty;
   value: string;
+  row?: NotePage;
   readOnly: boolean;
   onChange(next: string): void;
 }) {
@@ -88,8 +91,12 @@ export function RelationPicker({
   const selected = relationIds(value);
   const target = property.relation_database ? pages[property.relation_database] : undefined;
   const targetRows = target ? databaseRows(pages, target.id) : [];
+  const blocked = row && target?.database?.sub_items_parent === property.id
+    ? subItemDescendants(targetRows, row.id, property.id)
+    : null;
+  const candidateRows = blocked ? targetRows.filter((candidate) => !blocked.has(candidate.id)) : targetRows;
   const typed = query.trim().toLocaleLowerCase();
-  const shown = typed ? targetRows.filter((row) => pageName(row).toLocaleLowerCase().includes(typed)) : targetRows;
+  const shown = typed ? candidateRows.filter((candidate) => pageName(candidate).toLocaleLowerCase().includes(typed)) : candidateRows;
   const open = Boolean(anchor);
   const one = property.relation_limit === "1";
 

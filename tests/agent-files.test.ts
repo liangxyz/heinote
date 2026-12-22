@@ -46,7 +46,7 @@ function ok(reply: Reply, expected = 200): Json {
   return reply.body;
 }
 function invalid(reply: Reply, statuses = [400]): Json {
-  assert.ok(statuses.includes(reply.status), `Expected ${statuses}, got ${reply.status}: ${JSON.stringify(reply.body)}`);
+  assert.ok(statuses.includes(reply.status), `Expected ${statuses.join("/")}, got ${reply.status}: ${JSON.stringify(reply.body)}`);
   const body = Buffer.isBuffer(reply.body) ? JSON.parse(reply.body.toString()) : reply.body;
   assert.equal(typeof body.error, "string");
   assert.ok(body.error.length > 0, "Invalid input must have an error message");

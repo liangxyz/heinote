@@ -318,7 +318,7 @@ export function UiProvider({ children }: { children: ReactNode }) {
       setPeekPageId(null);
       setHistoryOpen(false);
     }
-  }, []);
+  }, [setHistoryOpen]);
 
   useEffect(() => {
     if (selectedImportId && !importJobs.some((job) => job.id === selectedImportId)) {

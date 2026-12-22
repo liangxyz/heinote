@@ -180,7 +180,7 @@ export async function startGithubStub(options: { clientId?: string; clientSecret
     res.end(JSON.stringify(body));
   };
 
-  const server: Server = createServer(async (req, res) => {
+  const server: Server = createServer((req, res) => { void (async () => {
     const url = new URL(req.url ?? "/", "http://github-stub.local");
     try {
       if (req.method === "GET" && url.pathname === "/authorize") {
@@ -262,7 +262,7 @@ export async function startGithubStub(options: { clientId?: string; clientSecret
       res.writeHead(500, { "Content-Type": "text/plain" });
       res.end(String(error));
     }
-  });
+  })(); });
 
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);

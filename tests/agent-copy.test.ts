@@ -46,7 +46,7 @@ function ok(reply: Reply, expected = 200): Json {
   return reply.body;
 }
 function invalid(reply: Reply, statuses = [400]): Json {
-  assert.ok(statuses.includes(reply.status), `Expected ${statuses}, got ${reply.status}: ${JSON.stringify(reply.body)}`);
+  assert.ok(statuses.includes(reply.status), `Expected ${statuses.join("/")}, got ${reply.status}: ${JSON.stringify(reply.body)}`);
   assert.equal(typeof reply.body?.error, "string");
   return reply.body;
 }
@@ -164,7 +164,7 @@ test("copy: personal page tree lands at a shared space's top level", async (t) =
   const { owner, request } = await fixture(t);
   const space = ok(await owner.request("/api/spaces", { method: "POST", body: { name: "协作组" } }), 201);
   const source = dto(ok(await request("/pages", { method: "POST", body: { title: "共享底稿", text: "正文" } }), 201));
-  const child = dto(ok(await request("/pages", { method: "POST", body: { title: "附录", parentId: source.id, text: "子" } }), 201));
+  dto(ok(await request("/pages", { method: "POST", body: { title: "附录", parentId: source.id, text: "子" } }), 201));
   const reply = dto(ok(await request(`/pages/${source.id}/copy`, {
     method: "POST", body: { requestId: randomUUID(), spaceId: space.spaceId },
   }), 201));

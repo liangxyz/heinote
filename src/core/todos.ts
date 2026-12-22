@@ -265,7 +265,7 @@ function formatTodoTitleMarkdown(title: string, titleContent?: InlineContent): s
     if (!href) return run.text;
     const label = run.text.trim();
     if (!label || label === href) return `<${href}>`;
-    return `[${run.text.replace(/([\[\]])/g, "\\$1")}](${href})`;
+    return `[${run.text.replace(/([[\]])/g, "\\$1")}](${href})`;
   }).join("");
 }
 

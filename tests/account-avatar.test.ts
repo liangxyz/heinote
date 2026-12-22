@@ -235,8 +235,8 @@ test("account avatar auto-orients before center-cover cropping and removes metad
   const pixel = (x: number, y: number) => [...data.subarray((y * info.width + x) * info.channels, (y * info.width + x) * info.channels + 3)];
   const left = pixel(64, 256);
   const right = pixel(448, 256);
-  assert.ok(left[2] > 200 && left[0] < 40, `left must be blue after clockwise orientation: ${left}`);
-  assert.ok(right[0] > 200 && right[2] < 40, `right must be red after clockwise orientation: ${right}`);
+  assert.ok(left[2] > 200 && left[0] < 40, `left must be blue after clockwise orientation: ${left.join(",")}`);
+  assert.ok(right[0] > 200 && right[2] < 40, `right must be red after clockwise orientation: ${right.join(",")}`);
   const bands = await sharp({ create: { width: 800, height: 400, channels: 3, background: "blue" } })
     .composite([{ input: await image("png", "red", 400, 400), left: 200, top: 0 }]).png().toBuffer();
   const cropped = await upload(browser, bands);

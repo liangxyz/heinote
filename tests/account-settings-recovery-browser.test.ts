@@ -146,7 +146,8 @@ test("AC-10/E8: session expiry hides a new token and keeps old account drafts ou
     await expect(settings(page).locator('[name="profileDisplayName"]')).toHaveValue(other.displayName);
     await category(page, "Agent 令牌").click();
     await expect(settings(page).getByLabel("令牌", { exact: true })).toHaveCount(0);
-    await expect(settings(page).getByText("还没有令牌", { exact: true })).toBeVisible();
+    await expect(settings(page).getByText("会话失效前创建的 Agent")).toHaveCount(0);
+    await expect(settings(page).locator(".agent-wb-group__title", { hasText: "API 令牌" })).toContainText("0");
     expect(await api<unknown[]>(page, app, "/api/tokens")).toEqual([]);
     await secretAbsentFromStorage(page, secret);
     // Session expiry clears the display. The created token stays valid.

@@ -520,7 +520,7 @@ export async function createPlatformClient(knownUser?: Person | null): Promise<P
           notifyLocalSpaceChange(id);
           return;
         }
-        await request(`/api/spaces/${id}/leave`, json("POST"));
+        await request(`/api/spaces/${String(id)}/leave`, json("POST"));
         notifyLocalSpaceChange(id);
       },
     },

@@ -32,7 +32,7 @@ import { schema, t } from "./src/platform/schema";
  *  else is it on a line of its own. A page lives in its parent, as a file in
  *  a folder (`parent_id`); its words only link to pages. */
 export const CANVAS_BLOCK_KINDS = ["canvas_card", "canvas_group", "canvas_shape", "canvas_edge", "canvas_ink"] as const;
-export const BLOCK_KINDS = ["text", "heading1", "heading2", "heading3", "heading4", "heading5", "todo", "bullet", "numbered", "quote", "callout", "divider", "code", "equation", "file", "table", "embed", ...CANVAS_BLOCK_KINDS] as const;
+export const BLOCK_KINDS = ["text", "heading1", "heading2", "heading3", "heading4", "heading5", "todo", "bullet", "numbered", "quote", "callout", "divider", "code", "equation", "file", "table", "embed", "slide", ...CANVAS_BLOCK_KINDS] as const;
 
 /** Notion's nine colours, in the order Notion lists them. A block or a run of
  *  text takes one as its text colour, or — with `_background` — as a
@@ -49,7 +49,7 @@ export const COVER_IDS = ["slate", "dawn", "moss", "tide", "orchid", "clay", "in
  *  property, never written — close the list. */
 export const PROPERTY_TYPES = [
   "text", "number", "select", "multi_select", "status", "date", "person", "image",
-  "checkbox", "url", "email", "phone", "relation",
+  "checkbox", "url", "email", "phone", "relation", "formula",
   "created_time", "last_edited_time", "created_by", "last_edited_by", "id",
 ] as const;
 export const VIEW_KINDS = ["table", "board", "list", "gallery", "calendar"] as const;
@@ -92,7 +92,7 @@ const paragraphs = t.list(t.id(), 100).describe("The paragraphs.");
 const COLORS = ["", ...CONTENT_COLORS];
 const CANVAS_BLOCK_KIND_SET = new Set<string>(CANVAS_BLOCK_KINDS);
 /** What an agent may make a paragraph: every kind but a table or canvas node. */
-const PARAGRAPH_KINDS = BLOCK_KINDS.filter((kind) => kind !== "table" && !CANVAS_BLOCK_KIND_SET.has(kind));
+const PARAGRAPH_KINDS = BLOCK_KINDS.filter((kind) => kind !== "table" && kind !== "slide" && !CANVAS_BLOCK_KIND_SET.has(kind));
 const options = t.list(t.name(), 100).optional().describe("A Select's or Multi-select's options.");
 
 /** A run of words with its marks, or a mention. */
@@ -164,12 +164,13 @@ const canvasShape = t.object({
 const canvasEdgeSide = t.choice("auto", "top", "right", "bottom", "left");
 
 const canvasEdge = t.object({
-  from: t.string(),
-  to: t.string(),
-  from_side: canvasEdgeSide.optional(),
-  to_side: canvasEdgeSide.optional(),
-  arrow: t.choice("end", "both", "none").optional(),
-  style: t.choice("solid", "dashed").optional(),
+  from: t.string(), to: t.string(), from_side: canvasEdgeSide.optional(), to_side: canvasEdgeSide.optional(),
+  from_point: t.list(t.number(), 2).optional(), to_point: t.list(t.number(), 2).optional(),
+  arrow: t.choice("end", "both", "none").optional(), style: t.choice("solid", "dashed").optional(),
+});
+const slideMeta = t.object({
+  layout: t.choice("cover", "title-body", "split-left", "split-right", "big-media", "two-col", "table", "blank").optional(),
+  background: t.choice("inherit", "paper", "sand", "ink").optional(), transition: t.choice("inherit", "none", "fade", "slide", "zoom").optional(), notes: t.string(16000).optional(),
 });
 
 const canvasInkStroke = t.object({
@@ -222,6 +223,8 @@ const paragraphFields = {
   edge: canvasEdge.optional(),
   /** Normalized vector strokes inside `frame` for `canvas_ink` blocks. */
   ink: canvasInk.optional(),
+  /** Metadata for `slide` container blocks inside `kind: "slides"` pages. */
+  slide: slideMeta.optional(),
 };
 
 /** A database's properties, as the pages it holds keep their values. */
@@ -257,6 +260,8 @@ const property = t.object({
   relation_backlink_name: t.string().optional(),
   /** A mirror's: the forward relation property's id, on `relation_database`. */
   relation_origin: t.string().optional(),
+  /** A formula's expression (e.g. `prop("单价") * prop("数量")`). Computed on read. */
+  formula: t.string().optional(),
 });
 
 const sort = t.object({ property_id: t.string(), direction: t.choice("asc", "desc") });
@@ -345,7 +350,7 @@ export default schema({
         id: t.string(),
         title_content: t.richText().describe("Its name: the only place it is kept."),
         icon: t.string(),
-        kind: t.choice("document", "database", "app", "canvas", "memo", "todo"),
+        kind: t.choice("document", "database", "app", "canvas", "typst", "slides", "memo", "todo"),
         /** Whether a memo card or todo item is pinned at the top. */
         pinned: t.bool().optional(),
         /** Extracted #tag paths for memo cards (personal scope only). */
@@ -372,6 +377,10 @@ export default schema({
            *  and its mark; unset, "Name" and Notion's "Aa". */
           title_name: t.string().optional(),
           title_icon: t.string().optional(),
+          /** Self-relation property id holding each row's parent item. When set
+           *  and pointing to a valid self-relation on this database, table views
+           *  render rows as an expandable parent→child tree. */
+          sub_items_parent: t.string().optional(),
         }).optional(),
         /** An app's HTML source and the databases it may reach. `draft` is
          *  the copy being edited; `enabled` is what members run. Public
@@ -383,10 +392,8 @@ export default schema({
         }).optional(),
         /** Shared canvas surface preferences (`background`, optional `locked`).
          *  Pan and zoom viewport remain strictly client-local. */
-        canvas: t.object({
-          background: t.choice("dot", "grid", "blank").optional(),
-          locked: t.bool().optional(),
-        }).optional(),
+        canvas: t.object({ background: t.choice("dot", "grid", "blank").optional(), locked: t.bool().optional() }).optional(),
+        slides: t.object({ theme: t.choice("paper", "sand", "ink").optional(), ratio: t.choice("16:9").optional(), transition: t.choice("none", "fade", "slide", "zoom").optional(), show_public_notes: t.bool().optional() }).optional(),
         created_at: t.string(),
         updated_at: t.string(),
         created_by: t.string(),
@@ -419,6 +426,8 @@ export default schema({
         /** Notion's "Full width" and font, which travel with the page. */
         full_width: t.bool().optional(),
         font: t.choice("default", "serif", "mono").optional(),
+        /** Original file metadata when imported from a source/config/text file. */
+        source_file: t.object({ name: t.string(500), kind: t.choice("code", "text") }).optional(),
       },
       agents: "read",
     },
@@ -539,7 +548,7 @@ export default schema({
         icon: t.string(64).optional().describe("An emoji."),
         text: t.string(32000).optional().describe("Its first paragraph."),
         parent_id: t.id().optional().describe("The page or database it goes in; left out, the top level."),
-        kind: t.choice("document", "database", "app", "canvas").default("document").describe("A page of words, a database, an HTML app, or an infinite canvas."),
+        kind: t.choice("document", "database", "app", "canvas", "typst", "slides").default("document").describe("A page of words, a database, an HTML app, an infinite canvas, a Typst typesetting document, or a slide presentation deck."),
         view: t.choice(...VIEW_KINDS).optional().describe("A database's first view."),
         expanded: t.bool().optional().describe("Its link in its parent page shows it in place, as a block."),
         locked: t.bool().optional().describe("Its link in its parent page keeps it read only there; with expanded, on a database, the link pins its first view — a linked view."),
@@ -683,6 +692,7 @@ export default schema({
         relation_limit: t.choice("unlimited", "1").optional().describe("A relation's limit: \"1\" links at most one page."),
         relation_two_way: t.bool().optional().describe("A relation's: the target database shows the links back under a mirror property."),
         relation_backlink_name: t.string(200).optional().describe("A two-way relation's mirror property name; the database's own title when left out."),
+        formula: t.string(4000).optional().describe("A formula's expression (e.g. prop(\"Price\") * prop(\"Qty\"))."),
       },
     },
     updateProperty: {
@@ -699,6 +709,7 @@ export default schema({
         relation_limit: t.choice("unlimited", "1").optional().describe("A relation's limit: \"1\" links at most one page."),
         relation_two_way: t.bool().optional().describe("A relation's: turn the mirror on the target database on or off."),
         relation_backlink_name: t.string(200).optional().describe("A two-way relation's mirror property name."),
+        formula: t.string(4000).optional().describe("A formula's expression."),
       },
     },
     deleteProperty: {

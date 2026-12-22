@@ -115,7 +115,7 @@ function updatePersonalRoots(
   for (const addId of addIds) {
     if (!next.includes(addId)) next.push(addId);
   }
-  store.put(personalScope, "workspace_settings", "roots", { ...(rootsRecord ?? {}), roots: next });
+  store.put(personalScope, "workspace_settings", "roots", { ...rootsRecord, roots: next });
 }
 
 function setPageOrderField(store: Store, scope: string, pageId: string, field: "row_order" | "sidebar_order", value: number): void {

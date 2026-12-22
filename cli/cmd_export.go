@@ -146,3 +146,74 @@ func cmdExport(c *Client, rawArgs []string) {
 	}
 	emit(status, payload)
 }
+
+func safeRawFilename(raw, fallback string) string {
+	cleaned := strings.TrimSpace(raw)
+	if cleaned != "" {
+		base := filepath.Base(strings.ReplaceAll(cleaned, `\`, "/"))
+		if base != "" && base != "." && base != ".." && !strings.ContainsAny(base, `/\`) {
+			return base
+		}
+	}
+	return fallback
+}
+
+func rawPageE(c *Client, id, outPath string, stdout io.Writer) (int, any, error) {
+	st, payload := c.request("GET", "/api/v1/pages/"+url.PathEscape(id)+"/raw", nil)
+	m, ok := payload.(map[string]any)
+	if st != 200 || !ok {
+		return st, payload, nil
+	}
+	content, _ := m["content"].(string)
+	fileName, _ := m["fileName"].(string)
+	if outPath == "" || outPath == "-" {
+		if _, err := io.WriteString(stdout, content); err != nil {
+			return 0, nil, fmt.Errorf("输出原文件内容失败: %w", err)
+		}
+		return st, nil, nil
+	}
+	expanded := expandHome(outPath)
+	defaultName := safeRawFilename(fileName, id+".txt")
+	var target string
+	if strings.HasSuffix(expanded, "/") || strings.HasSuffix(expanded, string(os.PathSeparator)) {
+		if err := os.MkdirAll(expanded, 0o755); err != nil {
+			return 0, nil, fmt.Errorf("创建输出目录失败: %w", err)
+		}
+		target = filepath.Join(expanded, defaultName)
+	} else if info, statErr := os.Stat(expanded); statErr == nil && info.IsDir() {
+		target = filepath.Join(expanded, defaultName)
+	} else {
+		target = expanded
+		if dir := filepath.Dir(target); dir != "" && dir != "." {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				return 0, nil, fmt.Errorf("创建输出目录失败: %w", err)
+			}
+		}
+	}
+	if err := os.WriteFile(target, []byte(content), 0o644); err != nil {
+		return 0, nil, fmt.Errorf("写入原文件失败: %w", err)
+	}
+	return st, map[string]any{
+		"id":       id,
+		"fileName": defaultName,
+		"saved":    target,
+		"bytes":    len(content),
+	}, nil
+}
+
+func cmdRaw(c *Client, rawArgs []string) {
+	a, err := parseFlags(rawArgs, []flagSpec{{name: "out"}})
+	if err != nil {
+		die(err.Error(), 2)
+	}
+	id := a.requirePos(0, "id")
+	outPath := a.str("out")
+	status, payload, err := rawPageE(c, id, outPath, os.Stdout)
+	if err != nil {
+		die(err.Error(), 2)
+	}
+	if (outPath == "" || outPath == "-") && status == 200 {
+		return
+	}
+	emit(status, payload)
+}

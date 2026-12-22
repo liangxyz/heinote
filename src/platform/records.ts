@@ -1,5 +1,6 @@
 import type { RichText } from "./schema";
-import { bodyBlock, createBlock, normalizeBlockTree, normalizePage } from "../core/block-tree";
+import { bodyBlock, createBlock, normalizeBlockTree, normalizePageFields } from "../core/block-tree";
+import { createTypstSourceBlock } from "../core/typst";
 import { inlineFromText, inlinePlainText } from "../core/inline-content";
 import { spaceOfPage, withoutUnhomed } from "../core/page-tree";
 import { contentOfRuns, storedRuns } from "../core/stored-runs";
@@ -154,21 +155,36 @@ function pageRecord(page: NotePage): PageRecord {
   });
 }
 
+function byIdRecord(blocks: readonly Block[]): Record<string, Block> {
+  const byId: Record<string, Block> = {};
+  for (let i = 0; i < blocks.length; i += 1) {
+    const block = blocks[i];
+    byId[block.id] = block;
+  }
+  return byId;
+}
+
+const TITLE_BREAK_RE = /[\r\n\u2028\u2029]/;
+
 /** A page's own fields, read from a record: its name's words from its
  *  runs, which are what two renames merge into. */
 function pageFieldsOfRecord(pageId: string, value: unknown): Omit<NotePage, "block_tree"> | undefined {
   if (!isObject(value)) return undefined;
-  const page = normalizePage({ ...value, id: pageId, parent_id: typeof value.parent_id === "string" ? value.parent_id : null, block_tree: { by_id: {} } }, false);
-  if (!page) return undefined;
-  const { block_tree: _tree, ...rest } = page;
-  const runs = titleRuns(contentOfRuns(value.title_content));
-  const title = inlinePlainText(runs);
-  const { title_content: _runs, ...others } = rest;
-  return {
-    ...others,
-    title,
-    ...(titleHasLinks(runs) ? { title_content: runs } : {}),
-  };
+  const out = normalizePageFields(value, pageId);
+  if (!out) return undefined;
+  const rawTitle = value.title_content;
+  // Fast path: single plain-text run without marks/embed/line breaks (99% of page records).
+  if (Array.isArray(rawTitle) && rawTitle.length === 1) {
+    const first = rawTitle[0] as Record<string, unknown> | undefined;
+    if (first && typeof first.text === "string" && first.marks === undefined && first.embed === undefined && first.mention === undefined && !TITLE_BREAK_RE.test(first.text)) {
+      (out as Record<string, unknown>).title = first.text;
+      return out;
+    }
+  }
+  const runs = titleRuns(contentOfRuns(rawTitle));
+  (out as Record<string, unknown>).title = inlinePlainText(runs);
+  if (titleHasLinks(runs)) (out as Record<string, unknown>).title_content = runs;
+  return out;
 }
 
 function versionOf(state: WorkspaceState, ref: RecordRef): { version: PageVersion; part: number } | undefined {
@@ -474,16 +490,16 @@ export class Projector {
         continue;
       }
       // A page with no paragraph yet shows one to write in (empty canvases remain empty).
-      if (!blocks.length && fields.kind !== "canvas") {
+      if (!blocks.length && fields.kind !== "canvas" && fields.kind !== "slides") {
         let blank = this.blankBlocks.get(id);
         if (!blank) {
-          blank = createBlock(`block_${id}_root`);
+          blank = fields.kind === "typst" ? createTypstSourceBlock(`block_${id}_root`, "") : createBlock(`block_${id}_root`);
           if (!this.ephemeral) this.blankBlocks.set(id, blank);
         }
         blocks.push(blank);
       }
       if (this.ephemeral) {
-        pages[id] = { ...fields, block_tree: { by_id: Object.fromEntries(blocks.map((block) => [block.id, block])) } } as NotePage;
+        pages[id] = { ...fields, block_tree: { by_id: byIdRecord(blocks) } } as NotePage;
         continue;
       }
       const held = this.trees.get(id);
@@ -491,7 +507,7 @@ export class Projector {
       const sameFields = held && (held.fields === fields || json(held.fields) === json(fields));
       const page = held && sameBlocks && sameFields && held.page.block_tree !== undefined
         ? held.page
-        : { ...fields, block_tree: held && sameBlocks && held.page.block_tree ? held.page.block_tree : { by_id: Object.fromEntries(blocks.map((block) => [block.id, block])) } } as NotePage;
+        : { ...fields, block_tree: held && sameBlocks && held.page.block_tree ? held.page.block_tree : { by_id: byIdRecord(blocks) } } as NotePage;
       this.trees.set(id, { blocks, fields, page });
       pages[id] = page;
       kept.add(id);

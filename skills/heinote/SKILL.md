@@ -176,12 +176,16 @@ heinote search <query> [--space S] [--include-archived] [--limit N] [--offset N]
                                               # 搜标题与正文（默认不含已归档）；返回 {hits,total,archivedTotal,hasMore,nextOffset}
 heinote page <id>                             # 读页面与块树（完整 JSON）
 heinote markdown <id> [--out F]               # 读正文 Markdown（块树的可读投影，默认 stdout）
+heinote raw <id> [--out PATH]                 # 导出源码/配置/纯文本或 Typst 页面的原文件内容（--out 传目录时自动按原文件名保存）
 heinote link [<id>] [--chat M] [--memos|--todos|--new]
                                               # 生成直达链接（本机桌面端优先 heinote://，远端返回 https 与 web+heinote://）
 heinote open [<id>] [--chat M] [--memos|--todos|--new] [--desktop|--web|--pwa]
                                               # 直接在桌面客户端或浏览器中打开指定页面或视图
-heinote create-page [--title T] [--icon E | --icon-file F] [--cover P | --cover-file F] [--text STR | --markdown STR | --markdown-file F] [--kind document|app|canvas] [--canvas JSON] [--assets-dir D] [--parent-id P] [--space-id S]
-                                              # 创建文档页、应用页或画布页（支持图标/封面与 --markdown-file 自动传图）
+heinote create-page [--title T] [--icon E | --icon-file F] [--cover P | --cover-file F] [--text STR | --markdown STR | --markdown-file F] [--kind document|app|canvas|typst|slides] [--canvas JSON] [--assets-dir D] [--parent-id P] [--space-id S]
+                                              # 创建文档页、应用页、画布页、Typst 排版页或演示文稿页（支持图标/封面与 --markdown-file 自动传图）
+heinote slides <id> [--slide N|ID]            # 读取演示文稿按页结构 JSON 与几何体检告警
+heinote slides-svg <id> --slide N|ID [--out F]# 导出单张幻灯片纯矢量 SVG 供视觉复核
+heinote slides-edit <id> --ops <JSON|FILE|->  # 执行演示文稿语义增删改重排（add_slide / relayout_slide / upsert_element 等）
 heinote update-page <id> [--title T] [--icon E | --icon-file F | --clear-icon] [--cover P | --cover-file F | --clear-cover] [--canvas JSON] [--text STR | --markdown STR | --markdown-file F] [--assets-dir D]
                                               # 修改标题、图标/封面、画布配置或整页替换正文（支持本地带图文件直传）
 heinote trash <id...>                         # 将页面（含子树）移入回收站（可撤销）
@@ -228,8 +232,8 @@ heinote upload <file> [--scope S | --page P] [--path P] [--name N] [--type T]
 heinote download --path P [--scope S] [--out F]
                                               # 下载附件（默认写 stdout）
 heinote export [--out FILE] [--space S]       # 整体导出工作区（或指定空间）为 zip（--out - 输出到 stdout）
-heinote import (obsidian|notion|onenote) <path> [--mode auto|canvas|document] [--parent-id P] [--space-id S] [--concurrency N] [--no-wait]
-                                              # 自动打包或直传 .onepkg/.one/.zip，多通道并发分片上传并断点续传导入整库
+heinote import (folder|obsidian|notion|onenote) <path> [--mode auto|canvas|document] [--parent-id P] [--space-id S] [--concurrency N] [--no-wait]
+                                              # 自动打包本地文件夹（.md/.txt/.html/代码等）或直传 .onepkg/.one/.zip，多通道并发分片上传并断点续传导入整库
 heinote imports / import-status <id> / import-cancel <id>
                                               # 查看或取消批量导入任务
                                               # 状态查询偶发 500 属可重试错误，间隔几秒重试两次再下结论
@@ -283,6 +287,8 @@ heinote req <METHOD> <path> [--data F]        # 透传任意 /api/v1 请求
 | 创建文档页 | `heinote create-page --title T --icon "🚀" --cover tide --text "正文"`（支持 `--icon-file` / `--cover-file` 本地传图与 `--markdown-file`） |
 | 修改或清除页面图标与封面 | `heinote update-page <id> --icon "📘" --cover dawn` / `--icon-file ./icon.png --cover-file ./banner.png` / `--clear-icon --clear-cover` |
 | 创建画布页并排版卡片/连线 | `heinote create-page "架构图" --kind canvas` 后 `heinote ops <id> --ops canvas-ops.json`；配置背景 `heinote update-page <id> --canvas '{"background":"grid"}'` |
+| 创建并更新 Typst 排版页 | `heinote create-page "简报" --kind typst --text "= 标题\n正文"`；更新源码 `heinote update-page <id> --text -` |
+| 创建、编辑与视觉复核演示文稿 | `heinote create-page "复盘" --kind slides`；`heinote slides-edit <id> --ops deck-ops.json`；`heinote slides <id>`；`heinote slides-svg <id> --slide 2 --out s2.svg` |
 | 整页替换正文 | `heinote update-page <id> --markdown-file note.md`（或 `--markdown`） |
 | 移入回收站/恢复 | `heinote trash <id...>` / `heinote untrash <id...>` |
 | 收纳/取消收纳 | `heinote archive <id...>` / `heinote archive <id...> --undo` |

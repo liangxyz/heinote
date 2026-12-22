@@ -86,7 +86,7 @@ async function davStub(directory: string): Promise<DavStub> {
     async objects() { return await readdir(join(root, "backups")).catch(() => [] as string[]); },
   };
   const fileOf = (pathname: string) => join(root, decodeURIComponent(pathname).replace(/^\/+/, ""));
-  const server: Server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
+  const server: Server = createServer((req: IncomingMessage, res: ServerResponse) => { void (async () => {
     const pathname = new URL(req.url ?? "/", "http://stub").pathname;
     const send = (code: number, body = "", type = "text/plain") => {
       res.writeHead(code, { "Content-Type": type });
@@ -161,7 +161,7 @@ async function davStub(directory: string): Promise<DavStub> {
       return;
     }
     send(501);
-  });
+  })(); });
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
   stub.url = `http://127.0.0.1:${(server.address() as { port: number }).port}/backups`;
   return stub;

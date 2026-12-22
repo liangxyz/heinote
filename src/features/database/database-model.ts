@@ -17,47 +17,24 @@ import type {
   ViewSort,
 } from "../../core/types";
 import { capitalized } from "../../core/title";
+import { evaluateFormula } from "./formula";
 
 export const PROPERTY_LABELS: Record<PropertyType, string> = {
-  text: "Text",
-  number: "Number",
-  status: "Status",
-  person: "Person",
-  select: "Select",
-  multi_select: "Multi-select",
-  date: "Date",
-  image: "Image",
-  checkbox: "Checkbox",
-  url: "URL",
-  email: "Email",
-  phone: "Phone",
-  relation: "Relation",
-  created_time: "Created time",
-  last_edited_time: "Last edited time",
-  created_by: "Created by",
-  last_edited_by: "Last edited by",
-  id: "ID",
+  text: "Text", number: "Number", status: "Status", person: "Person",
+  select: "Select", multi_select: "Multi-select", date: "Date", image: "Image",
+  checkbox: "Checkbox", url: "URL", email: "Email", phone: "Phone",
+  relation: "Relation", formula: "Formula",
+  created_time: "Created time", last_edited_time: "Last edited time",
+  created_by: "Created by", last_edited_by: "Last edited by", id: "ID",
 };
 
 export const PROPERTY_TYPE_MENU_LABELS: Record<PropertyType, string> = {
-  text: "文本",
-  number: "数字",
-  status: "状态",
-  person: "人员",
-  select: "单选",
-  multi_select: "多选",
-  date: "日期",
-  image: "图片",
-  checkbox: "复选框",
-  url: "网址",
-  email: "邮箱",
-  phone: "电话",
-  relation: "关联",
-  created_time: "创建时间",
-  last_edited_time: "最后编辑时间",
-  created_by: "创建人",
-  last_edited_by: "最后编辑人",
-  id: "ID",
+  text: "文本", number: "数字", status: "状态", person: "人员",
+  select: "单选", multi_select: "多选", date: "日期", image: "图片",
+  checkbox: "复选框", url: "网址", email: "邮箱", phone: "电话",
+  relation: "关联", formula: "公式",
+  created_time: "创建时间", last_edited_time: "最后编辑时间",
+  created_by: "创建人", last_edited_by: "最后编辑人", id: "ID",
 };
 
 export const VIEW_KIND_MENU_LABELS: Record<DatabaseViewKind, string> = {
@@ -358,7 +335,7 @@ export function addSelectOption(
 export function recolorSelectOption(config: DatabaseConfig, propertyId: string, option: string, color: OptionColor): DatabaseConfig {
   const property = optionsProperty(config, propertyId);
   if (!property || !OPTION_COLOR_SET.has(color)) return config;
-  const colors = { ...(property.option_colors ?? {}) };
+  const colors = { ...property.option_colors };
   if (color === "default") delete colors[option];
   else colors[option] = color;
   return withProperties(config, config.properties.map((item) => (item.id === propertyId ? { ...item, option_colors: colors } : item)));
@@ -398,7 +375,7 @@ export function renameSelectOption(
   const clean = name.trim();
   if (!property || !(property.options ?? []).includes(from) || !clean || optionNameTaken(property, clean, from)) return null;
   if (clean === from) return { config, writes: [] };
-  const colors = { ...(property.option_colors ?? {}) };
+  const colors = { ...property.option_colors };
   if (Object.hasOwn(colors, from)) {
     colors[clean] = colors[from];
     delete colors[from];
@@ -432,7 +409,7 @@ export function removeSelectOption(
 ): { config: DatabaseConfig; writes: RowWrite[] } | null {
   const property = optionsProperty(config, propertyId);
   if (!property || !(property.options ?? []).includes(name)) return null;
-  const colors = { ...(property.option_colors ?? {}) };
+  const colors = { ...property.option_colors };
   delete colors[name];
   const next = withProperties(config, config.properties.map((item) => (item.id === propertyId ? { ...item, options: (item.options ?? []).filter((option) => option !== name), option_colors: colors } : item)));
   return {
@@ -992,8 +969,9 @@ export function propertyOptions(property: DatabaseProperty): string[] {
  *  a board has to put the card SOMEWHERE, and the default is what an
  *  untouched task is. A meta property reads the row's record. Every other
  *  property reads as exactly what is stored. */
-export function propertyValue(row: NotePage, property: DatabaseProperty): string {
+export function propertyValue(row: NotePage, property: DatabaseProperty, allProperties?: readonly DatabaseProperty[]): string {
   if (isMetaType(property.type)) return metaValue(row, property.type);
+  if (property.type === "formula") return evaluateFormula(row, property, allProperties ?? [property]).text;
   const raw = row.properties?.[property.id];
   const value = typeof raw === "string" ? raw : "";
   return property.type === "status" ? statusOf(property, value).name : value;
@@ -1114,7 +1092,7 @@ export function changeViewKind(
 
 /** A row with values set, over the values it has. */
 export function rowValues(row: Pick<NotePage, "properties">, values: Record<string, string>): Pick<NotePage, "properties"> {
-  return { properties: { ...(row.properties ?? {}), ...values } };
+  return { properties: { ...row.properties, ...values } };
 }
 
 /** What a copy of a column writes on each row that has something in the
@@ -1128,7 +1106,7 @@ export function copiedColumn(rows: readonly NotePage[], sourceId: string, copy: 
   return rows.flatMap((row): Array<{ id: string; patch: Partial<Pick<NotePage, "properties" | "property_files">> }> => {
     if (copy.type === "image") {
       const files = row.property_files?.[sourceId];
-      return files?.length ? [{ id: row.id, patch: { property_files: { ...(row.property_files ?? {}), [copy.id]: files } } }] : [];
+      return files?.length ? [{ id: row.id, patch: { property_files: { ...row.property_files, [copy.id]: files } } }] : [];
     }
     const value = row.properties?.[sourceId];
     return value ? [{ id: row.id, patch: rowValues(row, { [copy.id]: value }) }] : [];
@@ -1215,6 +1193,7 @@ const MULTI_OPS = ["contains", "not_contains", "is_empty", "is_not_empty"] as co
 export const FILTER_OPS: Record<PropertyType, readonly string[]> = {
   text: TEXT_OPS, url: TEXT_OPS, email: TEXT_OPS, phone: TEXT_OPS,
   person: TEXT_OPS, created_by: TEXT_OPS, last_edited_by: TEXT_OPS, id: TEXT_OPS,
+  formula: TEXT_OPS,
   number: NUMBER_OPS,
   date: DATE_OPS, created_time: DATE_OPS, last_edited_time: DATE_OPS,
   checkbox: CHECKBOX_OPS,
@@ -1327,7 +1306,7 @@ function conditionMatches(row: NotePage, condition: FilterCondition, properties:
   if (!property) return false;
   const op = condition.op ?? defaultFilterOp(property.type);
   if (!FILTER_OPS[property.type].includes(op)) return false;
-  const cell = propertyValue(row, property);
+  const cell = propertyValue(row, property, properties);
   const empty = property.type === "multi_select" ? !multiValues(cell).length
     : property.type === "relation" ? !relationIds(cell).length
     : property.type === "checkbox" ? false // a box is always checked or not
@@ -1461,6 +1440,11 @@ function compareValues(property: DatabaseProperty | undefined, left: string, rig
   if (property?.type === "number") {
     // The caller sinks what is not a number; numbers compare numerically.
     return Number(left) - Number(right);
+  }
+  if (property?.type === "formula") {
+    const a = Number(left);
+    const b = Number(right);
+    if (left.trim() !== "" && right.trim() !== "" && Number.isFinite(a) && Number.isFinite(b)) return a - b;
   }
   if (property?.type === "checkbox") {
     return (left === "true" ? 1 : 0) - (right === "true" ? 1 : 0);
@@ -1605,7 +1589,7 @@ export function viewRows(
       property,
       read: (page: NotePage) => {
         if (!property) return page.title;
-        const value = propertyValue(page, property);
+        const value = propertyValue(page, property, properties);
         // A relation's order is its first link's name — not the stored list
         // of ids, which would read as gibberish sorted or not.
         if (property.type === "relation") return pageTitle?.(relationIds(value)[0] ?? "") ?? "";
@@ -1728,7 +1712,7 @@ export function visibleProperties(view: Pick<DatabaseView, "hidden">, properties
 
 /** The view with `column` running `kind` in its footer — or nothing, null. */
 export function withCalc(view: DatabaseView, column: string, kind: string | null): DatabaseView {
-  const calcs: Record<string, string> = { ...(view.calcs ?? {}) };
+  const calcs: Record<string, string> = { ...view.calcs };
   if (kind) calcs[column] = kind;
   else delete calcs[column];
   const next: DatabaseView = { ...view };
@@ -1739,10 +1723,10 @@ export function withCalc(view: DatabaseView, column: string, kind: string | null
 
 /** The calculation names as the footer menu lists them. */
 export const CALC_LABELS: Record<string, string> = {
-  count: "Count", count_unique: "Unique", count_empty: "Empty", count_not_empty: "Not empty",
-  sum: "Sum", avg: "Average", min: "Min", max: "Max",
-  checked: "Checked", unchecked: "Unchecked", percent_checked: "% checked",
-  earliest: "Earliest", latest: "Latest",
+  count: "计数", count_unique: "唯一值", count_empty: "空值", count_not_empty: "非空",
+  sum: "求和", avg: "平均", min: "最小", max: "最大",
+  checked: "已勾选", unchecked: "未勾选", percent_checked: "勾选率",
+  earliest: "最早", latest: "最晚",
 };
 
 /** The calculations a column offers. The row-name column counts only, and
@@ -1751,6 +1735,7 @@ export function calcKinds(column: string, property: DatabaseProperty | undefined
   if (column === TITLE_COLUMN || !property) return ["count"];
   switch (property.type) {
     case "number": return ["count", "sum", "avg", "min", "max"];
+    case "formula": return ["count", "count_empty", "count_not_empty", "count_unique", "sum", "avg", "min", "max"];
     case "checkbox": return ["count", "checked", "unchecked", "percent_checked"];
     case "select":
     case "status":
@@ -1772,8 +1757,9 @@ export function calcValue(
   column: string,
   property: DatabaseProperty | undefined,
   kind: string,
+  allProperties?: readonly DatabaseProperty[],
 ): string | null {
-  const cells = rows.map((row) => column === TITLE_COLUMN ? row.title : property ? propertyValue(row, property) : "");
+  const cells = rows.map((row) => column === TITLE_COLUMN ? row.title : property ? propertyValue(row, property, allProperties) : "");
   const empty = (value: string) => property?.type === "multi_select" ? !multiValues(value).length
     : property?.type === "checkbox" ? false
     : !value;

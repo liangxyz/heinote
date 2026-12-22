@@ -28,13 +28,17 @@ X-HeiNote-Profile: ra_...   # 可选：一机共享设备令牌时指定已注�
 | POST | `/pages` | 创建文档、画布或应用页面（支持可选 `requestId` 幂等） |
 | GET | `/pages/:id` | 读取正文、块树及修订值 |
 | GET | `/pages/:id/markdown` | 读取正文的 Markdown 投影 |
+| GET | `/pages/:id/raw` | 读取源码/配置/纯文本或 Typst 页面的原始纯文本内容与原文件名 |
+| GET | `/pages/:id/slides` | 读取演示文稿（`slides`）的按页结构 JSON、几何坐标与排版体检告警（支持 `?slide=N\|ID`） |
+| GET | `/pages/:id/slides/:slideRef/svg` | 获取单张幻灯片的纯矢量 SVG 预览（零浏览器依赖，供视觉复核） |
+| POST | `/pages/:id/slides` | 对演示文稿执行语义化原子增删改重排（支持 `requestId` 幂等与 `baseRevision`） |
 | POST | `/pages/trash` | 批量将页面及其子树移入回收站 |
 | POST | `/pages/untrash` | 批量从回收站恢复页面 |
 | POST | `/pages/archive` | 批量收纳（归档）或取消收纳页面树 |
 | POST | `/pages/:id/move` | 移动页面（含子树）到指定父页面、数据库或个人顶层 |
 | POST | `/pages/:id/convert` | 原地转换页面类型（`database` ↔ `document`） |
 | POST | `/pages/:id/copy` | 把页面及其子树拷贝到个人空间或指定空间 |
-| PATCH | `/pages/:id` | 修改标题、替换正文（纯文本或 Markdown）；应用页面改 `app` 字段；画布页面改 `canvas` 配置 |
+| PATCH | `/pages/:id` | 修改标题、替换正文（纯文本或 Markdown；Typst 页用 `text` 更新 `main.typ`）；应用页面改 `app` 字段；画布页面改 `canvas` 配置 |
 | POST | `/pages/:id/enable` | 启用应用页面的草稿源码 |
 | POST | `/pages/:id/operations` | 幂等结构化修改 |
 | GET | `/pages/:id/versions` | 读取页面检查点 |
@@ -146,7 +150,9 @@ X-HeiNote-Profile: ra_...   # 可选：一机共享设备令牌时指定已注�
 
 示例省略了页面的其他字段。`page.block_tree` 返回实际编辑器数据。`text` 是按顺序提取的纯文本，不能表达所有块类型。
 
-`GET /pages/:id/markdown` 返回 `{"id","title","revision","scope","markdown"}`，其中 `markdown` 是正文按复制与导出相同规则序列化的结果：文档页将标题、列表、todo、引用、代码块、数学公式块（`$$...$$`）、表格、分割线展开为 Markdown 结构并保留行内标记与公式；画布页（`kind: "canvas"`）按空间阅读顺序 `(y, x)` 线性展开分组（`##`）、卡片正文、形状文字与末尾连线关系清单。页面提及写为页面标题，附件写为可下载链接（`/api/v1/files/<scope>?path=…`，需要同一令牌访问）。这是可读投影，不保留块 ID、画布坐标、提及身份或不可序列化的结构；写回请使用 `PATCH` 的 `markdown` 或 `insert_blocks` / `operations`。应用与数据库页面返回 400。
+`GET /pages/:id/markdown` 返回 `{"id","title","revision","scope","markdown"}`，其中 `markdown` 是正文按复制与导出相同规则序列化的结果：文档页将标题、列表、todo、引用、代码块、数学公式块（`$$...$$`）、表格、分割线展开为 Markdown 结构并保留行内标记与公式；画布页（`kind: "canvas"`）按空间阅读顺序 `(y, x)` 线性展开分组（`##`）、卡片正文、形状文字与末尾连线关系清单；Typst 排版页（`kind: "typst"`）返回带 ```` ```typst ```` 围栏的源码（多模块按文件名分段）。页面提及写为页面标题，附件写为可下载链接（`/api/v1/files/<scope>?path=…`，需要同一令牌访问）。这是可读投影，不保留块 ID、画布坐标、提及身份或不可序列化的结构；写回请使用 `PATCH` 的 `markdown`/`text` 或 `insert_blocks` / `operations`。应用与数据库页面返回 400。
+
+`GET /pages/:id/raw` 仅适用于导入的源码/配置/纯文本页面（带 `source_file` 元数据，或带源码/纯文本后缀的存量页面）以及 Typst 页面（`kind: "typst"`），返回 `{"id","title","revision","scope","fileName","ext","mimeType","mode","content"}`，`content` 为去掉 Markdown 标题与代码围栏的原始纯文本（大文件多分片代码块自动无缝拼接，纯文本页按行还原）。普通手写笔记、数据库、画布、演示文稿及应用页面返回 400（`code: "not_source_file"`）。
 
 更新输入：
 
@@ -194,7 +200,7 @@ POST /api/v1/pages/:id/move
 { "requestId": "uuid", "parentId": "目标父页面 ID 或 null", "sidebarOrder": 1000 }
 ```
 
-把页面及其子树移动到 `parentId` 下（`null` 表示移回个人空间顶层；省略 `sidebarOrder` 保持既有值）。目标父页面是 `document` 时，页面成为其子页面；目标父页面是 `database` 时，**普通 `document` 页面会直接成为该数据库的一条新行**并写入 `row_order`；非 `document` 页面移入 `database` 或任意页面移入 `app` / `canvas` 返回 `400`。同团队知识库内非首页之间允许调整层级，但知识库首页不能移动（400），跨知识库迁入迁出返回 `403`；跨普通空间与个人空间迁移要求同时拥有源与目标空间的所有者权限。成功返回 `200`，包含 `{ ok, id, parentId, sourceScope, targetScope, movedPages, page }`；相同 `requestId` 重试返回首次结果。
+把页面及其子树移动到 `parentId` 下（`null` 表示移回个人空间顶层；省略 `sidebarOrder` 保持既有值）。目标父页面是 `document` 时，页面成为其子页面；目标父页面是 `database` 时，**普通 `document` 页面会直接成为该数据库的一条新行**并写入 `row_order`；非 `document` 页面移入 `database` 或任意页面移入 `app` / `canvas` / `typst` 返回 `400`。同团队知识库内非首页之间允许调整层级，但知识库首页不能移动（400），跨知识库迁入迁出返回 `403`；跨普通空间与个人空间迁移要求同时拥有源与目标空间的所有者权限。成功返回 `200`，包含 `{ ok, id, parentId, sourceScope, targetScope, movedPages, page }`；相同 `requestId` 重试返回首次结果。
 
 #### 页面与数据库原地互转（`POST /pages/:id/convert`）
 
@@ -313,6 +319,23 @@ POST /api/v1/pages/:id/copy
 - `canvas_edge`：动态连线，携带 `edge: { from, to, from_side?, to_side?, arrow?, style? }`（侧边为 `auto | top | right | bottom | left`，箭头为 `end | both | none`，样式为 `solid | dashed`）。删除节点时服务端自动级联清理其关联连线。
 - `canvas_ink`：矢量手写墨迹，携带包围盒 `frame` 与相对归一化笔画集合 `ink: { strokes: [{ id, points: [[nx, ny], ...], width, color, opacity? }] }`；每笔最多 500 点，单块最多 64 笔且序列化不超过 64 KiB。
 
+### Typst 排版页面
+
+`kind: "typst"` 表示 Typst 排版文档页面：主源码存为页内首个 `kind: "code"`（`language: "typst"`, `name: "main.typ"`）块，其他 `.typ` 模块块与图片/CSV/JSON 等 `kind: "file"` 附件块同属该页 `block_tree`，共享字符级语义 OT 共编与权限隔离。
+
+- 创建：`POST /api/v1/pages` 传 `{ "kind": "typst", "title": "技术简报", "text": "= 标题\n正文..." }`（省略 `text` 时写入默认中文起步模板；不支持 `markdown`）。
+- 覆盖主源码：`PATCH /api/v1/pages/:id` 传 `{ "baseRevision": "...", "text": "..." }`，更新 `main.typ` 并保留其余副模块与附件块。
+- 读取：`GET /api/v1/pages/:id` 或 `GET /api/v1/pages/:id/markdown`。
+
+### 演示文稿页面（Slides）
+
+`kind: "slides"` 表示 16:9 演示文稿页面（逻辑画板 `1600×900`）：每张幻灯片为顶层 `kind: "slide"` 块，页内元素作为其子块复用 `canvas_card`、`file`、`table`、`canvas_shape`、`canvas_edge`（支持 `from_point` / `to_point` 归一化 `[0..1, 0..1]` 锚定到图片内部相对点）与 `canvas_ink`，共享语义 OT 共编、公开分享与页面讨论区。
+
+- 创建：`POST /api/v1/pages` 传 `{ "kind": "slides", "title": "架构复盘", "slides": { "theme": "paper", "transition": "fade", "show_public_notes": false }, "deck": [{ "title": "封面", "layout": "cover", "subtitle": "..." }] }`（省略 `deck` 时创建默认封面页）。
+- 结构化读取：`GET /api/v1/pages/:id/slides`（支持 `?slide=2` 或 `slideId`）返回按页分组的结构 JSON 与毫秒级几何体检 `warnings`（`out_of_bounds`、`overlap`、`text_overflow`）；`GET /api/v1/pages/:id/markdown` 返回按页线性化的 Markdown 与演讲者备注。
+- 纯矢量视觉预览：`GET /api/v1/pages/:id/slides/:slideRef/svg` 返回单页 `image/svg+xml`，零浏览器依赖供 Agent 复核版面。
+- 语义化编辑：`POST /api/v1/pages/:id/slides` 传 `{ "operations": [...], "baseRevision"?, "requestId"? }`，支持 `add_slide`、`update_slide`、`relayout_slide`、`move_slide`、`duplicate_slide`、`delete_slide`、`upsert_element`、`delete_element`、`set_deck_config`；`PATCH /api/v1/pages/:id` 支持更新 `slides` 页级主题与翻页动效配置。
+
 ## 搜索接口
 
 `GET /api/v1/search` 在令牌账号可见的全部空间中搜索页面，覆盖个人空间与团队知识库。排序与界面 ⌘K 快速查找一致：标题前缀命中、标题包含命中、正文行命中；同档位按更新时间倒序。回收站中的页面不参与结果。
@@ -425,11 +448,13 @@ Agent 与网页端共用同一套落盘分片导入协议，支持将本地 Obsi
   "spaceId": "可选的目标团队知识库或空间 ID",
   "title": "MyVault",
   "mode": "可选（仅 source=onenote）：auto（默认，智能判定）| canvas | document",
+  "keepRootFolder": "可选布尔值（仅 source=folder）：指定 parentId 时是否保留最外层文件夹作为父页下的子页（默认 false）",
   "sha256": "可选的 64 位小写 hex 整包校验和"
 }
 ```
 
-- `source` 取值为 `"obsidian"`、`"notion"` 或 `"onenote"`。
+- `source` 取值为 `"folder"`、`"obsidian"`、`"notion"` 或 `"onenote"`。
+- **本地文件夹导入（`source: "folder"`）**：上传本地文件夹打包的 `.zip`（保留多级目录层级并映射为父子页面树）。自动兼容 UTF-8 / UTF-8 BOM / UTF-16 BOM / GBK(GB18030) 编码并拦截含 NUL 字节的二进制文件：`.md` / `.markdown` 按 Markdown 解析，`.txt` 与可读无扩展名纯文本按原样段落导入（保留换行与空行，不误解析 Markdown 语法），常见代码/配置文件（如 `.sql` / `.php` / `.json` / `.xml` / `.yaml` / `.csv` / `.ini` / `.log` 等）按带语言标识的代码块页导入，`.html` / `.htm` 提取可读结构化正文（无正文时无损回退为 HTML 代码块）；自动忽略 `.DS_Store` / `__MACOSX` / `Thumbs.db` / `.git/` / `node_modules/` 等系统噪声，图片、PDF 等非文本二进制文件不建空页并在 `result.skippedFiles` 与 `warnings` 中汇总报告。
 - **OneNote 导入（`source: "onenote"`）**：直接上传 `.onepkg`（MS-CAB 离线笔记本包）、单个 `.one` 分区文件或包含 `.onetoc2` / `.one` 的 `.zip` 即可（无需提前转为 Markdown）；`mode` 默认为 `"auto"`（含手写墨迹 `Ink`、非单列自由排布容器或独立定位媒体自动转为 `canvas` 画布页并保留 `canvas_ink` / `canvas_card`，纯线性笔记转为 `document` 文档页），也可强制 `"canvas"` 或 `"document"`。已加密的 `.one` 分区会在 `warnings` 中告警跳过而不中断其余分区；最终 `result` 额外附带 `canvasPages`、`documentPages` 与可选 `skippedSections`。
 - `partSize` 可省略（默认 `8 MiB`，合法范围 `1024`–`16 MiB`）。
 - **直接展开挂载**：指定 `parentId` 时，自动继承父页面所属空间，剥离归档共有的最外层根目录（如 `MyVault/`）后，顶层文件夹页、顶层笔记页与 `.base` 数据库直接设置 `parent_id = parentId`（不额外套外框容器页，不修改父页面自身正文），报告返回 `parentPageId` 与 `topLevelPageIds`。
@@ -450,7 +475,7 @@ Agent 与网页端共用同一套落盘分片导入协议，支持将本地 Obsi
 
 - **认证与权限**：同时支持 `read` 与 `write` Bearer 令牌，严格遵守令牌的 `allowedScopes` 白名单与成员角色；省略 `space` 时导出令牌获准访问的全部可见范围（个人空间及已加入的共享空间／团队知识库）。传入未授权空间返回 `403`（`code: "scope_forbidden"`），传入非成员或不存在空间返回 `403`，多余查询参数返回 `400`。
 - **可选筛选**：`GET /api/v1/export?space=personal` 仅导出个人空间；`?space=<spaceId>` 仅导出指定共享空间或团队知识库。
-- **归档结构**：流式返回 `application/zip`（带 `Content-Disposition: attachment; filename="notes-export-YYYY-MM-DD.zip"`）。内含根目录 `README.md` 与 `export.json` 清单，以及按空间分目录的 `pages/`（每页一个 Markdown，图片/文件使用相对链接指向同范围 `attachments/`）、`trash/`（回收站镜像）、`attachments/`（全部图片与文件附件）和 `records.json`（无损原始记录，含页面、块、历史版本与个人设置）。
+- **归档结构**：流式返回 `application/zip`（带 `Content-Disposition: attachment; filename="notes-export-YYYY-MM-DD.zip"`）。内含根目录 `README.md` 与 `export.json` 清单，以及按空间分目录的 `pages/`（普通笔记导出为 `.md`，导入的源码/配置/纯文本及 Typst 页面自动还原为原文件名与原始纯文本内容，图片/文件使用相对链接指向同范围 `attachments/`）、`trash/`（回收站镜像）、`attachments/`（全部图片与文件附件）和 `records.json`（无损原始记录，含页面、块、历史版本与个人设置）。
 - **并发保护**：与网页端账号导出共享单用户并发上限 1、全站并发上限 2 的限流保护；超出分别返回 `429` 或 `503`（`code: "export_busy"`）。
 
 ## 数据库接口
@@ -495,7 +520,9 @@ Agent 与网页端共用同一套落盘分片导入协议，支持将本地 Obsi
 
 省略 `database` 时，创建空属性与一个 Table 视图。省略 `views` 时，同样建立 Table。显式提供的视图列表不能是空数组。返回 `201` 和页面对象。`page.kind` 为 `database`，`page.database` 包含实际配置。
 
-属性类型为 `text`、`number`、`select`、`multi_select`、`status`、`date`、`person`、`image`、`checkbox`、`url`、`email`、`phone`、`relation`、`created_time`、`last_edited_time`、`created_by`、`last_edited_by` 和 `id`。视图类型为 `table`、`board`、`list`、`gallery` 和 `calendar`。属性和视图使用调用方指定的稳定 `id`。属性 ID `name` 保留给标题列。单库最多 100 个属性和 100 个视图。单个选项属性最多 100 个选项。
+属性类型为 `text`、`number`、`select`、`multi_select`、`status`、`date`、`person`、`image`、`checkbox`、`url`、`email`、`phone`、`relation`、`formula`、`created_time`、`last_edited_time`、`created_by`、`last_edited_by` 和 `id`。视图类型为 `table`、`board`、`list`、`gallery` 和 `calendar`。属性和视图使用调用方指定的稳定 `id`。属性 ID `name` 保留给标题列。单库最多 100 个属性和 100 个视图。单个选项属性最多 100 个选项。数据库配置支持可选字段 `sub_items_parent`（指向本库一个正向自关联属性 ID，用于表格树状子项目展示）。
+
+`formula` 属性通过 `formula` 字段存放只读表达式（如 `prop("单价") * prop("数量")`、`if(prop("完成"), "已完成", "进行中")`、`dateBetween(prop("截止"), today(), "days")`），读取与查询时动态求值，写入行 `properties` 时返回 `400`；非法语法在配置写入时返回 `400`。
 
 `relation` 属性使用 `relation_database` 指定目标数据库的页面 ID，必填且创建后不可修改。`relation_limit` 为 `unlimited`（默认）或 `1`；`relation_two_way` 为 `true` 时，服务器在目标库上建立镜像属性：其 `relation_database` 指回来源库，`relation_origin` 为正向属性 ID。镜像属性不携带方向字段。`relation_backlink_name` 命名镜像属性，省略时使用来源库标题。自关联（`relation_database` 等于本库 ID）允许。`relation_two_way` 不能在新库建立时提供——库尚无页面可落镜像——先建库再添加属性。`relation_backlink_name` 仅在 `relation_two_way` 为 `true` 时提供。修改 `relation_two_way` 会同步建立或移除镜像；修改 `relation_backlink_name` 会重命名已有镜像。删除关联属性时移除其镜像。镜像写入要求目标库可写，写入在同一事务提交。
 
@@ -556,9 +583,9 @@ PATCH 镜像属性（携带 `relation_origin`）不允许修改类型或方向�
 
 `filters` 是条件列表，条目之间按 AND 组合。每项是一个条件 `{"property_id","op","value"}`，或一个条件组 `{"logic":"and"|"or","conditions":[…]}`。最多一个组，组内不能再含组。`op` 省略时使用该属性类型的默认运算符；`is_empty` 与 `is_not_empty` 不需要 `value`。写入 `filters` 会清除旧的单值 `filter` 字段；读取时非空 `filters` 优先，仅含 `filter` 的视图按一条 `is` 条件理解。写入 `filter` 同样清除 `filters`。`filters: []` 清除筛选。
 
-可用运算符按类型区分：文字类（text、url、email、phone、person、created_by、last_edited_by、id）为 `contains`、`not_contains`、`is`、`is_not`、`is_empty`、`is_not_empty`；number 为 `eq`、`neq`、`gt`、`gte`、`lt`、`lte` 加两个空值运算符；date 与两个时间元数据列为 `before`、`after`、`on_or_before`、`on_or_after`、`is` 加两个空值运算符；checkbox 只有 `is`（值为 `true` 或 `false`）；select 与 status 为 `is`、`is_not` 加两个空值运算符；multi_select 为 `contains`、`not_contains` 加两个空值运算符。image 不可筛选。选项类属性的 `value` 必须是已存在的选项名。
+可用运算符按类型区分：文字类（text、url、email、phone、person、formula、created_by、last_edited_by、id）为 `contains`、`not_contains`、`is`、`is_not`、`is_empty`、`is_not_empty`；number 为 `eq`、`neq`、`gt`、`gte`、`lt`、`lte` 加两个空值运算符；date 与两个时间元数据列为 `before`、`after`、`on_or_before`、`on_or_after`、`is` 加两个空值运算符；checkbox 只有 `is`（值为 `true` 或 `false`）；select 与 status 为 `is`、`is_not` 加两个空值运算符；multi_select 为 `contains`、`not_contains` 加两个空值运算符。image 不可筛选。选项类属性的 `value` 必须是已存在的选项名。
 
-`hidden` 是不绘制的属性 ID 列表，作用于 table 列与 list、gallery 的条目摘要。标题列不能隐藏。`calcs` 以列 ID（属性 ID 或 `name`）为键，值为汇总函数：`count`、`count_unique`、`count_empty`、`count_not_empty`；number 另有 `sum`、`avg`、`min`、`max`；checkbox 另有 `checked`、`unchecked`、`percent_checked`；date 与时间列另有 `earliest`、`latest`。汇总对筛选后的条目集合计算。`group_by` 在 table 与 list 上接受 Status、Select、Multi-select、Person、Checkbox 与 Date 属性，条目按值分行并显示分组头；board 仍只接受 Status 或有选项的 Select。
+`hidden` 是不绘制的属性 ID 列表，作用于 table 列与 list、gallery 的条目摘要。标题列不能隐藏。`calcs` 以列 ID（属性 ID 或 `name`）为键，值为汇总函数：`count`、`count_unique`、`count_empty`、`count_not_empty`；number 与 formula 另有 `sum`、`avg`、`min`、`max`；checkbox 另有 `checked`、`unchecked`、`percent_checked`；date 与时间列另有 `earliest`、`latest`。汇总对筛选后的条目集合计算。`group_by` 在 table 与 list 上接受 Status、Select、Multi-select、Person、Checkbox 与 Date 属性，条目按值分行并显示分组头；board 仍只接受 Status 或有选项的 Select。
 
 配置更新要求数据库 `baseRevision`。新增返回 `201`，修改返回 `200`。两者均返回当前数据库页面对象。旧修订返回 `409`。数据库标题使用现有页面 PATCH 修改。
 
@@ -602,7 +629,7 @@ PATCH 镜像属性（携带 `relation_origin`）不允许修改类型或方向�
 - Date 使用真实的 `YYYY-MM-DD` 日期，或区间 `YYYY-MM-DD/YYYY-MM-DD`，或空字符串。结束日期早于开始日期时系统按顺序保存。
 - Checkbox 使用布尔 `true` 或字符串 `"true"`；`false` 与 `"false"` 均归一化为空字符串。
 - Image 使用 `propertyFiles`，不写入字符串 `properties`。每格最多 50 张图片。
-- 元数据列（`created_time` 等）只读，写入返回 `400`。
+- 元数据列（`created_time` 等）与 `formula` 列只读，写入返回 `400`。
 
 `propertyFiles` 按图片属性 ID 保存已有 `StoredFile` 引用数组。文件必须已经存在于条目所属空间，且类型、大小和归属信息匹配。引用不上传附件字节。空数组清空该图片单元格。
 

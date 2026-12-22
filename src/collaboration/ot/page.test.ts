@@ -218,7 +218,8 @@ describe("page semantic OT", () => {
     expect(res2.orphaned).toHaveLength(1);
     expect(richTextPlain(res2.orphaned[0].content)).toBe(" draft");
     // Must not resurrect zombie row r1.
-    expect(((base.blocks.get("t1")?.table as Record<string, unknown>).rows as Record<string, unknown>).r1).toBeUndefined();
+    const tableBlock = base.blocks.get("t1")?.table as Record<string, unknown> | undefined;
+    expect((tableBlock?.rows as Record<string, unknown> | undefined)?.r1).toBeUndefined();
     expect(cellKey).toContain(encodeURIComponent(blockRecordId("p1", "t1")));
   });
 

@@ -1,0 +1,130 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  health-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Anti-rot complexity ratchet gate
+        run: |
+          node --test scripts/health/check.test.mjs
+          node scripts/health/check.mjs --github-summary
+      - name: Check generated onboarding & changelog sync
+        run: |
+          node scripts/gen-agent-onboarding.mjs --check
+          node scripts/gen-changelog.mjs --check
+
+  test-web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Static lint (oxlint --type-aware)
+        run: npm run lint
+      - name: Build production client (shared with server PWA tests)
+        run: npm run build
+      - name: Entry bundle gzip size budget gate
+        run: npm run health:bundle
+      - name: Run web unit tests (Vitest)
+        run: npx vitest run src
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          retention-days: 1
+          path: dist
+
+  test-server:
+    needs: test-web
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: dist
+      - name: Run server test shard ${{ matrix.shard }}/3
+        run: node scripts/run-server-tests.mjs --shard "${{ matrix.shard }}/3"
+
+  test-go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache-dependency-path: |
+            cli/go.mod
+            desktop/go.mod
+      - name: Run Go vet & tests (CLI & Desktop)
+        run: |
+          (cd cli && go vet ./... && go test ./...)
+          (cd desktop && CGO_ENABLED=0 go vet -tags purego ./... && CGO_ENABLED=0 go test -tags purego ./...)
+
+  arch-guard:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Check architecture guardrails on PR
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          CHANGED_FILES="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")"
+          SCHEMA_FLAG=0
+          if git diff -U0 "$BASE_SHA" "$HEAD_SHA" -- 'server/*.ts' 'server/migrations/*.ts' | grep -E '^\+.*CREATE[[:space:]]+(VIRTUAL[[:space:]]+)?TABLE' >/dev/null; then
+            SCHEMA_FLAG=1
+          fi
+          GUARD_FILES="$(printf '%s\n' "$CHANGED_FILES" | grep -E '^(\.oxlintrc\.json|scripts/health/ratchet\.json|scripts/health/check\.mjs|scripts/health/analyzer\.mjs|scripts/health/bundle_budget\.mjs|tests/style-guard\.test\.ts|tests/agent-parity\.test\.ts|tests/perf-guard\.test\.ts|tests/sql-perf-contract\.test\.ts|cli/perf_audit_test\.go|desktop/perf_audit_test\.go)$' || true)"
+
+          {
+            echo "## Architecture Guardrail Summary"
+            echo ""
+            echo "- SQLite table change detected: \`$SCHEMA_FLAG\`"
+            if [ -n "$GUARD_FILES" ]; then
+              echo "- Guard files touched: \`$(echo "$GUARD_FILES" | paste -sd ', ' -)\`"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$SCHEMA_FLAG" -eq 1 ]; then
+            echo "::warning title=Schema 表变更提醒::本 PR 涉及 SQLite 表结构变更，请确认是否可复用现有 records / 业务表且已提供对应迁移测试。"
+          fi
+          if [ -n "$GUARD_FILES" ]; then
+            echo "::warning title=架构守卫文件变更::本 PR 修改了守卫文件（$(echo "$GUARD_FILES" | paste -sd ', ' -)），合并前请核对未放宽红线门禁。"
+          fi

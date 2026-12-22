@@ -42,6 +42,7 @@ import type { AnchorRect } from "../../hooks/useAnchoredPosition";
 import type { DismissReason } from "../../hooks/useDismiss";
 import { useFold } from "../../hooks/useFold";
 import { LinkForm, linkHref, selectedAddress } from "./FormatToolbar";
+import { invalidateEditableHtml, writeEditableHtml } from "./editable-dom";
 import { hasCleanEditableDom, inlineFromNodes, keptOffset, singleLinePasteContent } from "./rich-text";
 import { focusRange, selectionOffsets, selectionRect } from "./selection";
 import { markForKey, MARKS, selectionDelimiterMark } from "./marks";
@@ -257,24 +258,26 @@ export function RichField({
   }, []);
 
   /* Capture a basis only after these shared runs are actually in the DOM. */
+  const collabPageId = collaboration?.pageId;
+  const collabKey = collaboration?.key;
   useLayoutEffect(() => {
     sync.current = () => {
       const element = ref.current;
       if (!element || composing.current) return;
-      const nextBound = collaboration ? renderedText(collaboration.pageId, collaboration.key) : null;
-      const useBound = Boolean(nextBound && collaboration && !hasPendingRawPageWrites(collaboration.pageId));
+      const nextBound = collabPageId && collabKey ? renderedText(collabPageId, collabKey) : null;
+      const useBound = Boolean(nextBound && collabPageId && !hasPendingRawPageWrites(collabPageId));
       const wantedContent = useBound && nextBound ? grammar.normalize(contentOfRuns(nextBound.shown)) : content;
       const html = grammar.html(wantedContent);
       if (document.activeElement !== element) {
-        if (element.innerHTML !== html) element.innerHTML = html;
+        if (element.innerHTML !== html) writeEditableHtml(element, html, { force: true });
       } else {
         const showing = shownWords(element, grammar);
         if (!sameInlineContent(showing, wantedContent) || !hasCleanEditableDom(element, grammar.tags)) {
           const selection = selectionOffsets(element);
-          const caretOps = collaboration ? consumePendingCaretOps(collaboration.pageId, collaboration.key) : [];
+          const caretOps = collabPageId && collabKey ? consumePendingCaretOps(collabPageId, collabKey) : [];
           const shown = inlinePlainText(showing);
           const wanted = inlinePlainText(wantedContent);
-          element.innerHTML = html;
+          writeEditableHtml(element, html, { force: true });
           if (selection) {
             focusRange(
               element,
@@ -282,8 +285,8 @@ export function RichField({
               caretOps.length ? transformTextOffset(selection.end, caretOps, "right") : keptOffset(shown, wanted, selection.end),
             );
           }
-        } else if (collaboration) {
-          consumePendingCaretOps(collaboration.pageId, collaboration.key);
+        } else if (collabPageId && collabKey) {
+          consumePendingCaretOps(collabPageId, collabKey);
         }
       }
       element.toggleAttribute("data-blank", !element.textContent);
@@ -291,7 +294,7 @@ export function RichField({
       lastInput.current = wantedContent;
     };
     sync.current();
-  }, [content, grammar, collaboration?.pageId, collaboration?.key, collaborationTick]);
+  }, [content, grammar, collabPageId, collabKey, collaborationTick]);
 
   useLayoutEffect(() => {
     const element = ref.current;
@@ -328,7 +331,7 @@ export function RichField({
   const draw = (next: InlineContent, start: number, end = start) => {
     const element = ref.current;
     if (!element || composing.current) return;
-    element.innerHTML = grammar.html(next);
+    writeEditableHtml(element, grammar.html(next), { force: true });
     element.toggleAttribute("data-blank", !element.textContent);
     focusRange(element, start, end);
     lastInput.current = next;
@@ -504,7 +507,7 @@ export function RichField({
       }
       if (!hasCleanEditableDom(element, grammar.tags)) {
         const selection = selectionOffsets(element);
-        element.innerHTML = grammar.html(next);
+        writeEditableHtml(element, grammar.html(next), { force: true });
         if (selection) focusRange(element, selection.start, selection.end);
       }
       element.toggleAttribute("data-blank", !element.textContent);
@@ -525,6 +528,7 @@ export function RichField({
 
   const onInput = () => {
     const element = ref.current;
+    invalidateEditableHtml(element);
     // Preedit changes the visible words before it changes the saved content.
     if (element) element.toggleAttribute("data-blank", !element.textContent);
     if (composing.current) {
@@ -746,6 +750,7 @@ export function RichField({
         onFocus={onFocus}
         onBlur={onFieldBlur}
         onCompositionStart={() => {
+          invalidateEditableHtml(ref.current);
           if (compositionTimer.current !== null) {
             finishComposition(false);
           }

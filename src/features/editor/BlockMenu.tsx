@@ -1,4 +1,4 @@
-import { ArrowLeftRight, ChevronRight, Columns3, Copy, CornerDownRight, CornerUpLeft, Database, Download, Group, Image as ImageIcon, Link, Link2, MessagesSquare, Palette, Replace, Rows3, Trash2 } from "lucide-react";
+import { ArrowLeftRight, Braces, ChevronRight, Columns3, Copy, CornerDownRight, CornerUpLeft, Database, Download, Group, Image as ImageIcon, Link, Link2, MessagesSquare, Palette, Replace, Rows3, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { MenuDivider, MenuItem, MenuList } from "../../components/Menu";
 import { Popover } from "../../components/Popover";
@@ -33,6 +33,7 @@ export function BlockMenu({
   onReplace,
   onDownload,
   onTurnIntoDatabase,
+  onFormatJson,
   onTableHeader,
   onTableFit,
   onTurnIntoLink,
@@ -56,6 +57,9 @@ export function BlockMenu({
   /** A list's lines, or a table, turned into a database — offered only when
    *  they can be. */
   onTurnIntoDatabase?(): void;
+  /** Contiguous non-code paragraphs forming a valid JSON object/array,
+   *  merged and formatted into a JSON code block. */
+  onFormatJson?(): void;
   /** A table's header row or column switched, as Notion's table menu does. */
   onTableHeader?(block: Block, which: "header_row" | "header_column"): void;
   /** Fits a table's columns to its content without crushing wide tables. */
@@ -92,7 +96,7 @@ export function BlockMenu({
   const media = !several && blocks[0] && blocks[0].kind === "file" ? blocks[0] : undefined;
   const table = !several && blocks[0]?.kind === "table" ? blocks[0] : undefined;
   const headers = table ? normalizeSimpleTable(table.table) : undefined;
-  const hasConvertOrColor = convertible || Boolean(onTurnIntoDatabase) || colorable;
+  const hasConvertOrColor = convertible || Boolean(onTurnIntoDatabase) || Boolean(onFormatJson) || colorable;
   const hasMediaOrLink = Boolean(solePicture || media || (card && onTurnIntoLink));
 
   return (
@@ -128,6 +132,9 @@ export function BlockMenu({
               they can turn into (features/database/convert.ts). */}
           {onTurnIntoDatabase ? (
             <MenuItem icon={<Database size={16} />} label="转为数据库" onSelect={() => { onClose(); onTurnIntoDatabase(); }} />
+          ) : null}
+          {onFormatJson ? (
+            <MenuItem icon={<Braces size={16} />} label="格式化 JSON" onSelect={() => { onClose(); onFormatJson(); }} />
           ) : null}
           {colorable ? (
             <button

@@ -1,4 +1,4 @@
-import { test as base, expect, type Page, type TestInfo } from "@playwright/test";
+import { test as base, expect, type Page } from "@playwright/test";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -242,4 +242,151 @@ test("UC-66：侧边栏展示导入中虚拟占位条目，点击看实时进度
   await expect(page.locator(`[data-import-view="${badJob.id}"] [role="alert"]`)).toBeVisible();
   await page.getByRole("button", { name: "关闭并移除提示" }).click();
   await expect(badRow).toBeHidden();
+});
+
+test("Issue #24：侧边栏拖入本地文件夹与 GBK .txt / 代码文件，保留目录层级并跳过图片噪声", async ({ page, app }) => {
+  await register(page, app, "folder_drop_ui");
+
+  // Simulate dropping a folder tree via webkitGetAsEntry on the sidebar root
+  await page.evaluate(() => {
+    const sidebarScroll = document.querySelector(".sidebar__scroll");
+    if (!sidebarScroll) throw new Error("sidebar scroll container not found");
+
+    // GBK bytes for "远古日记\r\n# 保持原样"
+    const gbkBytes = new Uint8Array([
+      0xd4, 0xb6, 0xb9, 0xc5, 0xc8, 0xd5, 0xbc, 0xc7,
+      0x0d, 0x0a,
+      0x23, 0x20, 0xb1, 0xa3, 0xb3, 0xd6, 0xd4, 0xad, 0xd1, 0xf9,
+    ]);
+    const txtFile = new File([gbkBytes], "老笔记.txt", { type: "text/plain" });
+    const sqlFile = new File(["SELECT 1;\n"], "init.sql", { type: "text/plain" });
+    const pngFile = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00])], "shot.png", { type: "image/png" });
+    const dsStore = new File(["junk"], ".DS_Store");
+
+    const fileEntry = (name: string, file: File) => ({
+      isFile: true,
+      isDirectory: false,
+      name,
+      file: (cb: (f: File) => void) => cb(file),
+    });
+    const dirEntry = (name: string, children: unknown[]) => ({
+      isFile: false,
+      isDirectory: true,
+      name,
+      createReader: () => {
+        let sent = false;
+        return {
+          readEntries: (cb: (list: unknown[]) => void) => {
+            if (sent) cb([]);
+            else { sent = true; cb(children); }
+          },
+        };
+      },
+    });
+
+    const rootDir = dirEntry("远古笔记", [
+      dsStore ? fileEntry(".DS_Store", dsStore) : null,
+      fileEntry("shot.png", pngFile),
+      dirEntry("2016", [fileEntry("老笔记.txt", txtFile)]),
+      fileEntry("init.sql", sqlFile),
+    ].filter(Boolean));
+
+    const dt = {
+      types: ["Files"],
+      files: [txtFile, sqlFile, pngFile],
+      items: [{ kind: "file", webkitGetAsEntry: () => rootDir }],
+      dropEffect: "copy",
+    };
+
+    const dropEvt = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(dropEvt, "dataTransfer", { value: dt });
+    sidebarScroll.dispatchEvent(dropEvt);
+  });
+
+  await expect(page.locator(".tree-row__label", { hasText: "远古笔记" })).toBeVisible({ timeout: 10000 });
+  await expect(page.getByRole("status", { name: "All changes saved", exact: true })).toHaveCount(1, { timeout: 10000 });
+
+  const pagesRes = await page.request.get(`${app.url}/api/records/personal/pages`);
+  const allPages = (await pagesRes.json()).map((r: { value: Record<string, unknown> }) => r.value);
+  const titleOf = (p: Record<string, unknown>) =>
+    ((p.title_content as Array<{ text?: string }> | undefined) ?? []).map((r) => r.text ?? "").join("");
+  const byTitle = new Map(allPages.map((p: Record<string, unknown>) => [titleOf(p), p]));
+
+  expect(byTitle.has("远古笔记")).toBe(true);
+  expect(byTitle.has("2016")).toBe(true);
+  expect(byTitle.has("老笔记")).toBe(true);
+  expect(byTitle.has("init.sql")).toBe(true);
+  expect(byTitle.has("shot.png")).toBe(false);
+  expect((byTitle.get("2016") as Record<string, unknown>).parent_id).toBe((byTitle.get("远古笔记") as Record<string, unknown>).id);
+  expect((byTitle.get("老笔记") as Record<string, unknown>).parent_id).toBe((byTitle.get("2016") as Record<string, unknown>).id);
+
+  const blocksRes = await page.request.get(`${app.url}/api/records/personal/blocks`);
+  const allBlocks = (await blocksRes.json()).map((r: { value: Record<string, unknown> }) => r.value);
+  const txtBlocks = allBlocks
+    .filter((b: Record<string, unknown>) => b.page === (byTitle.get("老笔记") as Record<string, unknown>).id)
+    .sort((a: Record<string, unknown>, b: Record<string, unknown>) => Number(a.order) - Number(b.order));
+  expect(txtBlocks.map((b: Record<string, unknown>) => [
+    b.kind,
+    ((b.content as Array<{ text?: string }>) ?? []).map((r) => r.text ?? "").join(""),
+  ])).toEqual([
+    ["text", "远古日记"],
+    ["text", "# 保持原样"],
+  ]);
+
+  const sqlBlock = allBlocks.find((b: Record<string, unknown>) => b.page === (byTitle.get("init.sql") as Record<string, unknown>).id);
+  expect(sqlBlock?.kind).toBe("code");
+  expect(sqlBlock?.language).toBe("sql");
+});
+
+test("Issue #24：导入向导选择本地文件夹走预览、跳过统计、上传与建树闭环", async ({ page, app }) => {
+  await register(page, app, "folder_wizard_ui");
+  await openData(page);
+
+  const dialog = settings(page);
+  const folderEntry = dialog.locator('[data-setting="import-folder"]');
+  await expect(folderEntry).toBeVisible();
+  await folderEntry.click();
+  await expect(dialog.getByRole("group", { name: "导入本地文件 / 文件夹", exact: true })).toBeVisible();
+
+  await page.evaluate(() => {
+    const input = document.querySelector('.import-wizard input[type="file"][webkitdirectory]');
+    if (!(input instanceof HTMLInputElement)) throw new Error("folder input not found");
+    const transfer = new DataTransfer();
+    const gbkBytes = new Uint8Array([0xd4, 0xb6, 0xb9, 0xc5, 0xb1, 0xca, 0xbc, 0xc7]); // 远古笔记
+    const items: Array<{ name: string; rel: string; body: BlobPart }> = [
+      { name: ".DS_Store", rel: "旧资料/.DS_Store", body: "junk" },
+      { name: "封面.png", rel: "旧资料/封面.png", body: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00]) },
+      { name: "记录.txt", rel: "旧资料/2015/记录.txt", body: gbkBytes },
+      { name: "index.php", rel: "旧资料/脚本/index.php", body: "<?php echo 42;\n" },
+      { name: "指南.html", rel: "旧资料/指南.html", body: "<html><body><h1>网页说明</h1><p>内容正文</p></body></html>" },
+    ];
+    for (const item of items) {
+      const file = new File([item.body], item.name);
+      Object.defineProperty(file, "webkitRelativePath", { value: item.rel });
+      transfer.items.add(file);
+    }
+    input.files = transfer.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+
+  await expect(dialog.getByText("旧资料/", { exact: true })).toBeVisible({ timeout: 10000 });
+  await expect(dialog.getByText(/2 篇笔记 \/ 文本 · 1 个代码文件/)).toBeVisible();
+  await expect(dialog.getByText(/已跳过 1 个非文本文件/)).toBeVisible();
+
+  await dialog.getByRole("button", { name: "开始导入", exact: true }).click();
+  await expect(dialog.getByText(/导入完成：6 个页面/)).toBeVisible({ timeout: 20000 });
+  await dialog.getByRole("button", { name: /打开「旧资料」/ }).click();
+  await expect(dialog).toBeHidden();
+
+  const pagesRes = await page.request.get(`${app.url}/api/records/personal/pages`);
+  const titles = (await pagesRes.json()).map(
+    (row: { value: { title_content?: { text?: string }[] } }) =>
+      row.value.title_content?.map((run) => run.text ?? "").join(""),
+  );
+  expect(titles).toContain("旧资料");
+  expect(titles).toContain("2015");
+  expect(titles).toContain("记录");
+  expect(titles).toContain("index.php");
+  expect(titles).toContain("指南");
+  expect(titles).not.toContain("封面.png");
 });

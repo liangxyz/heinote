@@ -171,7 +171,7 @@ test("ITEM-86 AC-04: Token 空间白名单 allowedScopes 全链路隔离与 GET 
     method: "POST",
     body: { name: "S1Coder", displayName: "S1 编码助手", access: "write", allowedScopes: [s1] },
   }), 201);
-  const s2Tok = status(await alice.request("/api/tokens", {
+  status(await alice.request("/api/tokens", {
     method: "POST",
     body: { name: "S2SecretBot", access: "write", allowedScopes: [s2] },
   }), 201);
@@ -215,7 +215,7 @@ test("ITEM-86 AC-04: Token 空间白名单 allowedScopes 全链路隔离与 GET 
   // 5. GET /api/v1/agents?space=S1 returns AdminBot + S1Coder, NOT S2SecretBot!
   const agentsRes = await bearerJson(f.server.url, s1Tok.token, `/api/v1/agents?space=${encodeURIComponent(s1)}`);
   assert.equal(agentsRes.status, 200);
-  const agentNames = (agentsRes.body.agents as Json[]).map((a) => a.name).sort();
+  const agentNames = (agentsRes.body.agents as Json[]).map((a) => String(a.name)).sort((a, b) => a.localeCompare(b));
   assert.deepEqual(agentNames, ["AdminBot", "S1Coder"]);
   const selfEntry = (agentsRes.body.agents as Json[]).find((a) => a.tokenId === s1Tok.id);
   assert.equal(selfEntry.isSelf, true);

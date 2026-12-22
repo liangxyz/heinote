@@ -1,7 +1,6 @@
 import { PDFDict, PDFDocument, PDFName, PDFRawStream, PageSizes } from "pdf-lib";
 import sharp from "sharp";
 import { test, expect, type Page } from "@playwright/test";
-import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -462,4 +461,114 @@ test("Share dialog exports a self-contained offline HTML with nested subpages, d
   } finally {
     await offlineContext.close();
   }
+});
+
+test("Issue #29: source/text pages default to raw file export and directory ZIP restores original formats", async ({ page }) => {
+  await register(page, "export_raw_source");
+  const token = await createToken(page);
+
+  const folder = await agent(token, "POST", "/api/v1/pages", {
+    title: "SQL脚本目录",
+    text: "目录说明。",
+  });
+  expect(folder.status).toBe(201);
+
+  // 1. Legacy-style .sql page (no source_file metadata) with code block + mixed remark text & divider.
+  const legacySql = await agent(token, "POST", "/api/v1/pages", {
+    title: "stevedb.sql",
+    markdown: "```sql\nCREATE TABLE demo (id INT);\nSELECT * FROM demo;\n```\n\n---\n\n-- 补充查询备注",
+    parentId: folder.body.id,
+  });
+  expect(legacySql.status).toBe(201);
+
+  // 2. Ordinary note and prose-only code-like title note (must NOT show raw source option).
+  const normalNote = await agent(token, "POST", "/api/v1/pages", {
+    title: "普通笔记页",
+    text: "普通正文内容。",
+    parentId: folder.body.id,
+  });
+  expect(normalNote.status).toBe(201);
+
+  const proseJsNote = await agent(token, "POST", "/api/v1/pages", {
+    title: "Node.js",
+    text: "纯文字笔记，没有代码块。",
+    parentId: folder.body.id,
+  });
+  expect(proseJsNote.status).toBe(201);
+
+  // 3. Imported .txt file via sidebar file input (writes `source_file` metadata on client import).
+  await page.reload();
+  await expect(page.locator(".tree-row__main").filter({ hasText: "SQL脚本目录" }).first()).toBeVisible();
+  const expand = page.getByRole("button", { name: "Expand SQL脚本目录", exact: true });
+  if (await expand.count()) await expand.click();
+
+  // Verify ordinary note export dialog is unchanged (4 options, Markdown checked by default, no 原文件).
+  for (const proseTitle of ["普通笔记页", "Node.js"]) {
+    await page.locator(".tree-row__main").filter({ hasText: proseTitle }).first().click();
+    await page.getByRole("button", { name: "More page actions", exact: true }).click();
+    await page.getByRole("menuitem", { name: "导出…", exact: true }).click();
+    const normalDialog = page.locator(".export-dialog");
+    await expect(normalDialog.getByRole("radio")).toHaveCount(4);
+    await expect(normalDialog.getByRole("radio", { name: /原文件/ })).toHaveCount(0);
+    await expect(normalDialog.getByRole("radio", { name: /Markdown/ })).toHaveAttribute("aria-checked", "true");
+    await normalDialog.getByRole("button", { name: "取消", exact: true }).click();
+  }
+
+  // Verify legacy stevedb.sql (even with mixed divider/remark text) shows 原文件（.sql） first and selected by default.
+  await page.locator(".tree-row__main").filter({ hasText: "stevedb.sql" }).first().click();
+  await page.getByRole("button", { name: "More page actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "导出…", exact: true }).click();
+  const sqlDialog = page.locator(".export-dialog");
+  await expect(sqlDialog.getByRole("radio")).toHaveCount(5);
+  const firstRadio = sqlDialog.getByRole("radio").first();
+  await expect(firstRadio).toContainText("原文件（.sql）");
+  await expect(firstRadio).toHaveAttribute("aria-checked", "true");
+  // All format cards stay equal height and single-line hints.
+  const heights = await sqlDialog.getByRole("radio").evaluateAll((items) => items.map((item) => item.clientHeight));
+  expect(new Set(heights).size).toBe(1);
+  const sqlDownloaded = page.waitForEvent("download");
+  await sqlDialog.getByRole("button", { name: "导出", exact: true }).click();
+  const sqlDownload = await sqlDownloaded;
+  expect(sqlDownload.suggestedFilename()).toBe("stevedb.sql");
+  const sqlText = await readFile((await sqlDownload.path())!, "utf-8");
+  expect(sqlText).toBe("CREATE TABLE demo (id INT);\nSELECT * FROM demo;\n---\n-- 补充查询备注");
+  expect(sqlText).not.toContain("```");
+  expect(sqlText).not.toContain("# stevedb.sql");
+
+  // Import a .txt file directly via sidebar hidden multi-file input so source_file metadata is written end-to-end.
+  const fileInput = page.locator('input[type="file"][multiple]').first();
+  await expect(fileInput).toHaveCount(1);
+  await fileInput.setInputFiles({
+    name: "readme.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("第一行说明\n\n# 保持原样"),
+  });
+  await expect(page.locator(".tree-row__main").filter({ hasText: "readme" }).first()).toBeVisible();
+  await page.locator(".tree-row__main").filter({ hasText: "readme" }).first().click();
+  await page.getByRole("button", { name: "More page actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "导出…", exact: true }).click();
+  const txtDialog = page.locator(".export-dialog");
+  await expect(txtDialog.getByRole("radio")).toHaveCount(5);
+  await expect(txtDialog.getByRole("radio").first()).toContainText("原文件（.txt）");
+  await expect(txtDialog.getByRole("radio").first()).toHaveAttribute("aria-checked", "true");
+  const txtDownloaded = page.waitForEvent("download");
+  await txtDialog.getByRole("button", { name: "导出", exact: true }).click();
+  const txtDownload = await txtDownloaded;
+  expect(txtDownload.suggestedFilename()).toBe("readme.txt");
+  expect(await readFile((await txtDownload.path())!, "utf-8")).toBe("第一行说明\n\n# 保持原样");
+
+  // Export parent directory as Markdown ZIP and verify stevedb.sql is restored as raw .sql inside ZIP.
+  await page.locator(".tree-row__main").filter({ hasText: "SQL脚本目录" }).first().click();
+  await page.getByRole("button", { name: "More page actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "导出…", exact: true }).click();
+  await page.getByRole("radio", { name: /Markdown/ }).click();
+  const zipDownloaded = page.waitForEvent("download");
+  await page.getByRole("button", { name: "导出", exact: true }).last().click();
+  const zipDownload = await zipDownloaded;
+  expect(zipDownload.suggestedFilename()).toBe("SQL脚本目录.zip");
+  const names = await zipNames(await readFile((await zipDownload.path())!));
+  expect(names).toContain("SQL脚本目录.md");
+  expect(names).toContain("SQL脚本目录/stevedb.sql");
+  expect(names).toContain("SQL脚本目录/普通笔记页.md");
+  expect(names).not.toContain("SQL脚本目录/stevedb.sql.md");
 });

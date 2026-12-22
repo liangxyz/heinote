@@ -139,6 +139,8 @@ export function extractPageDescription(
   if (page.kind === "database") return clipText(`${label} · 多视图公开数据库`, maxChars);
   if (page.kind === "app") return clipText(`${label} · 交互式应用页面`, maxChars);
   if (page.kind === "canvas") return clipText(`${label} · 可视化画布`, maxChars);
+  if (page.kind === "typst") return clipText(`${label} · Typst 排版文档`, maxChars);
+  if (page.kind === "slides") return clipText(`${label} · 交互式演示文稿`, maxChars);
   if (totalPages > 1) return clipText(`${label} · 包含 ${totalPages} 个公开页面`, maxChars);
   return clipText(`${label} · 公开页面`, maxChars);
 }

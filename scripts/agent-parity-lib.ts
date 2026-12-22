@@ -116,6 +116,95 @@ function skillMentionsCli(skillDoc: string, cli: string): boolean {
   return slashLine.test(skillDoc);
 }
 
+/** Extracts top-level Go function bodies (`func name(...) { ... }`) for init() reachability analysis. */
+function parseTopLevelGoFunctions(src: string): Array<{ name: string; body: string }> {
+  const fns: Array<{ name: string; body: string }> = [];
+  const lines = src.split("\n");
+  let braceDepth = 0;
+  let inBlockComment = false;
+  let inRawString = false;
+  let active: { name: string; startLine: number; opened: boolean } | null = null;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const raw = lines[i];
+    if (!active && !inBlockComment && !inRawString && braceDepth === 0) {
+      const m = /^func\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/.exec(raw);
+      if (m) active = { name: m[1], startLine: i, opened: false };
+    }
+    let inStr: string | null = null;
+    for (let j = 0; j < raw.length; j += 1) {
+      const ch = raw[j];
+      const next = raw[j + 1];
+      if (inBlockComment) {
+        if (ch === "*" && next === "/") { inBlockComment = false; j += 1; }
+        continue;
+      }
+      if (inRawString) {
+        if (ch === "`") inRawString = false;
+        continue;
+      }
+      if (inStr) {
+        if (ch === "\\") { j += 1; continue; }
+        if (ch === inStr) inStr = null;
+        continue;
+      }
+      if (ch === "/" && next === "/") break;
+      if (ch === "/" && next === "*") { inBlockComment = true; j += 1; continue; }
+      if (ch === "`") { inRawString = true; continue; }
+      if (ch === '"' || ch === "'") { inStr = ch; continue; }
+      if (ch === "{") {
+        braceDepth += 1;
+        if (active && !active.opened && braceDepth === 1) active.opened = true;
+      } else if (ch === "}") {
+        braceDepth = Math.max(0, braceDepth - 1);
+        if (active && active.opened && braceDepth === 0) {
+          fns.push({ name: active.name, body: lines.slice(active.startLine, i + 1).join("\n") });
+          active = null;
+        }
+      }
+    }
+  }
+  return fns;
+}
+
+/** Collects CLI subcommands registered via `register("...")` reachable from any `func init()` in `cli/*.go`. */
+function scanReachableCliCommands(cliDir: string): Set<string> {
+  const cliFiles = readdirSync(cliDir)
+    .filter((name) => name.endsWith(".go") && !name.endsWith("_test.go"))
+    .sort();
+  const initBodies: string[] = [];
+  const fnBodies = new Map<string, string[]>();
+  for (const file of cliFiles) {
+    const cliSrc = readFileSync(join(cliDir, file), "utf8");
+    for (const fn of parseTopLevelGoFunctions(cliSrc)) {
+      if (fn.name === "init") {
+        initBodies.push(fn.body);
+      } else {
+        const list = fnBodies.get(fn.name) ?? [];
+        list.push(fn.body);
+        fnBodies.set(fn.name, list);
+      }
+    }
+  }
+
+  const cliCommands = new Set<string>();
+  const visited = new Set<string>();
+  const queue: string[] = [...initBodies];
+  while (queue.length > 0) {
+    const body = queue.shift()!;
+    for (const match of body.matchAll(/\bregister\(\s*"([^"]+)"/g)) {
+      cliCommands.add(match[1]);
+    }
+    for (const call of body.matchAll(/\b([A-Za-z_][A-Za-z0-9_]*)\s*\(/g)) {
+      const callee = call[1];
+      if (callee === "register" || visited.has(callee) || !fnBodies.has(callee)) continue;
+      visited.add(callee);
+      for (const nextBody of fnBodies.get(callee)!) queue.push(nextBody);
+    }
+  }
+  return cliCommands;
+}
+
 /** Scans server routes, CLI subcommands, MCP tools, and onboarding docs from `repoRoot`. */
 export function scanRepoParity(repoRoot: string): RepoParitySnapshot {
   const serverDir = join(repoRoot, "server");
@@ -134,11 +223,7 @@ export function scanRepoParity(repoRoot: string): RepoParitySnapshot {
     }
   }
 
-  const cliSrc = readFileSync(join(repoRoot, "cli/main.go"), "utf8");
-  const cliCommands = new Set<string>();
-  for (const match of cliSrc.matchAll(/\bregister\(\s*"([^"]+)"/g)) {
-    cliCommands.add(match[1]);
-  }
+  const cliCommands = scanReachableCliCommands(join(repoRoot, "cli"));
 
   const mcpSrc = readFileSync(join(repoRoot, "server/mcp.ts"), "utf8");
   const mcpTools = new Set<string>();

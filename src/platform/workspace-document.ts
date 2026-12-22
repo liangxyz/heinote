@@ -632,7 +632,7 @@ export class WorkspaceDocument {
     const deadline = Date.now() + FLUSH_WAIT_MS;
     while (this.writing.size && Date.now() < deadline) {
       await Promise.race([
-        Promise.all([...this.writing]),
+        Promise.all(this.writing),
         new Promise((resolve) => globalThis.setTimeout(resolve, Math.max(0, deadline - Date.now()))),
       ]);
     }

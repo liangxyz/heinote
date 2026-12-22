@@ -443,7 +443,7 @@ test("Markdown attachment round-trip across pages, operations, database rows, me
 });
 
 test("CLI --markdown-file uploads local images/files in one step and deduplicates", async (t) => {
-  const { url, token, owner, request } = await fixture(t);
+  const { url, token, owner } = await fixture(t);
   const workDir = await mkdtemp(join(tmpdir(), "notes-cli-md-"));
   t.after(async () => rm(workDir, { recursive: true, force: true }));
 

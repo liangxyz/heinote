@@ -534,7 +534,7 @@ function UserInspector({ user, me, busy, edit, setEdit, reloadKey, onBack, onOpe
       {detail ? (
         <div className="ac-detail-sections">
           {/* Asset detail strip */}
-          <section className="ac-subpanel">
+          <section className="ac-subpanel ac-subpanel--full">
             <h4>资产明细</h4>
             <div className="ac-stat-inline">
               <span>文档 <strong className="ac-num">{detail.assets.documents}</strong></span>

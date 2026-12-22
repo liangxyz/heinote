@@ -3,7 +3,7 @@ import type { RichText } from "../../platform/schema";
 export type JsonRecord = Record<string, unknown>;
 export type Marks = Record<string, unknown>;
 /** Mark delta: `null` explicitly removes a mark; non-null sets it. */
-export type MarkPatch = Record<string, unknown | null>;
+export type MarkPatch = Record<string, unknown>;
 
 /** Atomic rich-text step using UTF-16 code unit offsets (embeds have length 1). */
 export type TextStep =

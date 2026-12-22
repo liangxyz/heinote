@@ -68,16 +68,17 @@ export function TeamsPanel({ selected, onSelect, onBack, onOpenUser, onConfirm }
   }, [items, query, filter, sort]);
 
   const current = items.find((item) => item.spaceId === selected) ?? null;
+  const currentSpaceId = current?.spaceId ?? null;
 
   useEffect(() => {
-    if (!current) { setDetail(null); return; }
+    if (!currentSpaceId) { setDetail(null); return; }
     let cancelled = false;
     setTransferTarget("");
-    void api<AdminTeamDetail>(`/api/admin/teams/${encodeURIComponent(current.spaceId)}`)
+    void api<AdminTeamDetail>(`/api/admin/teams/${encodeURIComponent(currentSpaceId)}`)
       .then((next) => { if (!cancelled) setDetail(next); })
       .catch(() => { /* fallback to list item */ });
     return () => { cancelled = true; };
-  }, [current?.spaceId, detailTick]);
+  }, [currentSpaceId, detailTick]);
 
   const saveLimit = (target: AdminTeam, value: number | null) => run(async () => {
     const updated = await api<AdminTeam>(`/api/admin/teams/${encodeURIComponent(target.spaceId)}/limits`, {
@@ -320,7 +321,7 @@ export function TeamsPanel({ selected, onSelect, onBack, onOpenUser, onConfirm }
 
             {detail ? (
               <div className="ac-detail-sections">
-                <section className="ac-subpanel">
+                <section className="ac-subpanel ac-subpanel--full">
                   <h4>成员清单（{detail.members.length}）</h4>
                   <ul className="ac-simple-list">
                     {detail.members.map((m) => (

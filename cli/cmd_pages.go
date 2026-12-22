@@ -258,7 +258,7 @@ func buildCreatePageBody(c *Client, rawArgs []string) (map[string]any, string, b
 	if err != nil {
 		return nil, "", false, err
 	}
-	a.checkChoice("kind", "document", "app", "canvas")
+	a.checkChoice("kind", "document", "app", "canvas", "typst", "slides")
 
 	cnt := 0
 	for _, k := range []string{"text", "markdown", "markdown-file"} {
@@ -275,6 +275,12 @@ func buildCreatePageBody(c *Client, rawArgs []string) (map[string]any, string, b
 	}
 	if kind == "canvas" && cnt > 0 {
 		return nil, "", false, fmt.Errorf("画布页面请通过 ops 写入元素，不支持 --text / --markdown。")
+	}
+	if kind == "typst" && (a.has("markdown") || a.has("markdown-file")) {
+		return nil, "", false, fmt.Errorf("Typst 页面请通过 --text 写入源码，不支持 --markdown。")
+	}
+	if kind == "slides" && cnt > 0 {
+		return nil, "", false, fmt.Errorf("演示文稿页面请通过 slides-edit 写入幻灯片，不支持 --text / --markdown。")
 	}
 	if a.has("canvas") && kind != "canvas" {
 		return nil, "", false, fmt.Errorf("--canvas 仅适用于 --kind canvas。")
@@ -313,10 +319,10 @@ func buildCreatePageBody(c *Client, rawArgs []string) (map[string]any, string, b
 		body["markdown"] = prepareMarkdownFile(c, a.str("markdown-file"), resolveScope(), a.str("assets-dir"))
 	} else if a.has("markdown") {
 		body["markdown"] = readValue(a.str("markdown"))
-	} else if kind != "app" && kind != "canvas" {
+	} else if kind != "app" && kind != "canvas" && kind != "slides" {
 		if a.has("text") {
 			body["text"] = readValue(a.str("text"))
-		} else {
+		} else if kind != "typst" {
 			body["text"] = ""
 		}
 	}

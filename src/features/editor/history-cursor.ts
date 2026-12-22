@@ -14,7 +14,7 @@
    the document until it is committed. */
 
 import type { HistoryCursor, HistoryFocus } from "../../core/workspace-history";
-import { focusRange, selectedBlockRanges, selectionOffsets, selectRanges } from "./selection";
+import { focusRange, scrollCaretIntoView, selectedBlockRanges, selectionOffsets, selectRanges } from "./selection";
 
 /** Dispatched on a block row, with block ids as its detail, to have the
  *  editor select those blocks as blocks. */
@@ -67,7 +67,11 @@ function readFocus(): HistoryFocus | null {
   const anchor = selection?.rangeCount ? selection.anchorNode : null;
   const anchorElement = anchor instanceof Element ? anchor : anchor?.parentElement;
   const blocks = anchorElement?.closest<HTMLElement>(".blocks");
-  if (selection && blocks && active && blocks.contains(active)) {
+  const inBlocks = Boolean(blocks && (
+    (active && blocks.contains(active))
+    || (!selection?.isCollapsed && (!active || active === document.body))
+  ));
+  if (selection && blocks && inBlocks) {
     const pageId = pageIdOf(blocks);
     const editable = anchorElement?.closest<HTMLElement>(".block__editable");
     const blockId = editable?.closest<HTMLElement>("[data-block-id]")?.dataset.blockId;
@@ -112,7 +116,7 @@ export function restoreHistoryCursor(cursor: HistoryCursor | null): boolean {
   if (focus.kind === "text") {
     const start = selectRanges(null, focus.ranges);
     if (!start) return false;
-    reveal(start);
+    if (!scrollCaretIntoView(start)) reveal(start);
     return true;
   }
 
@@ -133,6 +137,8 @@ export function restoreHistoryCursor(cursor: HistoryCursor | null): boolean {
     } else if (field.isContentEditable) {
       const length = field.textContent?.length ?? 0;
       focusRange(field, Math.min(focus.start, length), Math.min(focus.end, length));
+      if (!scrollCaretIntoView(field)) reveal(field);
+      return true;
     }
     reveal(field);
     return true;

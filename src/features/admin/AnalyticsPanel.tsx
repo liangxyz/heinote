@@ -1,5 +1,5 @@
 import { AlertTriangle, Bot, FileBox, RefreshCw, Users } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { api, errorMessage } from "../account/api";
 import { Meter, OverBadge } from "./shared";
 import { formatBytes, formatDate, formatRelativeTime, type AdminAnalytics, type AnalyticsActivityPoint } from "./types";
@@ -20,12 +20,44 @@ function shortDay(day: string): string {
   return day.length >= 10 ? day.slice(5) : day;
 }
 
+function useContainerWidth(ref: RefObject<HTMLDivElement | null>, fallback: number): number {
+  const [width, setWidth] = useState(fallback);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const sync = () => {
+      const next = Math.round(el.clientWidth);
+      if (next > 0) setWidth((prev) => (Math.abs(prev - next) >= 2 ? next : prev));
+    };
+    sync();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ref]);
+  return width;
+}
+
+function sampleTickIndices(length: number, maxTicks: number): number[] {
+  if (length <= 1) return [0];
+  if (length <= maxTicks) return Array.from({ length }, (_, i) => i);
+  const count = Math.max(2, maxTicks);
+  const out: number[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const idx = Math.round((i / (count - 1)) * (length - 1));
+    if (out[out.length - 1] !== idx) out.push(idx);
+  }
+  return out;
+}
+
 function ActivityTrendChart({ series, mode }: { series: AnalyticsActivityPoint[]; mode: ActivityChartMode }) {
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const measuredW = useContainerWidth(wrapRef, 720);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-  const w = 640;
-  const h = 168;
+  const w = Math.max(320, measuredW);
+  const h = 204;
   const padL = 32;
-  const padR = 14;
+  const padR = 16;
   const padT = 14;
   const padB = 26;
   const plotW = w - padL - padR;
@@ -53,17 +85,13 @@ function ActivityTrendChart({ series, mode }: { series: AnalyticsActivityPoint[]
   };
 
   const active = hoverIdx !== null && series[hoverIdx] ? series[hoverIdx]! : series[series.length - 1];
-  const tickIndices = useMemo(() => {
-    if (series.length <= 1) return [0];
-    if (series.length <= 7) return series.map((_, i) => i);
-    const mid = Math.floor((series.length - 1) / 2);
-    return [0, Math.floor(mid / 2), mid, Math.floor((mid + series.length - 1) / 2), series.length - 1];
-  }, [series.length]);
+  const tickCount = w >= 1100 ? 9 : w >= 760 ? 7 : 5;
+  const tickIndices = useMemo(() => sampleTickIndices(series.length, tickCount), [series.length, tickCount]);
 
   const yTicks = Array.from(new Set([0, Math.ceil(maxVal / 2), maxVal]));
 
   return (
-    <div className="ac-chart-wrap">
+    <div className="ac-chart-wrap" ref={wrapRef}>
       <div className="ac-chart-readout">
         {active ? (
           <>
@@ -76,6 +104,8 @@ function ActivityTrendChart({ series, mode }: { series: AnalyticsActivityPoint[]
         ) : null}
       </div>
       <svg
+        width="100%"
+        height={h}
         viewBox={`0 0 ${w} ${h}`}
         className="ac-chart-svg"
         role="img"
@@ -149,11 +179,13 @@ function ActivityTrendChart({ series, mode }: { series: AnalyticsActivityPoint[]
 }
 
 function ContentBarsChart({ series }: { series: AnalyticsActivityPoint[] }) {
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const measuredW = useContainerWidth(wrapRef, 560);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-  const w = 520;
-  const h = 152;
+  const w = Math.max(300, measuredW);
+  const h = 186;
   const padL = 28;
-  const padR = 10;
+  const padR = 12;
   const padT = 12;
   const padB = 24;
   const plotW = w - padL - padR;
@@ -165,11 +197,14 @@ function ContentBarsChart({ series }: { series: AnalyticsActivityPoint[] }) {
   );
   const maxVal = Math.max(1, ...totals);
   const active = hoverIdx !== null && series[hoverIdx] ? series[hoverIdx]! : series[series.length - 1];
-  const barGap = series.length > 40 ? 1 : 3;
-  const barW = Math.max(2, (plotW / Math.max(1, series.length)) - barGap);
+  const slotW = plotW / Math.max(1, series.length);
+  const barGap = series.length > 40 ? 1.5 : 4;
+  const barW = Math.min(22, Math.max(2, slotW - barGap));
+  const tickCount = w >= 620 ? 5 : 3;
+  const tickIndices = useMemo(() => sampleTickIndices(series.length, tickCount), [series.length, tickCount]);
 
   return (
-    <div className="ac-chart-wrap">
+    <div className="ac-chart-wrap" ref={wrapRef}>
       <div className="ac-chart-readout">
         {active ? (
           <>
@@ -182,6 +217,8 @@ function ContentBarsChart({ series }: { series: AnalyticsActivityPoint[] }) {
         ) : null}
       </div>
       <svg
+        width="100%"
+        height={h}
         viewBox={`0 0 ${w} ${h}`}
         className="ac-chart-svg"
         role="img"
@@ -198,7 +235,8 @@ function ContentBarsChart({ series }: { series: AnalyticsActivityPoint[] }) {
           );
         })}
         {series.map((p, i) => {
-          const x = padL + (i / Math.max(1, series.length)) * plotW + barGap / 2;
+          const slotX = padL + i * slotW;
+          const x = slotX + (slotW - barW) / 2;
           const segs = [
             { v: p.pagesCreated, color: "var(--blue)" },
             { v: p.memosCreated, color: "var(--green)" },
@@ -209,9 +247,9 @@ function ContentBarsChart({ series }: { series: AnalyticsActivityPoint[] }) {
           return (
             <g key={p.day} onMouseEnter={() => setHoverIdx(i)} onClick={() => setHoverIdx(i)}>
               <rect
-                x={x - barGap / 2}
+                x={slotX}
                 y={padT}
-                width={barW + barGap}
+                width={slotW}
                 height={plotH}
                 fill={hoverIdx === i ? "var(--fill-hover)" : "transparent"}
               />
@@ -225,10 +263,10 @@ function ContentBarsChart({ series }: { series: AnalyticsActivityPoint[] }) {
             </g>
           );
         })}
-        {[0, Math.floor((series.length - 1) / 2), Math.max(0, series.length - 1)].map((idx) => (
+        {tickIndices.map((idx) => (
           <text
             key={idx}
-            x={padL + ((idx + 0.5) / Math.max(1, series.length)) * plotW}
+            x={padL + (idx + 0.5) * slotW}
             y={h - 6}
             textAnchor="middle"
             className="ac-chart-axis"
@@ -324,7 +362,7 @@ export function AnalyticsPanel({ onOpen }: { onOpen(kind: "user" | "kb", id: str
       </section>
 
       {/* 2. Content creation & structure */}
-      <div className="ac-grid-2">
+      <div className="ac-grid-2 ac-grid-2--chart">
         <section className="ac-panel">
           <div className="ac-panel__hd">
             <h3>内容新增节奏</h3>
@@ -359,30 +397,34 @@ export function AnalyticsPanel({ onOpen }: { onOpen(kind: "user" | "kb", id: str
           <h3><FileBox size={15} /> 存储结构与附件类型</h3>
           <span className="ac-muted ac-num">去重附件 {formatBytes(sb.filesBytes)} · 正文 {formatBytes(sb.recordsBytes)} · 历史版本 {formatBytes(sb.versionsBytes)}</span>
         </div>
-        <div className="ac-disk-bar" aria-hidden="true">
-          <span className="ac-disk-bar__seg" style={{ width: `${(sb.recordsBytes / totalTrackedBytes) * 100}%`, background: "var(--blue)" }} />
-          <span className="ac-disk-bar__seg" style={{ width: `${(sb.versionsBytes / totalTrackedBytes) * 100}%`, background: "#8b5cf6" }} />
-          <span className="ac-disk-bar__seg" style={{ width: `${(sb.filesBytes / totalTrackedBytes) * 100}%`, background: "var(--green)" }} />
-        </div>
-        <div className="ac-disk-legend">
-          <span><i className="ac-legend-dot ac-legend-dot--blue" />正文与元数据 <strong className="ac-num">{formatBytes(sb.recordsBytes)}</strong></span>
-          <span><i className="ac-legend-dot ac-legend-dot--purple" />历史版本快照 <strong className="ac-num">{formatBytes(sb.versionsBytes)}</strong></span>
-          <span><i className="ac-legend-dot ac-legend-dot--green" />去重附件文件 <strong className="ac-num">{formatBytes(sb.filesBytes)}</strong></span>
-        </div>
-
-        <div className="ac-cat-list">
-          {sb.fileTypes.map((ft) => (
-            <div className="ac-cat-row" key={ft.category}>
-              <span className="ac-cat-row__name">
-                <i className="ac-legend-dot" style={{ background: FILE_CAT_COLOR[ft.category] ?? "var(--ink-4)" }} />
-                {ft.label}
-              </span>
-              <span className="ac-cat-row__track">
-                <span style={{ width: `${ft.bytes > 0 ? Math.max(2, (ft.bytes / totalFileBytes) * 100) : 0}%`, background: FILE_CAT_COLOR[ft.category] ?? "var(--ink-4)" }} />
-              </span>
-              <span className="ac-cat-row__meta ac-num">{ft.count} 个 · {formatBytes(ft.bytes)}</span>
+        <div className="ac-storage-split">
+          <div className="ac-storage-split__main">
+            <div className="ac-disk-bar" aria-hidden="true">
+              <span className="ac-disk-bar__seg" style={{ width: `${(sb.recordsBytes / totalTrackedBytes) * 100}%`, background: "var(--blue)" }} />
+              <span className="ac-disk-bar__seg" style={{ width: `${(sb.versionsBytes / totalTrackedBytes) * 100}%`, background: "#8b5cf6" }} />
+              <span className="ac-disk-bar__seg" style={{ width: `${(sb.filesBytes / totalTrackedBytes) * 100}%`, background: "var(--green)" }} />
             </div>
-          ))}
+            <div className="ac-disk-legend">
+              <span><i className="ac-legend-dot ac-legend-dot--blue" />正文与元数据 <strong className="ac-num">{formatBytes(sb.recordsBytes)}</strong></span>
+              <span><i className="ac-legend-dot ac-legend-dot--purple" />历史版本快照 <strong className="ac-num">{formatBytes(sb.versionsBytes)}</strong></span>
+              <span><i className="ac-legend-dot ac-legend-dot--green" />去重附件文件 <strong className="ac-num">{formatBytes(sb.filesBytes)}</strong></span>
+            </div>
+          </div>
+
+          <div className="ac-cat-list">
+            {sb.fileTypes.map((ft) => (
+              <div className="ac-cat-row" key={ft.category}>
+                <span className="ac-cat-row__name">
+                  <i className="ac-legend-dot" style={{ background: FILE_CAT_COLOR[ft.category] ?? "var(--ink-4)" }} />
+                  {ft.label}
+                </span>
+                <span className="ac-cat-row__track">
+                  <span style={{ width: `${ft.bytes > 0 ? Math.max(2, (ft.bytes / totalFileBytes) * 100) : 0}%`, background: FILE_CAT_COLOR[ft.category] ?? "var(--ink-4)" }} />
+                </span>
+                <span className="ac-cat-row__meta ac-num">{ft.count} 个 · {formatBytes(ft.bytes)}</span>
+              </div>
+            ))}
+          </div>
         </div>
       </section>
 

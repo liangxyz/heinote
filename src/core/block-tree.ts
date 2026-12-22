@@ -18,6 +18,8 @@ import {
   normalizeCanvasShape,
 } from "./canvas";
 import { normalizeEmbed } from "./embeds";
+import { createTypstSourceBlock, extractTypstTitle, typstMainSourceText } from "./typst";
+import { createDefaultDeckBlocks, normalizeSlideMeta, normalizeSlidesConfig, orderedSlides, slideTitleText } from "./slides";
 import { normalizeSimpleTable } from "./simple-table";
 import { normalizeTodoColor } from "./todos";
 import type { Block, BlockKind, BlockTree, InlineContent, LoadedNotePage, NotePage } from "./types";
@@ -62,7 +64,7 @@ export function createBlock(
     ...(normalizeStoredFile(options.file) ? { file: normalizeStoredFile(options.file) } : {}),
     ...(normalizeImageWidth(options.width) ? { width: normalizeImageWidth(options.width) } : {}),
     ...(options.align === "center" || options.align === "right" ? { align: options.align } : {}),
-    ...(kind === "page" && normalizeBlockName(options.name) ? { name: normalizeBlockName(options.name) } : {}),
+    ...((kind === "page" || kind === "code" || kind === "file") && normalizeBlockName(options.name) ? { name: normalizeBlockName(options.name) } : {}),
     // A table's grid, read through its checks whatever wrote it.
     ...(kind === "table" ? { table: normalizeSimpleTable(options.table) } : {}),
     // A card is what its address says it is (core/embeds.ts).
@@ -71,6 +73,7 @@ export function createBlock(
     ...(kind === "canvas_shape" && normalizeCanvasShape(options.shape) ? { shape: normalizeCanvasShape(options.shape) } : {}),
     ...(kind === "canvas_edge" && normalizeCanvasEdge(options.edge) ? { edge: normalizeCanvasEdge(options.edge) } : {}),
     ...(kind === "canvas_ink" && normalizeCanvasInk(options.ink) ? { ink: normalizeCanvasInk(options.ink) } : {}),
+    ...(kind === "slide" && normalizeSlideMeta(options.slide) ? { slide: normalizeSlideMeta(options.slide) } : {}),
   };
 }
 
@@ -134,8 +137,15 @@ export function newPage(
     icon: "",
     kind,
     parent_id: parentId,
-    block_tree: kind === "canvas" ? { by_id: {} } : { by_id: { [blockId]: createBlock(blockId) } },
+    block_tree: kind === "canvas"
+      ? { by_id: {} }
+      : kind === "typst"
+        ? { by_id: { [blockId]: createTypstSourceBlock(blockId) } }
+        : kind === "slides"
+          ? { by_id: createDefaultDeckBlocks(blockId) }
+          : { by_id: { [blockId]: createBlock(blockId) } },
     ...(kind === "canvas" ? { canvas: { background: "dot" } } : {}),
+    ...(kind === "slides" ? { slides: { theme: "paper", ratio: "16:9", transition: "fade" } } : {}),
     created_at: stamp.now,
     updated_at: stamp.now,
     created_by: stamp.author,
@@ -205,14 +215,20 @@ function firstLineUnder(tree: BlockTree, parentId: string | null, describe?: Des
 /** A page's first line — the first words it holds — which it goes by until
  *  it is named, as a block made from paragraphs is. Empty for one with no
  *  words. */
-export function pageFirstLine(page: Pick<NotePage, "block_tree">, describe?: DescribeMention): string {
-  return page.block_tree ? firstLineUnder(page.block_tree, null, describe) : "";
+export function pageFirstLine(page: Pick<NotePage, "block_tree"> & { kind?: NotePage["kind"] }, describe?: DescribeMention): string {
+  if (!page.block_tree) return "";
+  if (page.kind === "typst") return extractTypstTitle(typstMainSourceText({ block_tree: page.block_tree }));
+  if (page.kind === "slides") {
+    const first = orderedSlides(page.block_tree)[0];
+    return first ? slideTitleText(first, 0) : "";
+  }
+  return firstLineUnder(page.block_tree, null, describe);
 }
 
 /** What a page is called: its title, or — unnamed — its first line, or
  *  "Untitled" when it has neither. A block is a page, and is called the
  *  same way everywhere it is listed. */
-export function pageName(page: Pick<NotePage, "title" | "block_tree">, describe?: DescribeMention): string {
+export function pageName(page: Pick<NotePage, "title" | "block_tree"> & { kind?: NotePage["kind"] }, describe?: DescribeMention): string {
   return page.title || pageFirstLine(page, describe) || "Untitled";
 }
 
@@ -302,6 +318,7 @@ function normalizeStoredBlock(value: unknown): Block | null {
     ...(candidate.shape === undefined ? {} : { shape: candidate.shape as Block["shape"] }),
     ...(candidate.edge === undefined ? {} : { edge: candidate.edge as Block["edge"] }),
     ...(candidate.ink === undefined ? {} : { ink: candidate.ink as Block["ink"] }),
+    ...(candidate.slide === undefined ? {} : { slide: candidate.slide as Block["slide"] }),
   });
 }
 
@@ -343,27 +360,28 @@ export function normalizeBlockTree(value: unknown): BlockTree {
   return { by_id: byId };
 }
 
-export function normalizePage(value: unknown, ensureParagraph = true): NotePage | null {
+export function normalizePageFields(value: unknown, pageId?: string): Omit<NotePage, "block_tree"> | null {
   if (!value || typeof value !== "object") return null;
   const candidate = value as Record<string, unknown>;
-  if (typeof candidate.id !== "string") return null;
+  const id = pageId ?? candidate.id;
+  if (typeof id !== "string") return null;
   const kind = candidate.kind === "database"
     ? "database"
     : candidate.kind === "app"
       ? "app"
       : candidate.kind === "canvas"
         ? "canvas"
-        : candidate.kind === "memo"
-          ? "memo"
-          : candidate.kind === "todo"
-            ? "todo"
-            : "document";
-  const blockTree = normalizeBlockTree(candidate.block_tree);
-  if (ensureParagraph && kind !== "canvas" && !Object.keys(blockTree.by_id).length) {
-    const block = createBlock(`block_${candidate.id}_root`);
-    blockTree.by_id[block.id] = block;
-  }
+        : candidate.kind === "typst"
+          ? "typst"
+          : candidate.kind === "slides"
+            ? "slides"
+            : candidate.kind === "memo"
+              ? "memo"
+              : candidate.kind === "todo"
+                ? "todo"
+                : "document";
   const canvas = kind === "canvas" ? normalizeCanvasConfig(candidate.canvas) : undefined;
+  const slides = kind === "slides" ? normalizeSlidesConfig(candidate.slides) : undefined;
   const pinned = typeof candidate.pinned === "boolean" ? candidate.pinned : undefined;
   const tags = Array.isArray(candidate.tags)
     ? candidate.tags.filter((tag): tag is string => typeof tag === "string" && tag.length > 0)
@@ -372,22 +390,54 @@ export function normalizePage(value: unknown, ensureParagraph = true): NotePage 
     ? candidate.completed_at
     : undefined;
   const linked_page_ids = Array.isArray(candidate.linked_page_ids)
-    ? [...new Set(candidate.linked_page_ids.filter((id): id is string => typeof id === "string" && id.length > 0))]
+    ? [...new Set(candidate.linked_page_ids.filter((item): item is string => typeof item === "string" && item.length > 0))]
     : undefined;
   const todo_order = typeof candidate.todo_order === "number" && Number.isFinite(candidate.todo_order)
     ? candidate.todo_order
     : undefined;
   const color = normalizeTodoColor(candidate.color) ?? undefined;
-  return {
-    ...candidate,
-    kind,
-    ...(canvas !== undefined ? { canvas } : {}),
-    ...(pinned !== undefined ? { pinned } : {}),
-    ...(tags !== undefined ? { tags } : {}),
-    ...(completed_at !== undefined ? { completed_at } : {}),
-    ...(linked_page_ids !== undefined ? { linked_page_ids } : {}),
-    ...(todo_order !== undefined ? { todo_order } : {}),
-    ...(color !== undefined ? { color } : {}),
-    block_tree: blockTree,
-  } as unknown as NotePage;
+  const rawSourceFile = candidate.source_file;
+  const source_file = rawSourceFile && typeof rawSourceFile === "object"
+    && typeof (rawSourceFile as Record<string, unknown>).name === "string"
+    && ((rawSourceFile as Record<string, unknown>).name as string).trim().length > 0
+    && ((rawSourceFile as Record<string, unknown>).kind === "code" || (rawSourceFile as Record<string, unknown>).kind === "text")
+    ? {
+        name: ((rawSourceFile as Record<string, unknown>).name as string).trim().slice(0, 500),
+        kind: (rawSourceFile as Record<string, unknown>).kind as "code" | "text",
+      }
+    : undefined;
+  const out: Record<string, unknown> = {};
+  for (const key in candidate) {
+    if (key === "block_tree" || key === "title_content" || !Object.hasOwn(candidate, key)) continue;
+    out[key] = candidate[key];
+  }
+  out.id = id;
+  if (pageId !== undefined) out.parent_id = typeof candidate.parent_id === "string" ? candidate.parent_id : null;
+  out.kind = kind;
+  if (canvas !== undefined) out.canvas = canvas;
+  if (slides !== undefined) out.slides = slides;
+  if (pinned !== undefined) out.pinned = pinned;
+  if (tags !== undefined) out.tags = tags;
+  if (completed_at !== undefined) out.completed_at = completed_at;
+  if (linked_page_ids !== undefined) out.linked_page_ids = linked_page_ids;
+  if (todo_order !== undefined) out.todo_order = todo_order;
+  if (color !== undefined) out.color = color;
+  if (source_file !== undefined) out.source_file = source_file;
+  else delete out.source_file;
+  if (pageId === undefined && candidate.title_content !== undefined) out.title_content = candidate.title_content;
+  return out as unknown as Omit<NotePage, "block_tree">;
+}
+
+export function normalizePage(value: unknown, ensureParagraph = true): NotePage | null {
+  const fields = normalizePageFields(value);
+  if (!fields) return null;
+  const candidate = value as Record<string, unknown>;
+  const blockTree = normalizeBlockTree(candidate.block_tree);
+  if (ensureParagraph && fields.kind !== "canvas" && fields.kind !== "slides" && !Object.keys(blockTree.by_id).length) {
+    const block = fields.kind === "typst"
+      ? createTypstSourceBlock(`block_${fields.id}_root`, "")
+      : createBlock(`block_${fields.id}_root`);
+    blockTree.by_id[block.id] = block;
+  }
+  return { ...fields, block_tree: blockTree } as NotePage;
 }

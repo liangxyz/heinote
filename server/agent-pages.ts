@@ -4,6 +4,11 @@ import { APP_SOURCE_BUDGET_BYTES, normalizeBindings } from "../src/core/artifact
 import { newPage } from "../src/core/block-tree.ts";
 import { normalizeCanvasConfig } from "../src/core/canvas.ts";
 import { blockTreeToMarkdown, canvasTreeToMarkdown, readableDescriber } from "../src/core/export-markdown.ts";
+import { createDefaultDeckBlocks, normalizeSlidesConfig } from "../src/core/slides.ts";
+import { slidesPageToMarkdown } from "../src/core/slides-agent.ts";
+import { extractSourceFileContent, resolveSourceFileExport } from "../src/core/source-file.ts";
+import { createTypstSourceBlock, DEFAULT_TYPST_STARTER, typstPageToMarkdown, typstSourceBlocks } from "../src/core/typst.ts";
+import { buildDeckBlocksFromSpecs, slidesConfigSchema, slideSpecSchema } from "./agent-slides.ts";
 import { inTrash, isPurging, isShelved } from "../src/core/page-tree.ts";
 import type { NotePage, StoredFile } from "../src/core/types.ts";
 import { checkedStoredFile, storedFileSchema } from "./agent-files.ts";
@@ -78,8 +83,10 @@ export const createPageInputSchema = z.object({
   title: z.string().max(500).default(""),
   text: z.string().max(100000).optional(),
   markdown: z.string().max(100000).optional(),
-  kind: z.enum(["document", "app", "canvas"]).default("document"),
+  kind: z.enum(["document", "app", "canvas", "typst", "slides"]).default("document"),
   canvas: canvasConfigSchema.optional(),
+  slides: slidesConfigSchema.optional(),
+  deck: z.array(slideSpecSchema).min(1).max(100).optional(),
   ...pageAppearanceFields,
   parentId: z.string().min(1).max(256).optional(),
   spaceId: z.string().min(1).max(256).optional(),
@@ -104,6 +111,7 @@ export const patchPageInputSchema = z.object({
     databases: z.array(z.object({ id: z.string().min(1).max(256), read: z.boolean(), write: z.boolean() }).strict()).max(50).optional(),
   }).strict().optional(),
   canvas: canvasConfigSchema.optional(),
+  slides: slidesConfigSchema.optional(),
   ...pageAppearanceFields,
 }).strict();
 
@@ -134,7 +142,10 @@ export function createDocumentPageWithScope(
   const input = createPageInputSchema.parse(rawInput);
   if (input.kind === "app" && (input.text || input.markdown)) fail(400, "应用页面没有正文。", "bad_request");
   if (input.kind === "canvas" && (input.text || input.markdown)) fail(400, "画布页面请通过 operations 写入元素，不支持 text 或 markdown。", "bad_request");
+  if (input.kind === "typst" && input.markdown !== undefined) fail(400, "Typst 页面请通过 text 写入 Typst 源码，不支持 markdown。", "bad_request");
+  if (input.kind === "slides" && (input.text || input.markdown)) fail(400, "演示文稿页面请通过 deck 或 /slides 接口写入幻灯片，不支持 text 或 markdown。", "bad_request");
   if (input.kind !== "canvas" && input.canvas) fail(400, "只有画布页面接受 canvas 配置。", "bad_request");
+  if (input.kind !== "slides" && (input.slides || input.deck)) fail(400, "只有演示文稿页面接受 slides 或 deck 字段。", "bad_request");
   if (input.text !== undefined && input.markdown !== undefined) fail(400, "text 与 markdown 只能提供一个。", "bad_request");
   const created = store.transaction(() => {
     const parent = input.parentId ? store.page(who, input.parentId) : undefined;
@@ -155,6 +166,16 @@ export function createDocumentPageWithScope(
     if (input.kind === "canvas") {
       page.block_tree = { by_id: {} };
       page.canvas = normalizeCanvasConfig(input.canvas) ?? { background: "dot" };
+    } else if (input.kind === "typst") {
+      const blockId = id();
+      page.block_tree = { by_id: { [blockId]: createTypstSourceBlock(blockId, input.text ?? DEFAULT_TYPST_STARTER) } };
+    } else if (input.kind === "slides") {
+      page.slides = normalizeSlidesConfig(input.slides) ?? { theme: "paper", ratio: "16:9", transition: "fade" };
+      page.block_tree = {
+        by_id: input.deck?.length
+          ? buildDeckBlocksFromSpecs(input.deck)
+          : createDefaultDeckBlocks(id(), input.title),
+      };
     } else if (input.markdown !== undefined) {
       page.block_tree = agentMarkdownToBlockTree(store, who, scope, input.markdown, id);
       if (!Object.keys(page.block_tree.by_id).length) {
@@ -301,7 +322,12 @@ export function listAgentPages(store: Store, who: Actor, rawQuery: unknown) {
 
 export function exportPageMarkdown(store: Store, who: Actor, pageId: string) {
   const { page, scope } = store.page(who, pageId);
-  if (page.kind !== "document" && page.kind !== "canvas") fail(400, "只有文档或画布页面支持导出 Markdown。", "bad_request");
+  if (page.kind !== "document" && page.kind !== "canvas" && page.kind !== "typst" && page.kind !== "slides") {
+    fail(400, "只有文档、画布、Typst 或演示文稿页面支持导出文本。", "bad_request");
+  }
+  if (page.kind === "typst") {
+    return { id: page.id, title: page.title, revision: store.revision(scope, pageId), scope, markdown: typstPageToMarkdown(page) };
+  }
   // Page mentions read as their titles; look each referenced page up by
   // record (the projection only holds this page's ancestors).
   const titles = new Map<string, string>([[page.id, page.title]]);
@@ -319,8 +345,41 @@ export function exportPageMarkdown(store: Store, who: Actor, pageId: string) {
   const href = (file: StoredFile) => `/api/v1/files/${fileScope}?path=${encodeURIComponent(file.path)}`;
   const markdown = page.kind === "canvas"
     ? canvasTreeToMarkdown(page.block_tree, titleOf, href, readableDescriber(titleOf))
-    : blockTreeToMarkdown(page.block_tree, titleOf, href, readableDescriber(titleOf));
+    : page.kind === "slides"
+      ? slidesPageToMarkdown(page, titleOf, href, readableDescriber(titleOf))
+      : blockTreeToMarkdown(page.block_tree, titleOf, href, readableDescriber(titleOf));
   return { id: page.id, title: page.title, revision: store.revision(scope, pageId), scope, markdown };
+}
+
+export function exportPageRaw(store: Store, who: Actor, pageId: string) {
+  const { page, scope } = store.page(who, pageId);
+  const spec = resolveSourceFileExport(page);
+  if (!spec) {
+    fail(400, "该页面不支持原文件导出（仅适用于导入的源码/配置/纯文本文件及 Typst 页面）。", "not_source_file");
+  }
+  const mentioned = new Map<string, NotePage>([[page.id, page]]);
+  for (const block of Object.values(page.block_tree.by_id)) {
+    for (const run of block.content) {
+      const pageRef = run.mention?.kind === "page" ? run.mention.page_id : undefined;
+      if (!pageRef || mentioned.has(pageRef)) continue;
+      const record = store.pageRecord(who, pageRef);
+      const content = record?.title_content as Array<{ text?: string }> | undefined;
+      const title = Array.isArray(content) ? content.map((item) => item.text ?? "").join("") : "";
+      mentioned.set(pageRef, { id: pageRef, title } as NotePage);
+    }
+  }
+  const content = extractSourceFileContent(page, mentioned);
+  return {
+    id: page.id,
+    title: page.title,
+    revision: store.revision(scope, pageId),
+    scope,
+    fileName: spec.fileName,
+    ext: spec.ext,
+    mimeType: spec.mimeType,
+    mode: spec.mode,
+    content,
+  };
 }
 
 export function patchDocumentPage(store: Store, who: Actor, pageId: string, rawInput: unknown) {
@@ -330,11 +389,15 @@ export function patchDocumentPage(store: Store, who: Actor, pageId: string, rawI
     const { page, scope } = store.page(who, pageId); store.scope(who, scope.startsWith("user:") ? "personal" : scope, true);
     if (input.baseRevision !== store.revision(scope, pageId)) fail(409, "页面已被修改。请重新读取。", "conflict");
     if (input.text !== undefined && input.markdown !== undefined) fail(400, "text 与 markdown 只能提供一个。", "bad_request");
-    if ((input.text !== undefined || input.markdown !== undefined) && page.kind !== "document") {
-      fail(400, "只有文档页面支持直接覆盖 text 或 markdown。", "bad_request");
+    if (input.markdown !== undefined && page.kind !== "document") {
+      fail(400, "只有文档页面支持直接覆盖 markdown。", "bad_request");
+    }
+    if (input.text !== undefined && page.kind !== "document" && page.kind !== "typst") {
+      fail(400, "只有文档或 Typst 页面支持直接覆盖 text。", "bad_request");
     }
     if (input.app && page.kind !== "app") fail(400, "只有应用页面接受 app 字段。", "bad_request");
     if (input.canvas && page.kind !== "canvas") fail(400, "只有画布页面接受 canvas 配置。", "bad_request");
+    if (input.slides && page.kind !== "slides") fail(400, "只有演示文稿页面接受 slides 配置。", "bad_request");
     if (input.app?.draft !== undefined && Buffer.byteLength(input.app.draft, "utf8") > APP_SOURCE_BUDGET_BYTES) fail(400, "源码超过 2MB 上限。", "bad_request");
     const bindings = input.app?.databases ? normalizeBindings(input.app.databases) : undefined;
     if (bindings) {
@@ -351,7 +414,26 @@ export function patchDocumentPage(store: Store, who: Actor, pageId: string, rawI
     store.checkpoint(who, pageId, "Agent 修改前");
     if (input.title !== undefined) { next.title = input.title; delete next.title_content; }
     if (input.text !== undefined) {
-      const blockId = id(); next.block_tree = { by_id: { [blockId]: { id: blockId, kind: "text", parent_id: null, order: 1024, content: [{ text: input.text }] } } };
+      if (page.kind === "typst") {
+        const existingSources = typstSourceBlocks(page.block_tree);
+        const mainBlock = existingSources[0];
+        if (mainBlock) {
+          next.block_tree = {
+            by_id: {
+              ...page.block_tree.by_id,
+              [mainBlock.id]: { ...mainBlock, content: input.text ? [{ text: input.text }] : [] },
+            },
+          };
+        } else {
+          const blockId = id();
+          next.block_tree = {
+            by_id: { ...page.block_tree.by_id, [blockId]: createTypstSourceBlock(blockId, input.text) },
+          };
+        }
+      } else {
+        const blockId = id();
+        next.block_tree = { by_id: { [blockId]: { id: blockId, kind: "text", parent_id: null, order: 1024, content: [{ text: input.text }] } } };
+      }
     }
     if (input.markdown !== undefined) {
       next.block_tree = agentMarkdownToBlockTree(store, who, scope, input.markdown, id);
@@ -361,7 +443,7 @@ export function patchDocumentPage(store: Store, who: Actor, pageId: string, rawI
     }
     if (input.app) {
       next.app = {
-        ...(next.app ?? {}),
+        ...next.app,
         ...(input.app.draft !== undefined ? (input.app.draft ? { draft: input.app.draft } : {}) : {}),
         ...(bindings !== undefined ? { databases: bindings } : {}),
       };
@@ -369,8 +451,14 @@ export function patchDocumentPage(store: Store, who: Actor, pageId: string, rawI
     }
     if (input.canvas) {
       next.canvas = normalizeCanvasConfig({
-        ...(next.canvas ?? {}),
+        ...next.canvas,
         ...input.canvas,
+      });
+    }
+    if (input.slides) {
+      next.slides = normalizeSlidesConfig({
+        ...next.slides,
+        ...input.slides,
       });
     }
     store.savePage(scope, next, who, input.title !== undefined ? "修改了标题" : "修改了页面属性");

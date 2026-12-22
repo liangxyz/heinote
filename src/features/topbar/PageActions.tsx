@@ -166,7 +166,7 @@ export function PageActions({
   const isLibraryHome = library?.homePageId === page.id;
   const shareLabel = library ? "成员" : "Share";
   const mobileShareLabel = library ? "成员…" : "分享…";
-  const showWidthOption = widthOption && editable && page.kind !== "canvas";
+  const showWidthOption = widthOption && editable && page.kind !== "canvas" && page.kind !== "typst" && page.kind !== "slides";
   const hasStyleOrView = (editable && page.kind === "document") || showWidthOption || Boolean(onToggleFullscreen) || page.kind === "document";
   // Where to, the picker asks the one move rule.
   const movable = canMovePage(page.id, undefined);
@@ -185,9 +185,9 @@ export function PageActions({
      page. The selection check is made here too because the editor's selection
      listener may run after this one. While a page is open in the side peek
      the key is left to it: which page it would move is not obvious. */
-  const moveState = useRef({ movable, page });
+  const moveState = useRef({ movable, page, isLibraryHome });
   useLayoutEffect(() => {
-    moveState.current = { movable, page };
+    moveState.current = { movable, page, isLibraryHome };
   });
   useEffect(() => {
     if (!moveShortcut) return;
@@ -195,12 +195,12 @@ export function PageActions({
       if (!(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey || imeComposing(event)) return;
       if (event.key.toLowerCase() !== "p" || event.defaultPrevented) return;
       if (globalThis.document.querySelector(".block.is-selected, .side-peek")) return;
-      const { movable: canMove, page: current } = moveState.current;
+      const { movable: canMove, page: current, isLibraryHome: currentIsLibraryHome } = moveState.current;
       if (!moreRef.current) return;
       event.preventDefault();
       if (!canMove) {
         toast(
-          isLibraryHome
+          currentIsLibraryHome
             ? "团队知识库首页不能移动位置"
             : current.share_space_id
               ? "只有所有者可以移动已共享的根页面"

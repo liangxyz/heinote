@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -68,4 +70,32 @@ test("agent-native parity lint: detects new unregistered routes, CLI drift, and 
     }))),
   });
   assert.ok(ratchetErr.errors.some((e) => e.includes("newUiOnlyFeature")), "should reject new un-ratcheted capability gap");
+});
+
+test("agent-native parity lint: CLI scanner only counts commands reachable from func init()", () => {
+  const dir = mkdtempSync(join(tmpdir(), "heinote-parity-cli-"));
+  try {
+    mkdirSync(join(dir, "server"), { recursive: true });
+    mkdirSync(join(dir, "cli"), { recursive: true });
+    mkdirSync(join(dir, "docs"), { recursive: true });
+    mkdirSync(join(dir, "skills/heinote"), { recursive: true });
+    writeFileSync(join(dir, "server/mcp.ts"), "const TOOLS = [];\n");
+    writeFileSync(join(dir, "docs/agent-api.md"), "");
+    writeFileSync(join(dir, "skills/heinote/SKILL.md"), "");
+    writeFileSync(join(dir, "cli/main.go"), "package main\nfunc init() {\n\tregisterLive()\n}\n");
+    writeFileSync(
+      join(dir, "cli/commands.go"),
+      [
+        "package main",
+        'func registerLive() { register("live-cmd", commandSpec{}) }',
+        'func registerDead() { register("dead-cmd", commandSpec{}) }',
+      ].join("\n") + "\n",
+    );
+
+    const snap = scanRepoParity(dir);
+    assert.equal(snap.cliCommands.has("live-cmd"), true);
+    assert.equal(snap.cliCommands.has("dead-cmd"), false, "unreachable register() helper must not be counted");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

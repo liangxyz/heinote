@@ -965,7 +965,8 @@ export const SimpleTable = memo(function SimpleTable({
       : (resolvedWidths ? resolvedWidths[index] : widthOf(column.width))
   ));
   const widthById = new Map(grid.columns.map((column, index) => [column.id, widths[index]]));
-  const lefts = widths.reduce<number[]>((edges, width, index) => [...edges, (edges[index] ?? 0) + width], [0]);
+  const lefts: number[] = [0];
+  for (let i = 0; i < widths.length; i += 1) lefts.push(lefts[i] + widths[i]);
   const total = lefts.at(-1) ?? 0;
 
   const squeezed = useMemo(() => !readOnly && hasSqueezedColumns(grid), [grid, readOnly]);
@@ -1054,6 +1055,7 @@ export const SimpleTable = memo(function SimpleTable({
 
   /* Where the hovered row is, for its grip: measured from the drawn rows. */
   const [rowBoxes, setRowBoxes] = useState<Array<{ top: number; height: number }>>([]);
+  const widthsKey = widths.join(",");
   useLayoutEffect(() => {
     const table = frameRef.current?.querySelector(".stbl__table");
     if (!table) return;
@@ -1070,7 +1072,7 @@ export const SimpleTable = memo(function SimpleTable({
     const observer = new ResizeObserver(measure);
     observer.observe(table);
     return () => observer.disconnect();
-  }, [grid, widths.join(","), breakout?.width, breakout?.outset]);
+  }, [grid, widthsKey, breakout?.width, breakout?.outset]);
 
   const menuRowIndex = menu?.kind === "row" ? grid.rows.findIndex((row) => row.id === menu.rowId) : -1;
   const menuColumnIndex = menu?.kind === "column" ? grid.columns.findIndex((column) => column.id === menu.columnId) : -1;
@@ -1345,6 +1347,7 @@ export const SimpleTable = memo(function SimpleTable({
         }
       },
     });
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- cell helper functions read latest grid/selection on invocation; effect re-registers on block/selection changes
   }, [block, canRedo, canUndo, cellSelectionTick, endCellEdit, focusedCell, mobile, owningPageId, range, readOnly, redo, surfaceContainer, surfaceId, undo]);
 
   return (

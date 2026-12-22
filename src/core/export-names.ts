@@ -11,7 +11,15 @@ export function safeName(value: string): string {
   return cleaned || "未命名";
 }
 
-/** Distinct names within one directory. */
+/** Splits a sanitized filename into `{ stem, ext }` while preserving leading-dot names (e.g. `.env`). */
+export function splitFileName(fileName: string): { stem: string; ext: string } {
+  const cleaned = safeName(fileName);
+  const dot = cleaned.lastIndexOf(".");
+  if (dot <= 0 || dot >= cleaned.length - 1) return { stem: cleaned, ext: "" };
+  return { stem: cleaned.slice(0, dot), ext: cleaned.slice(dot) };
+}
+
+/** Distinct names within one directory (case-insensitive across both files and subdirectories). */
 export class Namer {
   private readonly taken = new Set<string>();
   claim(wanted: string): string {
@@ -22,6 +30,23 @@ export class Namer {
     }
     for (let suffix = 2; ; suffix += 1) {
       const candidate = `${base.slice(0, 112)} (${suffix})`;
+      if (!this.taken.has(candidate.toLowerCase())) {
+        this.taken.add(candidate.toLowerCase());
+        return candidate;
+      }
+    }
+  }
+  /** Claims a distinct filename while keeping its extension (e.g. `stevedb (2).sql`). */
+  claimFile(wanted: string): string {
+    const { stem, ext } = splitFileName(wanted);
+    const full = `${stem}${ext}`;
+    if (!this.taken.has(full.toLowerCase())) {
+      this.taken.add(full.toLowerCase());
+      return full;
+    }
+    const maxStem = Math.max(1, 112 - ext.length);
+    for (let suffix = 2; ; suffix += 1) {
+      const candidate = `${stem.slice(0, maxStem)} (${suffix})${ext}`;
       if (!this.taken.has(candidate.toLowerCase())) {
         this.taken.add(candidate.toLowerCase());
         return candidate;

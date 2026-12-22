@@ -224,20 +224,20 @@ export class PurgeManager {
           this.store.put(target.scope, "pages", target.rootId, { ...current, purging: true });
           notifyList.push({ scope: target.scope, pageId: target.rootId });
         }
-        const inserted = this.store.db.prepare(
+        const inserted = this.store.stmt(
           "INSERT OR IGNORE INTO purge_queue(scope,root_id,created_at) VALUES(?,?,?)",
         ).run(target.scope, target.rootId, timestamp);
         if (Number(inserted.changes) > 0) queued += 1;
-        this.store.db.prepare("DELETE FROM collaboration_ops WHERE scope=? AND page_id=?").run(target.scope, target.rootId);
-        this.store.db.prepare("DELETE FROM collaboration_pages WHERE scope=? AND page_id=?").run(target.scope, target.rootId);
+        this.store.stmt("DELETE FROM collaboration_ops WHERE scope=? AND page_id=?").run(target.scope, target.rootId);
+        this.store.stmt("DELETE FROM collaboration_pages WHERE scope=? AND page_id=?").run(target.scope, target.rootId);
         if (target.isShareRoot) {
-          this.store.db.prepare("DELETE FROM members WHERE space_id=? AND role!='owner'").run(target.scope);
-          this.store.db.prepare("UPDATE invitations SET status='revoked' WHERE space_id=? AND status='pending'").run(target.scope);
-          this.store.db.prepare("UPDATE share_join_requests SET status='revoked', resolved_at=? WHERE status='pending' AND share_id IN (SELECT id FROM shares WHERE scope=?)").run(timestamp, target.scope);
-          this.store.db.prepare("DELETE FROM shares WHERE scope=?").run(target.scope);
+          this.store.stmt("DELETE FROM members WHERE space_id=? AND role!='owner'").run(target.scope);
+          this.store.stmt("UPDATE invitations SET status='revoked' WHERE space_id=? AND status='pending'").run(target.scope);
+          this.store.stmt("UPDATE share_join_requests SET status='revoked', resolved_at=? WHERE status='pending' AND share_id IN (SELECT id FROM shares WHERE scope=?)").run(timestamp, target.scope);
+          this.store.stmt("DELETE FROM shares WHERE scope=?").run(target.scope);
         } else {
-          this.store.db.prepare("UPDATE share_join_requests SET status='revoked', resolved_at=? WHERE status='pending' AND share_id IN (SELECT id FROM shares WHERE scope=? AND page_id=?)").run(timestamp, target.scope, target.rootId);
-          this.store.db.prepare("DELETE FROM shares WHERE scope=? AND page_id=?").run(target.scope, target.rootId);
+          this.store.stmt("UPDATE share_join_requests SET status='revoked', resolved_at=? WHERE status='pending' AND share_id IN (SELECT id FROM shares WHERE scope=? AND page_id=?)").run(timestamp, target.scope, target.rootId);
+          this.store.stmt("DELETE FROM shares WHERE scope=? AND page_id=?").run(target.scope, target.rootId);
         }
         if (target.scope.startsWith("user:")) {
           const roots = this.store.record(target.scope, "workspace_settings", "roots");

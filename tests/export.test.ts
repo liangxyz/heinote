@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, posix, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { startServer } from "../server/index.ts";
+import { ZipStream } from "../src/core/zip.ts";
 
 /* 导出的 HTTP 验收：GET /api/account/export 产出合法的 STORE zip，含
    README、export.json、每页一个 Markdown、回收站镜像与 attachments/。
@@ -129,7 +130,7 @@ test("未登录导出返回 401", async (t) => {
 test("导出 zip 含 README、export.json、页面 Markdown 与回收站镜像", async (t) => {
   const { browser } = await fixture(t);
   const b = browser();
-  const me = await register(b, "exporter");
+  await register(b, "exporter");
 
   const put = (collection: string, id: string, value: unknown) =>
     b.structure(`/api/records/personal/${collection}/${id}`, {
@@ -370,4 +371,149 @@ test("导出 Markdown 中的附件相对路径正确指向同范围 attachments/
   assert.ok(childMatch, `expected attachment link in child markdown: ${childMd}`);
   assert.equal(childMatch[1], "../../attachments/files/demo/pic.png");
   assert.ok(names.has(posix.normalize(posix.join(posix.dirname(childPath), childMatch[1]))));
+});
+
+test("GET /api/v1/pages/:id/raw 与整库 ZIP 导出还原原文件名与纯文本内容 (Issue #29)", async (t) => {
+  const { browser } = await fixture(t);
+  const b = browser();
+  await register(b, "rawexporter");
+  const writer = (await b.request("/api/tokens", { method: "POST", body: { name: "Writer", access: "write" } })).body;
+
+  const put = (collection: string, id: string, value: unknown) =>
+    b.structure(`/api/records/personal/${collection}/${id}`, {
+      method: "POST", body: { action: "put", value },
+    });
+
+  const folderId = "11111111-2222-4333-8444-555555555551";
+  const sql1Id = "11111111-2222-4333-8444-555555555552";
+  const sql2Id = "11111111-2222-4333-8444-555555555553";
+  const txtId = "11111111-2222-4333-8444-555555555554";
+  const legacySqlId = "11111111-2222-4333-8444-555555555555";
+  const noteId = "11111111-2222-4333-8444-555555555556";
+
+  const ts = "2026-12-22T00:00:00Z";
+  assert.equal((await put("pages", folderId, { id: folderId, title_content: [{ text: "脚本库" }], icon: "", kind: "document", created_at: ts, updated_at: ts, created_by: "u", updated_by: "u" })).status, 200);
+  assert.equal((await put("pages", sql1Id, { id: sql1Id, parent_id: folderId, title_content: [{ text: "stevedb.sql" }], icon: "", kind: "document", source_file: { name: "stevedb.sql", kind: "code" }, created_at: ts, updated_at: ts, created_by: "u", updated_by: "u" })).status, 200);
+  assert.equal((await put("pages", sql2Id, { id: sql2Id, parent_id: folderId, title_content: [{ text: "stevedb.sql" }], icon: "", kind: "document", source_file: { name: "stevedb.sql", kind: "code" }, created_at: ts, updated_at: ts, created_by: "u", updated_by: "u" })).status, 200);
+  assert.equal((await put("pages", txtId, { id: txtId, parent_id: folderId, title_content: [{ text: "readme" }], icon: "", kind: "document", source_file: { name: "readme.txt", kind: "text" }, created_at: ts, updated_at: ts, created_by: "u", updated_by: "u" })).status, 200);
+  assert.equal((await put("pages", legacySqlId, { id: legacySqlId, parent_id: folderId, title_content: [{ text: "legacy.sql" }], icon: "", kind: "document", created_at: ts, updated_at: ts, created_by: "u", updated_by: "u" })).status, 200);
+  assert.equal((await put("pages", noteId, { id: noteId, parent_id: folderId, title_content: [{ text: "普通说明" }], icon: "", kind: "document", created_at: ts, updated_at: ts, created_by: "u", updated_by: "u" })).status, 200);
+
+  assert.equal((await put("blocks", `${sql1Id.length}_${sql1Id}_b1`, { id: "b1", page: sql1Id, kind: "code", language: "sql", order: 1024, content: [{ text: "SELECT 1;" }] })).status, 200);
+  assert.equal((await put("blocks", `${sql2Id.length}_${sql2Id}_b1`, { id: "b1", page: sql2Id, kind: "code", language: "sql", order: 1024, content: [{ text: "SELECT 2;" }] })).status, 200);
+  assert.equal((await put("blocks", `${txtId.length}_${txtId}_b1`, { id: "b1", page: txtId, kind: "text", order: 1024, content: [{ text: "第一行" }] })).status, 200);
+  assert.equal((await put("blocks", `${txtId.length}_${txtId}_b2`, { id: "b2", page: txtId, kind: "text", order: 2048, content: [{ text: "第二行" }] })).status, 200);
+  assert.equal((await put("blocks", `${legacySqlId.length}_${legacySqlId}_b1`, { id: "b1", page: legacySqlId, kind: "code", language: "sql", order: 1024, content: [{ text: "SELECT 'legacy';" }] })).status, 200);
+  assert.equal((await put("blocks", `${noteId.length}_${noteId}_b1`, { id: "b1", page: noteId, kind: "text", order: 1024, content: [{ text: "正文" }] })).status, 200);
+
+  // 1. /api/v1/pages/:id/raw for metadata source, txt, legacy code, and normal note rejection
+  const rawSql = await b.request(`/api/v1/pages/${sql1Id}/raw`, { token: writer.token });
+  assert.equal(rawSql.status, 200);
+  assert.equal(rawSql.body.fileName, "stevedb.sql");
+  assert.equal(rawSql.body.ext, ".sql");
+  assert.equal(rawSql.body.content, "SELECT 1;");
+
+  const rawTxt = await b.request(`/api/v1/pages/${txtId}/raw`, { token: writer.token });
+  assert.equal(rawTxt.status, 200);
+  assert.equal(rawTxt.body.fileName, "readme.txt");
+  assert.equal(rawTxt.body.content, "第一行\n第二行");
+
+  const rawLegacy = await b.request(`/api/v1/pages/${legacySqlId}/raw`, { token: writer.token });
+  assert.equal(rawLegacy.status, 200);
+  assert.equal(rawLegacy.body.fileName, "legacy.sql");
+  assert.equal(rawLegacy.body.content, "SELECT 'legacy';");
+
+  const rawNormal = await b.request(`/api/v1/pages/${noteId}/raw`, { token: writer.token });
+  assert.equal(rawNormal.status, 400);
+  assert.equal(rawNormal.body.code, "not_source_file");
+
+  // 2. Full workspace ZIP export restores original filenames & raw contents under pages/
+  const exported = await b.request("/api/v1/export", { token: writer.token, binary: true });
+  assert.equal(exported.status, 200);
+  const zip = exported.body as Buffer;
+  const names = zipEntries(zip).map((e) => e.name);
+  assert.ok(names.includes("个人笔记/pages/脚本库/stevedb.sql"), `got ${JSON.stringify(names)}`);
+  assert.ok(names.includes("个人笔记/pages/脚本库/stevedb (2).sql"), `got ${JSON.stringify(names)}`);
+  assert.ok(names.includes("个人笔记/pages/脚本库/readme.txt"), `got ${JSON.stringify(names)}`);
+  assert.ok(names.includes("个人笔记/pages/脚本库/legacy.sql"), `got ${JSON.stringify(names)}`);
+  assert.ok(names.includes("个人笔记/pages/脚本库/普通说明.md"), `got ${JSON.stringify(names)}`);
+
+  assert.equal(readZipEntry(zip, "个人笔记/pages/脚本库/stevedb.sql").toString("utf8"), "SELECT 1;");
+  assert.equal(readZipEntry(zip, "个人笔记/pages/脚本库/stevedb (2).sql").toString("utf8"), "SELECT 2;");
+  assert.equal(readZipEntry(zip, "个人笔记/pages/脚本库/readme.txt").toString("utf8"), "第一行\n第二行");
+  assert.equal(readZipEntry(zip, "个人笔记/pages/脚本库/legacy.sql").toString("utf8"), "SELECT 'legacy';");
+  assert.match(readZipEntry(zip, "个人笔记/pages/脚本库/普通说明.md").toString("utf8"), /^# 普通说明/);
+});
+
+test("服务端文件夹导入自动写入 source_file 并可通过 /raw 与 /export 原格式还原", async (t) => {
+  const { browser } = await fixture(t);
+  const b = browser();
+  await register(b, "folderroundtrip");
+  const writer = (await b.request("/api/tokens", { method: "POST", body: { name: "Writer", access: "write" } })).body;
+
+  // Build an in-memory folder import ZIP containing .sql, .txt, and .md files.
+  const chunks: Buffer[] = [];
+  const z = new ZipStream({ write: (chunk) => { chunks.push(Buffer.from(chunk)); } });
+  await z.add("myproj/db/init.sql", "CREATE TABLE t (id INT);\n");
+  await z.add("myproj/readme.txt", "第一行\n\n# 保留井号\n");
+  await z.add("myproj/guide.md", "# 指南\n\n正文内容。\n");
+  z.finish();
+  const archive = Buffer.concat(chunks);
+
+  const created = await b.request("/api/v1/imports", {
+    method: "POST",
+    token: writer.token,
+    body: { source: "folder", title: "myproj", totalBytes: archive.length, partSize: Math.max(1024, archive.length) },
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const jobId = created.body.id as string;
+
+  const partRes = await b.request(`/api/v1/imports/${jobId}/parts/0`, {
+    method: "PUT",
+    token: writer.token,
+    raw: archive,
+    contentType: "application/octet-stream",
+  });
+  assert.equal(partRes.status, 200, JSON.stringify(partRes.body));
+
+  const doneStart = await b.request(`/api/v1/imports/${jobId}/complete`, {
+    method: "POST",
+    token: writer.token,
+    body: {},
+  });
+  assert.ok([200, 202].includes(doneStart.status), JSON.stringify(doneStart.body));
+
+  let status = doneStart.body;
+  for (let i = 0; i < 60 && status.status !== "done" && status.status !== "failed"; i += 1) {
+    await new Promise((r) => setTimeout(r, 50));
+    status = (await b.request(`/api/v1/imports/${jobId}`, { token: writer.token })).body;
+  }
+  assert.equal(status.status, "done", JSON.stringify(status));
+
+  const pagesRes = await b.request("/api/v1/pages", { token: writer.token });
+  assert.equal(pagesRes.status, 200);
+  const allPages = pagesRes.body as Array<{ id: string; title: string; page?: { source_file?: { name: string; kind: string } } }>;
+  const sqlEntry = allPages.find((p) => p.title === "init.sql");
+  const txtEntry = allPages.find((p) => p.title === "readme");
+  const mdEntry = allPages.find((p) => p.title === "指南" || p.title === "guide");
+  assert.ok(sqlEntry, `init.sql not found in ${JSON.stringify(allPages.map((p) => p.title))}`);
+  assert.ok(txtEntry, `readme not found in ${JSON.stringify(allPages.map((p) => p.title))}`);
+  assert.ok(mdEntry, `guide not found in ${JSON.stringify(allPages.map((p) => p.title))}`);
+  assert.deepEqual(sqlEntry!.page?.source_file, { name: "init.sql", kind: "code" });
+  assert.deepEqual(txtEntry!.page?.source_file, { name: "readme.txt", kind: "text" });
+  assert.equal(mdEntry!.page?.source_file, undefined);
+
+  const rawTxt = await b.request(`/api/v1/pages/${txtEntry!.id}/raw`, { token: writer.token });
+  assert.equal(rawTxt.status, 200);
+  assert.equal(rawTxt.body.fileName, "readme.txt");
+  assert.equal(rawTxt.body.content, "第一行\n\n# 保留井号");
+
+  const exported = await b.request("/api/v1/export", { token: writer.token, binary: true });
+  assert.equal(exported.status, 200);
+  const outZip = exported.body as Buffer;
+  const outNames = zipEntries(outZip).map((e) => e.name);
+  assert.ok(outNames.includes("个人笔记/pages/myproj/db/init.sql"), `got ${JSON.stringify(outNames)}`);
+  assert.ok(outNames.includes("个人笔记/pages/myproj/readme.txt"), `got ${JSON.stringify(outNames)}`);
+  assert.equal(readZipEntry(outZip, "个人笔记/pages/myproj/db/init.sql").toString("utf8"), "CREATE TABLE t (id INT);");
+  assert.equal(readZipEntry(outZip, "个人笔记/pages/myproj/readme.txt").toString("utf8"), "第一行\n\n# 保留井号");
 });

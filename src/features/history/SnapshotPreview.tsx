@@ -6,6 +6,8 @@ import { PageIconMark } from "../editor/PageIcon";
 import { PropertyIcon } from "../database/properties";
 
 const CanvasPage = lazy(() => import("../canvas/CanvasPage").then((module) => ({ default: module.CanvasPage })));
+const TypstPage = lazy(() => import("../editor/typst/TypstPage").then((module) => ({ default: module.TypstPage })));
+const SlidesPage = lazy(() => import("../editor/slides/SlidesPage").then((module) => ({ default: module.SlidesPage })));
 
 /** What a checkpoint of a non-document page holds. A database page's
  *  snapshot is its definition — title, properties and views — never its
@@ -19,6 +21,26 @@ export function SnapshotPreview({ page }: { page: NotePage }) {
       <div style={{ flex: 1, minHeight: 0, display: "flex", height: "100%" }} aria-label="Canvas version preview">
         <Suspense fallback={null}>
           <CanvasPage page={loaded} readOnly />
+        </Suspense>
+      </div>
+    );
+  }
+  if (page.kind === "typst") {
+    const loaded: LoadedNotePage = { ...page, block_tree: page.block_tree ?? { by_id: {} } };
+    return (
+      <div style={{ flex: 1, minHeight: 0, display: "flex", height: "100%" }} aria-label="Typst version preview">
+        <Suspense fallback={null}>
+          <TypstPage page={loaded} readOnly />
+        </Suspense>
+      </div>
+    );
+  }
+  if (page.kind === "slides") {
+    const loaded: LoadedNotePage = { ...page, block_tree: page.block_tree ?? { by_id: {} } };
+    return (
+      <div style={{ flex: 1, minHeight: 0, display: "flex", height: "100%" }} aria-label="Slides version preview">
+        <Suspense fallback={null}>
+          <SlidesPage page={loaded} readOnly />
         </Suspense>
       </div>
     );

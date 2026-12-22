@@ -158,7 +158,7 @@ export interface MentionView {
   iconFile?: StoredFile;
   /** What it names, when that has a glyph of its own: a database's table,
    *  an app's window, or a canvas's board. */
-  glyph?: "database" | "app" | "canvas";
+  glyph?: "database" | "app" | "canvas" | "typst" | "slides";
   /** `here`: a page or block on screen already, which is never shown twice. */
   state?: "missing" | "trashed" | "here";
 }

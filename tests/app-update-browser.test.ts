@@ -151,10 +151,14 @@ test("WS 升级推送、同版本重启不误报、关闭后新版本再提醒�
     await pill.getByRole("button", { name: "查看更新" }).click();
     const confirmModal = page.getByRole("dialog", { name: "更新到 v9.9.10", exact: true });
     await expect(confirmModal).toBeVisible();
-    await confirmModal.getByRole("button", { name: "刷新以更新", exact: true }).click();
-    await expect.poll(() =>
-      page.evaluate(() => (window as Window & { __beforeReload?: boolean }).__beforeReload),
-    ).toBeUndefined();
+    await Promise.all([
+      page.waitForEvent("load"),
+      confirmModal.getByRole("button", { name: "刷新以更新", exact: true }).click(),
+    ]);
+    const stillBeforeReload = await page.evaluate(
+      () => (window as Window & { __beforeReload?: boolean }).__beforeReload,
+    );
+    expect(stillBeforeReload).toBeUndefined();
 
     await expect(page.locator(".block__editable").first()).toContainText("初始正文，刷新前未防抖文字", { timeout: 10_000 });
     await expect.poll(async () => {
@@ -230,7 +234,11 @@ test("HTTP 版本检查、320px 窄屏不溢出与 vite:preloadError 兜底唤�
     await settingsDialog.getByRole("button", { name: "更新日志", exact: true }).click();
     const historyModal = page.getByRole("dialog", { name: "更新日志", exact: true });
     await expect(historyModal).toBeVisible();
-    await expect(historyModal.getByText("v0.1.90").first()).toBeVisible();
+    const changelogRes = await page.request.get(`${server.url}/api/changelog?limit=40`);
+    const changelogData = await changelogRes.json() as { releases?: Array<{ version?: string }> };
+    const latestChangelogVersion = changelogData.releases?.[0]?.version;
+    expect(latestChangelogVersion).toBeTruthy();
+    await expect(historyModal.getByText(latestChangelogVersion!).first()).toBeVisible();
     await historyModal.getByRole("radio", { name: "按类别", exact: true }).click();
     await expect(historyModal.getByRole("region", { name: "新功能", exact: true })).toBeVisible();
     await historyModal.getByRole("button", { name: "关闭", exact: true }).click();

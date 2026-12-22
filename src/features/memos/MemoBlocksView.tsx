@@ -29,7 +29,7 @@ function renderTaggedText(
   onToggleTag?: (tag: string) => void,
 ): ReactNode {
   if (!allowTags || !text.includes("#")) return text;
-  const tagRe = /(^|[\s(（\[【])#([^\s#.,，。!?！？:：;；)）\]】`'"\\]{1,40})/g;
+  const tagRe = /(^|[\s(（[【])#([^\s#.,，。!?！？:：;；)）\]】`'"\\]{1,40})/g;
   const out: ReactNode[] = [];
   let cursor = 0;
   let match: RegExpExecArray | null;

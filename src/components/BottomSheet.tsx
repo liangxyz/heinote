@@ -395,8 +395,8 @@ export function BottomSheet({
   useEffect(() => {
     if (!open) return;
     previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const wrap = wrapRef.current;
     return () => {
-      const wrap = wrapRef.current;
       const fallback = previousFocusRef.current;
       requestAnimationFrame(() => {
         const active = document.activeElement;

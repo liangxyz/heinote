@@ -81,61 +81,61 @@ set -eu
 
 SITE="\${HEINOTE_URL:-${siteOrigin}}"
 SITE="\${SITE%/}"
-BIN_DIR="\${HEINOTE_BIN_DIR:-\$HOME/.local/bin}"
+BIN_DIR="\${HEINOTE_BIN_DIR:-$HOME/.local/bin}"
 
-OS="\$(uname -s | tr '[:upper:]' '[:lower:]')"
-case "\$OS" in
+OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
+case "$OS" in
   darwin|linux) ;;
-  *) echo "heinote: 不支持的操作系统: \$OS" >&2; exit 1 ;;
+  *) echo "heinote: 不支持的操作系统: $OS" >&2; exit 1 ;;
 esac
 
-RAW_ARCH="\$(uname -m)"
-case "\$RAW_ARCH" in
+RAW_ARCH="$(uname -m)"
+case "$RAW_ARCH" in
   x86_64|amd64) ARCH="amd64" ;;
   arm64|aarch64) ARCH="arm64" ;;
-  *) echo "heinote: 不支持的 CPU 架构: \$RAW_ARCH" >&2; exit 1 ;;
+  *) echo "heinote: 不支持的 CPU 架构: $RAW_ARCH" >&2; exit 1 ;;
 esac
 
-TMP_DIR="\$(mktemp -d)"
-trap 'rm -rf "\$TMP_DIR"' EXIT
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
 
-MANIFEST_JSON="\$(curl -fsSL "\$SITE/api/v1/cli/manifest?os=\$OS&arch=\$ARCH")"
-EXPECTED_SHA="\$(printf '%s' "\$MANIFEST_JSON" | sed -n 's/.*"sha256"[[:space:]]*:[[:space:]]*"\\([0-9a-fA-F]\\{64\\}\\)".*/\\1/p' | head -n 1)"
-VERSION="\$(printf '%s' "\$MANIFEST_JSON" | sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' | head -n 1)"
+MANIFEST_JSON="$(curl -fsSL "$SITE/api/v1/cli/manifest?os=$OS&arch=$ARCH")"
+EXPECTED_SHA="$(printf '%s' "$MANIFEST_JSON" | sed -n 's/.*"sha256"[[:space:]]*:[[:space:]]*"\\([0-9a-fA-F]\\{64\\}\\)".*/\\1/p' | head -n 1)"
+VERSION="$(printf '%s' "$MANIFEST_JSON" | sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\\([^"]*\\)".*/\\1/p' | head -n 1)"
 
-if [ -z "\$EXPECTED_SHA" ]; then
-  echo "heinote: 无法从 \$SITE 获取校验信息（\$OS/\$ARCH）。" >&2
+if [ -z "$EXPECTED_SHA" ]; then
+  echo "heinote: 无法从 $SITE 获取校验信息（$OS/$ARCH）。" >&2
   exit 1
 fi
 
-echo "正在从 \$SITE 下载 heinote v\${VERSION:-latest} (\$OS/\$ARCH)..." >&2
-TMP_BIN="\$TMP_DIR/heinote"
-curl -fsSL "\$SITE/api/v1/cli/download?os=\$OS&arch=\$ARCH" -o "\$TMP_BIN"
+echo "正在从 $SITE 下载 heinote v\${VERSION:-latest} ($OS/$ARCH)..." >&2
+TMP_BIN="$TMP_DIR/heinote"
+curl -fsSL "$SITE/api/v1/cli/download?os=$OS&arch=$ARCH" -o "$TMP_BIN"
 
 if command -v sha256sum >/dev/null 2>&1; then
-  ACTUAL_SHA="\$(sha256sum "\$TMP_BIN" | awk '{print \$1}')"
+  ACTUAL_SHA="$(sha256sum "$TMP_BIN" | awk '{print $1}')"
 elif command -v shasum >/dev/null 2>&1; then
-  ACTUAL_SHA="\$(shasum -a 256 "\$TMP_BIN" | awk '{print \$1}')"
+  ACTUAL_SHA="$(shasum -a 256 "$TMP_BIN" | awk '{print $1}')"
 else
   echo "heinote: 未找到 sha256sum 或 shasum，跳过本地哈希校验。" >&2
-  ACTUAL_SHA="\$EXPECTED_SHA"
+  ACTUAL_SHA="$EXPECTED_SHA"
 fi
 
-if [ "\$ACTUAL_SHA" != "\$EXPECTED_SHA" ]; then
-  echo "heinote: SHA-256 校验失败（期望 \$EXPECTED_SHA，实际 \$ACTUAL_SHA）。" >&2
+if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+  echo "heinote: SHA-256 校验失败（期望 $EXPECTED_SHA，实际 $ACTUAL_SHA）。" >&2
   exit 1
 fi
 
-mkdir -p "\$BIN_DIR"
-chmod +x "\$TMP_BIN"
-mv -f "\$TMP_BIN" "\$BIN_DIR/heinote"
+mkdir -p "$BIN_DIR"
+chmod +x "$TMP_BIN"
+mv -f "$TMP_BIN" "$BIN_DIR/heinote"
 
-"\$BIN_DIR/heinote" config --url "\$SITE" >/dev/null 2>&1 || true
+"$BIN_DIR/heinote" config --url "$SITE" >/dev/null 2>&1 || true
 
-echo "已安装 heinote 到 \$BIN_DIR/heinote" >&2
-case ":\$PATH:" in
-  *":\$BIN_DIR:"*) ;;
-  *) echo "提示：请将 \$BIN_DIR 加入 PATH，例如：export PATH=\\"\$BIN_DIR:\\$PATH\\"" >&2 ;;
+echo "已安装 heinote 到 $BIN_DIR/heinote" >&2
+case ":$PATH:" in
+  *":$BIN_DIR:"*) ;;
+  *) echo "提示：请将 $BIN_DIR 加入 PATH，例如：export PATH=\\"$BIN_DIR:$PATH\\"" >&2 ;;
 esac
 echo "下一步：运行 heinote auth-request --name \\"MyAgent\\" 申请访问令牌。" >&2
 `;

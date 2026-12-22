@@ -55,9 +55,10 @@ export function RowChips({
   limit: number;
 }) {
   const pages = useWorkspaceState((state) => state.pages);
+  const allProps = (row.parent_id ? pages[row.parent_id]?.database?.properties : undefined) ?? properties;
   const chips = properties
     .filter((property) => property.id !== exclude)
-    .map((property) => ({ property, value: propertyValue(row, property) }))
+    .map((property) => ({ property, value: propertyValue(row, property, allProps) }))
     .filter((chip) => (chip.property.type === "image" ? rowImages(row, chip.property.id).length > 0 : chip.value))
     .slice(0, limit);
   if (!chips.length) return null;

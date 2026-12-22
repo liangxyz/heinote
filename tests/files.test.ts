@@ -219,7 +219,7 @@ function runBackup(dataDir: string, target: string): { ok: boolean; output: stri
     return { ok: true, output: stdout };
   } catch (error) {
     const failure = error as { stdout?: string | Buffer; stderr?: string | Buffer };
-    return { ok: false, output: `${failure.stdout ?? ""}${failure.stderr ?? ""}` };
+    return { ok: false, output: `${String(failure.stdout ?? "")}${String(failure.stderr ?? "")}` };
   }
 }
 
@@ -259,7 +259,7 @@ test("binary uploads land under attachments/<hh>/<sha256> and round-trip byte fo
     assert.equal(row.size, bytes.byteLength);
     assert.equal(row.hash, hash, "files.hash must be the content sha256");
   }
-  assert.deepEqual(rows.map((row) => row.path).sort(), ["files/duplicate.png", "files/picture.png"]);
+  assert.deepEqual(rows.map((row) => String(row.path)).sort((a, b) => a.localeCompare(b)), ["files/duplicate.png", "files/picture.png"]);
   // Acceptance target: no bytes column anywhere in the files index.
   const db = new DatabaseSync(join(f.directory, "notes.sqlite"), { readOnly: true });
   try {
@@ -289,7 +289,7 @@ test("same-path retries keep identical bytes and reject changed bytes, even conc
     putFile(browser, "personal", "files/race.bin", Buffer.from("third payload")),
     putFile(browser, "personal", "files/race.bin", Buffer.from("fourth payload")),
   ]);
-  assert.deepEqual(raced.map((reply) => reply.status).sort(), [200, 409, 409, 409], "one concurrent writer must win; the rest conflict");
+  assert.deepEqual(raced.map((reply) => reply.status).sort((a, b) => a - b), [200, 409, 409, 409], "one concurrent writer must win; the rest conflict");
   read = await getFile(browser, "personal", "files/race.bin");
   const winner = raced.findIndex((reply) => reply.status === 200);
   const winnerBytes = [first, second, Buffer.from("third payload"), Buffer.from("fourth payload")][winner];

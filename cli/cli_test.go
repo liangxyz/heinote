@@ -783,6 +783,24 @@ func TestOneNoteImportValidationAndDirPacking(t *testing.T) {
 	if err := validateImportSourceAndMode("onenote", "invalid"); err == nil {
 		t.Fatalf("expected invalid mode to be rejected")
 	}
+	if err := validateImportSourceAndMode("folder", ""); err != nil {
+		t.Fatalf("expected valid folder source: %v", err)
+	}
+	if err := validateImportSourceAndMode("folder", "auto"); err == nil {
+		t.Fatalf("expected --mode to be rejected for folder")
+	}
+	if err := validateImportFileExt("folder", "notes.txt"); err != nil {
+		t.Fatalf("expected .txt accepted for folder: %v", err)
+	}
+	if err := validateImportFileExt("folder", "schema.sql"); err != nil {
+		t.Fatalf("expected .sql accepted for folder: %v", err)
+	}
+	if err := validateImportFileExt("folder", "bundle.zip"); err != nil {
+		t.Fatalf("expected .zip accepted for folder: %v", err)
+	}
+	if err := validateImportFileExt("folder", "photo.png"); err == nil {
+		t.Fatalf("expected .png rejected for folder")
+	}
 	if err := validateImportFileExt("onenote", "notebook.onepkg"); err != nil {
 		t.Fatalf("expected .onepkg accepted: %v", err)
 	}
@@ -836,6 +854,70 @@ func TestOneNoteImportValidationAndDirPacking(t *testing.T) {
 	emptyDir := t.TempDir()
 	if _, _, err := packDirZipE(emptyDir, "onenote"); err == nil {
 		t.Fatalf("expected error packing directory without .one files")
+	}
+}
+
+func TestFolderImportDirPacking(t *testing.T) {
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "2018")
+	gitDir := filepath.Join(dir, ".git")
+	nmDir := filepath.Join(dir, "node_modules", "pkg")
+	for _, d := range []string{sub, gitDir, nmDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := map[string][]byte{
+		filepath.Join(dir, ".DS_Store"):        []byte("junk"),
+		filepath.Join(gitDir, "HEAD"):          []byte("ref: refs/heads/main"),
+		filepath.Join(nmDir, "index.js"):       []byte("module.exports = 1"),
+		filepath.Join(dir, "photo.png"):        {0x89, 0x50, 0x4e, 0x47, 0x00},
+		filepath.Join(sub, "old.txt"):          []byte("hello txt"),
+		filepath.Join(dir, "app.php"):          []byte("<?php echo 1;"),
+		filepath.Join(dir, "README"):           []byte("plain readme"),
+	}
+	for p, b := range files {
+		if err := os.WriteFile(p, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	zipPath, title, err := packDirZipE(dir, "folder")
+	if err != nil {
+		t.Fatalf("packDirZipE folder failed: %v", err)
+	}
+	defer os.Remove(zipPath)
+	if title == "" {
+		t.Fatalf("expected non-empty folder title")
+	}
+
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	var names []string
+	for _, f := range zr.File {
+		names = append(names, f.Name)
+		if strings.Contains(f.Name, ".DS_Store") || strings.Contains(f.Name, ".git") ||
+			strings.Contains(f.Name, "node_modules") || strings.HasSuffix(f.Name, ".png") {
+			t.Fatalf("noise or binary file must be excluded from folder zip: %s", f.Name)
+		}
+	}
+	if len(names) != 3 {
+		t.Fatalf("expected 3 packed text/code files, got %v", names)
+	}
+
+	singleZip, singleTitle, err := packSingleFolderFileZipE(filepath.Join(sub, "old.txt"))
+	if err != nil {
+		t.Fatalf("packSingleFolderFileZipE failed: %v", err)
+	}
+	defer os.Remove(singleZip)
+	if singleTitle != "old" {
+		t.Fatalf("expected title 'old', got %q", singleTitle)
+	}
+	if _, _, err := packSingleFolderFileZipE(filepath.Join(dir, "photo.png")); err == nil {
+		t.Fatalf("expected error packing binary single file")
 	}
 }
 
@@ -1069,6 +1151,63 @@ func TestExportCommand(t *testing.T) {
 		if auths[i] != "Bearer notes_export_tok" {
 			t.Fatalf("auth[%d]: got %q", i, auths[i])
 		}
+	}
+}
+
+func TestRawPageExport(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/pages/p_sql/raw":
+			_, _ = w.Write([]byte(`{"id":"p_sql","fileName":"stevedb.sql","ext":".sql","content":"SELECT 1;\n"}`))
+		case "/api/v1/pages/p_evil/raw":
+			_, _ = w.Write([]byte(`{"id":"p_evil","fileName":"../../evil.sql","ext":".sql","content":"SELECT 2;"}`))
+		default:
+			w.WriteHeader(400)
+			_, _ = w.Write([]byte(`{"error":"不支持","code":"not_source_file"}`))
+		}
+	}))
+	defer srv.Close()
+
+	c := &Client{URL: srv.URL, Token: "notes_raw_tok", AutoUpdate: false, HTTP: srv.Client()}
+
+	// 1. stdout mode
+	var stdoutBuf bytes.Buffer
+	st, payload, err := rawPageE(c, "p_sql", "", &stdoutBuf)
+	if err != nil || st != 200 || payload != nil {
+		t.Fatalf("stdout rawPageE failed: status=%d payload=%#v err=%v", st, payload, err)
+	}
+	if stdoutBuf.String() != "SELECT 1;\n" {
+		t.Fatalf("unexpected stdout: %q", stdoutBuf.String())
+	}
+
+	// 2. directory target picks server fileName safely
+	tmpDir := t.TempDir()
+	st, payload, err = rawPageE(c, "p_sql", tmpDir, io.Discard)
+	if err != nil || st != 200 {
+		t.Fatalf("dir rawPageE failed: status=%d err=%v", st, err)
+	}
+	wantPath := filepath.Join(tmpDir, "stevedb.sql")
+	if got, err := os.ReadFile(wantPath); err != nil || string(got) != "SELECT 1;\n" {
+		t.Fatalf("saved raw file mismatch: err=%v content=%q", err, got)
+	}
+
+	// 3. path traversal in fileName is stripped to basename
+	st, _, err = rawPageE(c, "p_evil", tmpDir, io.Discard)
+	if err != nil || st != 200 {
+		t.Fatalf("evil rawPageE failed: status=%d err=%v", st, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(tmpDir, "evil.sql")); err != nil || string(got) != "SELECT 2;" {
+		t.Fatalf("sanitized raw file mismatch: err=%v content=%q", err, got)
+	}
+
+	// 4. non-source page returns 400 error payload
+	st, payload, err = rawPageE(c, "p_note", tmpDir, io.Discard)
+	if err != nil || st != 400 {
+		t.Fatalf("expected 400, got status=%d err=%v", st, err)
+	}
+	if em, ok := payload.(map[string]any); !ok || em["code"] != "not_source_file" {
+		t.Fatalf("unexpected error payload: %#v", payload)
 	}
 }
 

@@ -203,6 +203,35 @@ const messageSchema = z.discriminatedUnion("type", [
 const HEARTBEAT_MS = 30_000;
 const SAFETY_RECHECK_MS = 30_000;
 
+/**
+ * Returns watched space names whose commit contains changes NOT already covered
+ * by `op` deliveries in `documents` (e.g. a sibling/child page created in the
+ * same transaction as an op on a subscribed parent, or any reset/non-page write).
+ */
+function computeUncoveredDeltaSpaces(
+  notifiedSpaces: readonly string[],
+  rawScopeSet: ReadonlySet<string>,
+  events: ReadonlyArray<{ type: string; scope: string; pageId: string }>,
+  documents: ReadonlyArray<{ type: string; scope: string; pageId: string }>,
+  resolve: (spaceName: string) => string | null,
+): string[] {
+  if (!notifiedSpaces.length) return [];
+  const coveredOpPages = new Set<string>();
+  for (const doc of documents) {
+    if (doc.type !== "op") continue;
+    const canonical = resolve(doc.scope);
+    if (canonical) coveredOpPages.add(`${canonical}:${doc.pageId}`);
+  }
+  return notifiedSpaces.filter((spaceName) => {
+    const canonical = resolve(spaceName);
+    if (!canonical) return false;
+    if (rawScopeSet.has(canonical)) return true;
+    const scopeEvents = events.filter((ev) => ev.scope === canonical);
+    if (!scopeEvents.length) return true;
+    return scopeEvents.some((ev) => ev.type !== "op" || !coveredOpPages.has(`${ev.scope}:${ev.pageId}`));
+  });
+}
+
 export function attachCollaborationSocket(
   server: Server,
   store: Store,
@@ -315,8 +344,9 @@ export function attachCollaborationSocket(
     }
   });
 
-  const stopCommit = store.collaboration.onCommit(({ events, scopes, requestId }) => {
+  const stopCommit = store.collaboration.onCommit(({ events, scopes, rawScopes, requestId }) => {
     const scopeSet = new Set(scopes);
+    const rawScopeSet = new Set(rawScopes ?? []);
     for (const client of [...clients]) {
       // Only check clients whose subscriptions or watched spaces overlap this commit.
       const affected = [...client.subscriptions.values()].some((sub) => {
@@ -370,10 +400,18 @@ export function attachCollaborationSocket(
         if (canonical && scopeSet.has(canonical)) notifiedSpaces.push(spaceName);
       }
 
+      const deltaSpaces = computeUncoveredDeltaSpaces(
+        notifiedSpaces,
+        rawScopeSet,
+        events,
+        documents,
+        (spaceName) => resolveScope(who, spaceName),
+      );
       if (documents.length) {
         send(client, { type: "commit", requestId, documents, ...(notifiedSpaces.length ? { scopes: notifiedSpaces } : {}) });
-      } else if (notifiedSpaces.length) {
-        send(client, { type: "space_delta", scopes: notifiedSpaces });
+      }
+      if (deltaSpaces.length) {
+        send(client, { type: "space_delta", scopes: deltaSpaces });
       }
     }
   });

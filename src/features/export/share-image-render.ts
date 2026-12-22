@@ -489,7 +489,7 @@ export async function prepareShareAssets(
   if (needsMath && !mathReady()) {
     warmup.push(waitWithTimeout(new Promise<void>((resolve) => { whenMathReady(resolve); })));
   }
-  if (typeof document !== "undefined" && document.fonts?.ready) {
+  if (typeof document !== "undefined" && document.fonts) {
     warmup.push(waitWithTimeout(document.fonts.ready.then(() => undefined).catch(() => undefined), 2500));
   }
 

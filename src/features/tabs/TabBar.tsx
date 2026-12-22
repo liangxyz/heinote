@@ -1,5 +1,5 @@
 import "./tabs.css";
-import { AppWindow, ArrowLeftRight, Columns2, FileText, Frame, Pin, PinOff, Plus, Table2, X } from "lucide-react";
+import { AppWindow, ArrowLeftRight, Columns2, FileText, Frame, Pin, PinOff, Plus, Presentation, Table2, Type, X } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { MenuDivider, MenuItem, MenuList } from "../../components/Menu";
 import { DesktopWindowControls } from "../../components/DesktopWindowControls";
@@ -340,6 +340,8 @@ export function TabBar({
           {([
             ["document", "页面", <FileText key="doc" size={15} />],
             ["canvas", "画布", <Frame key="canvas" size={15} />],
+            ["typst", "Typst 排版", <Type key="typst" size={15} />],
+            ["slides", "演示文稿", <Presentation key="slides" size={15} />],
             ["database", "数据库", <Table2 key="db" size={15} />],
             ["app", "小应用", <AppWindow key="app" size={15} />],
           ] as ReadonlyArray<readonly [PageKind, string, ReactNode]>).map(([kind, label, icon]) => (

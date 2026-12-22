@@ -280,7 +280,7 @@ test("two site admins can coexist and concurrent demotion preserves one admin", 
     alice.request(`/api/admin/users/${a.id}`, { method: "PATCH", body: { siteRole: "user" } }),
     bob.request(`/api/admin/users/${b.id}`, { method: "PATCH", body: { siteRole: "user" } }),
   ]);
-  assert.deepEqual(demotions.map((reply) => reply.status).sort(), [200, 409]);
+  assert.deepEqual(demotions.map((reply) => reply.status).sort((a, b) => a - b), [200, 409]);
   const sessions = await Promise.all([alice.request("/api/session"), bob.request("/api/session")]);
   assert.equal(sessions.filter((reply) => status(reply, 200).user.siteRole === "admin").length, 1);
 });

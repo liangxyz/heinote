@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import { useWorkspace } from "../../app/workspace-context";
 import { Modal } from "../../components/Modal";
 import { ApiError } from "../../platform/http";
@@ -8,7 +8,7 @@ import "./knowledge-base.css";
 
 /** Keep modal focus in visible controls and restore its visible trigger. */
 export function useKnowledgeBaseModal(scope: RefObject<HTMLDivElement | null>) {
-  const trapFocus = (event: ReactKeyboardEvent<HTMLDivElement> | globalThis.KeyboardEvent) => {
+  const trapFocus = useCallback((event: ReactKeyboardEvent<HTMLDivElement> | globalThis.KeyboardEvent) => {
     if (event.key !== "Tab" || event.defaultPrevented) return;
     const controls = [...(scope.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href], [tabindex="0"]') ?? [])]
       .filter((element) => element.tabIndex >= 0 && element.getClientRects().length && !element.closest("[inert]"));
@@ -19,7 +19,7 @@ export function useKnowledgeBaseModal(scope: RefObject<HTMLDivElement | null>) {
     } else if (!event.shiftKey && (document.activeElement === last || !scope.current?.contains(document.activeElement))) {
       event.preventDefault(); first?.focus();
     }
-  };
+  }, [scope]);
 
   useEffect(() => {
     const previous = document.activeElement;
@@ -43,7 +43,7 @@ export function useKnowledgeBaseModal(scope: RefObject<HTMLDivElement | null>) {
         previous.focus({ preventScroll: true });
       }
     };
-  }, [scope]);
+  }, [scope, trapFocus]);
   return trapFocus;
 }
 

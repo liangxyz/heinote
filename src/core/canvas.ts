@@ -44,7 +44,7 @@ export const CANVAS_DEFAULT_FRAME: Record<
   media: { w: 320, h: 240 },
 };
 
-export function isCanvasBlockKind(kind: BlockKind | string | undefined): kind is CanvasBlockKind {
+export function isCanvasBlockKind(kind: string | undefined): kind is CanvasBlockKind {
   return typeof kind === "string" && CANVAS_KIND_SET.has(kind);
 }
 
@@ -114,6 +114,13 @@ export function normalizeCanvasShape(raw: unknown): CanvasShape | undefined {
   return { kind: candidate.kind as CanvasShapeKind };
 }
 
+function normalizeEdgePoint(raw: unknown): [number, number] | undefined {
+  if (!Array.isArray(raw) || raw.length < 2) return undefined;
+  const [x, y] = raw;
+  if (typeof x !== "number" || !Number.isFinite(x) || typeof y !== "number" || !Number.isFinite(y)) return undefined;
+  return [clampRound(Math.min(1, Math.max(0, x)), 4), clampRound(Math.min(1, Math.max(0, y)), 4)];
+}
+
 export function normalizeCanvasEdge(raw: unknown): CanvasEdge | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const candidate = raw as Record<string, unknown>;
@@ -126,6 +133,8 @@ export function normalizeCanvasEdge(raw: unknown): CanvasEdge | undefined {
   const to_side = typeof candidate.to_side === "string" && CANVAS_EDGE_SIDES.has(candidate.to_side)
     ? (candidate.to_side as CanvasEdgeSide)
     : undefined;
+  const from_point = normalizeEdgePoint(candidate.from_point);
+  const to_point = normalizeEdgePoint(candidate.to_point);
   const arrow = typeof candidate.arrow === "string" && CANVAS_EDGE_ARROWS.has(candidate.arrow)
     ? (candidate.arrow as CanvasEdgeArrow)
     : undefined;
@@ -137,6 +146,8 @@ export function normalizeCanvasEdge(raw: unknown): CanvasEdge | undefined {
     to: candidate.to,
     ...(from_side !== undefined ? { from_side } : {}),
     ...(to_side !== undefined ? { to_side } : {}),
+    ...(from_point !== undefined ? { from_point } : {}),
+    ...(to_point !== undefined ? { to_point } : {}),
     ...(arrow !== undefined ? { arrow } : {}),
     ...(style !== undefined ? { style } : {}),
   };
@@ -384,7 +395,7 @@ export function simplifyStrokeRdp(
       [worldPoints[1][0], worldPoints[1][1]],
     ];
   }
-  const keep = new Array<boolean>(worldPoints.length).fill(false);
+  const keep = Array.from<boolean>({ length: worldPoints.length }).fill(false);
   keep[0] = true;
   keep[worldPoints.length - 1] = true;
   rdpIndices(worldPoints, 0, worldPoints.length - 1, Math.max(0, epsilon), keep);

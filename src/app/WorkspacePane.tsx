@@ -20,6 +20,8 @@ import { remoteMountHostLabel, retryRemoteMount } from "../platform/remote-mount
 const DatabasePage = lazy(() => import("../features/database/DatabasePage").then((module) => ({ default: module.DatabasePage })));
 const AppPage = lazy(() => import("../features/artifact/AppPage").then((module) => ({ default: module.AppPage })));
 const CanvasPage = lazy(() => import("../features/canvas/CanvasPage").then((module) => ({ default: module.CanvasPage })));
+const TypstPage = lazy(() => import("../features/editor/typst/TypstPage").then((module) => ({ default: module.TypstPage })));
+const SlidesPage = lazy(() => import("../features/editor/slides/SlidesPage").then((module) => ({ default: module.SlidesPage })));
 const SnapshotPreview = lazy(() => import("../features/history/SnapshotPreview").then((module) => ({ default: module.SnapshotPreview })));
 const GraphView = lazy(() => import("../features/sidebar/GraphView").then((module) => ({ default: module.GraphView })));
 const ImportProgressView = lazy(() => import("../features/account/ImportProgressView").then((module) => ({ default: module.ImportProgressView })));
@@ -48,6 +50,62 @@ function CanvasPageShell({
   return (
     <Suspense fallback={<div className="page-loading" aria-busy="true"><span className="page-loading__line" /><span className="page-loading__line" /><span className="page-loading__line" /></div>}>
       <CanvasPage page={{ ...page, block_tree: page.block_tree }} readOnly={readOnly} />
+    </Suspense>
+  );
+}
+
+function TypstPageShell({
+  pageId,
+  readOnly,
+}: {
+  pageId: string;
+  readOnly: boolean;
+}) {
+  const { loadPages } = useWorkspace();
+  const page = usePage(pageId);
+  useEffect(() => {
+    if (page && page.block_tree === undefined) loadPages([pageId]);
+  }, [loadPages, page, pageId]);
+  if (!page || page.block_tree === undefined) {
+    return (
+      <div className="page-loading" aria-busy="true">
+        <span className="page-loading__line" />
+        <span className="page-loading__line" />
+        <span className="page-loading__line" />
+      </div>
+    );
+  }
+  return (
+    <Suspense fallback={<div className="page-loading" aria-busy="true"><span className="page-loading__line" /><span className="page-loading__line" /><span className="page-loading__line" /></div>}>
+      <TypstPage page={{ ...page, block_tree: page.block_tree }} readOnly={readOnly} />
+    </Suspense>
+  );
+}
+
+function SlidesPageShell({
+  pageId,
+  readOnly,
+}: {
+  pageId: string;
+  readOnly: boolean;
+}) {
+  const { loadPages } = useWorkspace();
+  const page = usePage(pageId);
+  useEffect(() => {
+    if (page && page.block_tree === undefined) loadPages([pageId]);
+  }, [loadPages, page, pageId]);
+  if (!page || page.block_tree === undefined) {
+    return (
+      <div className="page-loading" aria-busy="true">
+        <span className="page-loading__line" />
+        <span className="page-loading__line" />
+        <span className="page-loading__line" />
+      </div>
+    );
+  }
+  return (
+    <Suspense fallback={<div className="page-loading" aria-busy="true"><span className="page-loading__line" /><span className="page-loading__line" /><span className="page-loading__line" /></div>}>
+      <SlidesPage page={{ ...page, block_tree: page.block_tree }} readOnly={readOnly} />
     </Suspense>
   );
 }
@@ -155,6 +213,8 @@ export function WorkspacePane({
   const showGraph = isFocused && graphOpen;
   const isAppPane = selectedKind === "app" && !showHistoryPreview && !showImportJob && !showGraph;
   const isCanvasPane = selectedKind === "canvas" && !showHistoryPreview && !showImportJob && !showGraph;
+  const isTypstPane = selectedKind === "typst" && !showHistoryPreview && !showImportJob && !showGraph;
+  const isSlidesPane = selectedKind === "slides" && !showHistoryPreview && !showImportJob && !showGraph;
 
   const handleDragOverSplitZone = (event: DragEvent<HTMLDivElement>) => {
     if (mobile || splitActive) return;
@@ -193,7 +253,7 @@ export function WorkspacePane({
 
   return (
     <div
-      className={`workspace-pane ${isFocused ? "is-focused" : ""} ${fullscreen ? "workspace-pane--fullscreen" : ""} ${isAppPane ? "is-app" : ""} ${isCanvasPane ? "is-canvas" : ""}`}
+      className={`workspace-pane ${isFocused ? "is-focused" : ""} ${fullscreen ? "workspace-pane--fullscreen" : ""} ${isAppPane ? "is-app" : ""} ${isCanvasPane || isSlidesPane ? "is-canvas" : ""}`}
       data-pane-id={paneId}
       style={style}
       onMouseDownCapture={() => { if (!isFocused) focusPane(paneId); }}
@@ -248,7 +308,7 @@ export function WorkspacePane({
           ) : (
             <main
               ref={setSurfaceEl}
-              className={`page-surface ${isCanvasPane ? "page-surface--canvas" : "scroller"}`}
+              className={`page-surface ${isCanvasPane ? "page-surface--canvas" : isTypstPane ? "page-surface--typst" : "scroller"}`}
               role={isFocused ? undefined : "region"}
               aria-label={isFocused ? undefined : "分屏页面"}
             >
@@ -316,6 +376,10 @@ export function WorkspacePane({
                 <AppPageShell pageId={pageId} fullscreen={fullscreen} onToggleFullscreen={onToggleFullscreen} />
               ) : isCanvasPane ? (
                 <CanvasPageShell pageId={pageId} readOnly={Boolean(trashedAt) || !canEdit(pageId)} />
+              ) : isTypstPane ? (
+                <TypstPageShell pageId={pageId} readOnly={Boolean(trashedAt) || !canEdit(pageId)} />
+              ) : isSlidesPane ? (
+                <SlidesPageShell pageId={pageId} readOnly={Boolean(trashedAt) || !canEdit(pageId)} />
               ) : selectedKind && (showHistoryPreview || trashedAt) ? (
                 <OpenPage key="page" pageId={pageId} preview={showHistoryPreview} readOnly={Boolean(showHistoryPreview) || Boolean(trashedAt) || !canEdit(pageId)} />
               ) : selectedKind ? null : (
@@ -379,7 +443,7 @@ export function WorkspacePane({
         {sidePanel}
       </div>
 
-      {fullscreen && (isAppPane || isCanvasPane) && onToggleFullscreen ? (
+      {fullscreen && (isAppPane || isCanvasPane || isTypstPane || isSlidesPane) && onToggleFullscreen ? (
         <FullscreenExitPill onExit={onToggleFullscreen} />
       ) : null}
 

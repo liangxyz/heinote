@@ -205,8 +205,8 @@ export function databaseConvertible(pages: Record<string, NotePage>, databaseId:
 /** A property's value as its view shows it (5): a multi-select its names
  *  joined, a checkbox its mark, a meta column what the record reads (its
  *  moment formatted), a date or a range as formatDay says. */
-function shownValue(row: NotePage, property: DatabaseProperty): string {
-  const value = propertyValue(row, property);
+function shownValue(row: NotePage, property: DatabaseProperty, allProperties: readonly DatabaseProperty[]): string {
+  const value = propertyValue(row, property, allProperties);
   if (property.type === "multi_select") return multiValues(value).join(", ");
   if (property.type === "checkbox") return value === "true" ? "✓" : "";
   if (property.type === "created_time" || property.type === "last_edited_time") return value ? formatMoment(value) : "";
@@ -237,7 +237,7 @@ function blocksFromDatabase(
   const properties = config.properties.filter((property) => property.type !== "image");
   if (as === "table") {
     const header: InlineContent[] = [inlineFromText(titleName(config)), ...properties.map((property) => inlineFromText(propertyName(property)))];
-    const cells = rows.map((row) => [rowName(row), ...properties.map((property) => inlineFromText(shownValue(row, property)))]);
+    const cells = rows.map((row) => [rowName(row), ...properties.map((property) => inlineFromText(shownValue(row, property, config.properties)))]);
     const widths = shown ? [columnWidth(shown, TITLE_COLUMN), ...properties.map((property) => columnWidth(shown, property.id))] : [];
     return [createBlock(ids.block(), "table", {
       table: tableFromCells([header, ...cells], (kind) => (kind === "column" ? ids.column() : ids.row()), { headerRow: true, widths }),

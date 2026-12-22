@@ -155,7 +155,29 @@ test("ITEM-84 browser flow: analytics pivot, user governance, team controls, sit
   await expect(page.locator(".ac-table")).toContainText("停用账号");
   await snap("04-governance-desktop");
 
-  // 6. Responsive check at mobile 390px: no horizontal overflow
+  // 6. Widescreen check at 1920x1080: panels fill the island & charts keep crisp fixed height
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.getByRole("tab", { name: "数据透视", exact: true }).click();
+  await expect(page.getByRole("img", { name: "用户活跃趋势图" })).toBeVisible();
+  await page.waitForTimeout(150);
+  const wideMetrics = await page.evaluate(() => {
+    const island = document.querySelector(".admin__island")?.getBoundingClientRect();
+    const overview = document.querySelector(".ac-overview")?.getBoundingClientRect();
+    const trend = document.querySelector('svg[aria-label="用户活跃趋势图"]')?.getBoundingClientRect();
+    return {
+      islandW: island?.width ?? 0,
+      overviewW: overview?.width ?? 0,
+      trendW: trend?.width ?? 0,
+      trendH: trend?.height ?? 0,
+      overflowX: document.documentElement.scrollWidth - window.innerWidth,
+    };
+  });
+  expect(Math.abs(wideMetrics.islandW - wideMetrics.overviewW)).toBeLessThanOrEqual(2);
+  expect(wideMetrics.trendW).toBeGreaterThanOrEqual(1200);
+  expect(wideMetrics.trendH).toBeLessThanOrEqual(240);
+  expect(wideMetrics.overflowX).toBeLessThanOrEqual(2);
+
+  // 7. Responsive check at mobile 390px: no horizontal overflow
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("tab", { name: "数据透视", exact: true }).click();
   await expect(page.getByRole("img", { name: "用户活跃趋势图" })).toBeVisible();

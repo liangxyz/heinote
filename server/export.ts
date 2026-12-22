@@ -1,7 +1,10 @@
 import type { Actor, Row, Store } from "./store.ts";
 import { pageName } from "../src/core/block-tree.ts";
 import { blockTreeToMarkdown, canvasTreeToMarkdown, wikilinkDescriber } from "../src/core/export-markdown.ts";
-import { cleanAttachmentPath, Namer, safeName } from "../src/core/export-names.ts";
+import { slidesPageToMarkdown } from "../src/core/slides-agent.ts";
+import { typstPageToMarkdown } from "../src/core/typst.ts";
+import { cleanAttachmentPath, Namer, safeName, splitFileName } from "../src/core/export-names.ts";
+import { extractSourceFileContent, resolveSourceFileExport, type SourceFileSpec } from "../src/core/source-file.ts";
 import { isPurging, purgingPageIds } from "../src/core/page-tree.ts";
 import type { LoadedNotePage, NotePage, StoredFile } from "../src/core/types.ts";
 import { ZipStream } from "../src/core/zip.ts";
@@ -130,69 +133,18 @@ export async function writeExport(out: NodeJS.WritableStream, store: Store, who:
   await zip.add("README.md", readme(scopeExports));
 
   for (const part of scopeExports) {
-    // Every page's zip path: ancestors name directories (each claimed once
-    // per directory); a trashed page or ancestor rebases the same relative
-    // path under trash/.
-    const inScope = new Set(part.pages.map((page) => page.id));
-    const namers = new Map<string, Namer>();
-    const namerOf = (dir: string) => {
-      let namer = namers.get(dir);
-      if (!namer) namers.set(dir, namer = new Namer());
-      return namer;
-    };
-    const containers = new Map<string, { path: string; trashed: boolean }>();
-    const folders = new Map<string, { path: string; trashed: boolean }>();
-    /** One logical directory (pages/…/Parent/) may exist under pages/ and
-     *  trash/ at once; names dedupe by the logical path, not the zip path. */
-    const logical = (path: string) => path.replace(`${part.dir}/trash/`, `${part.dir}/`);
-    const container = (page: NotePage, guard: Set<string>): { path: string; trashed: boolean } => {
-      const held = containers.get(page.id);
-      if (held) return held;
-      const parent = page.parent_id && !guard.has(page.parent_id) ? state.pages[page.parent_id] : undefined;
-      let result: { path: string; trashed: boolean };
-      if (parent && inScope.has(parent.id)) {
-        const above = folder(parent, new Set([...guard, parent.id]));
-        // A trashed subtree keeps the parent's relative path under trash/.
-        result = above.trashed || page.archived
-          ? { path: above.path.replace(`${part.dir}/pages/`, `${part.dir}/trash/pages/`), trashed: true }
-          : above;
-      } else {
-        result = { path: `${part.dir}/${page.archived ? "trash/" : ""}pages/`, trashed: page.archived === true };
-      }
-      containers.set(page.id, result);
-      return result;
-    };
-    // A page's `.md` and the directory holding its children share one name
-    // inside its directory — the file's claim decides both.
-    const fileNameOf = (page: NotePage, inside: { path: string }): string =>
-      namerOf(logical(inside.path)).claim(pageName(page));
-    const folder = (page: NotePage, guard: Set<string>): { path: string; trashed: boolean } => {
-      const held = folders.get(page.id);
-      if (held) return held;
-      const inside = container(page, guard);
-      const result = { path: `${inside.path}${fileNameOf(page, inside)}/`, trashed: inside.trashed };
-      folders.set(page.id, result);
-      return result;
-    };
-    const paths = new Map<string, string>();
-    for (const page of part.pages.sort((a, b) => pageName(a).localeCompare(pageName(b), "zh-Hans") || a.id.localeCompare(b.id))) {
-      const inside = container(page, new Set([page.id]));
-      if (folders.has(page.id)) {
-        // Its directory name was already claimed by a child's folder walk:
-        // the file takes the same name without claiming again.
-        const claimed = folders.get(page.id)!.path.slice(inside.path.length, -1);
-        paths.set(page.id, `${inside.path}${claimed}.md`);
-      } else {
-        const claimed = fileNameOf(page, inside);
-        // The page's file and its children directory are one name.
-        folders.set(page.id, { path: `${inside.path}${claimed}/`, trashed: inside.trashed });
-        paths.set(page.id, `${inside.path}${claimed}.md`);
-      }
-    }
-    for (const page of part.pages) {
-      const path = paths.get(page.id)!;
-      const depth = Math.max(0, path.split("/").length - 2); // directories between the file and the scope root
-      await zip.add(path, pageMarkdown(state.pages, page, depth));
+    const planned = planScopePageExports(part, state.pages);
+    const livePageMap = new Map<string, NotePage>(
+      Object.values(state.pages)
+        .filter((page) => !isPurging(state.pages, page.id))
+        .map((page) => [page.id, page]),
+    );
+    for (const item of planned) {
+      const depth = Math.max(0, item.path.split("/").length - 2);
+      const body = item.sourceFile
+        ? extractSourceFileContent(item.page, livePageMap)
+        : pageMarkdown(state.pages, item.page, depth);
+      await zip.add(item.path, body);
     }
 
     const fileRows = store.all("SELECT path FROM files WHERE scope=? ORDER BY path", part.scope);
@@ -221,13 +173,91 @@ export async function writeExport(out: NodeJS.WritableStream, store: Store, who:
   zip.finish();
 }
 
+interface PlannedScopePage {
+  page: LoadedNotePage;
+  path: string;
+  sourceFile: SourceFileSpec | null;
+}
+
+/** Plans collision-free archive paths for every page in one scope, restoring
+ *  original filenames for source/config/text/typst pages and `.md` for notes. */
+function planScopePageExports(part: ScopeExport, allPages: Record<string, LoadedNotePage>): PlannedScopePage[] {
+  const inScope = new Set(part.pages.map((page) => page.id));
+  const namers = new Map<string, Namer>();
+  const namerOf = (dir: string) => {
+    let namer = namers.get(dir);
+    if (!namer) namers.set(dir, namer = new Namer());
+    return namer;
+  };
+  const containers = new Map<string, { path: string; trashed: boolean }>();
+  const folders = new Map<string, { path: string; trashed: boolean }>();
+  const fileNames = new Map<string, string>();
+  const sourceSpecs = new Map<string, SourceFileSpec | null>();
+  const specOf = (page: LoadedNotePage): SourceFileSpec | null => {
+    if (!sourceSpecs.has(page.id)) sourceSpecs.set(page.id, resolveSourceFileExport(page));
+    return sourceSpecs.get(page.id) ?? null;
+  };
+  const logical = (path: string) => path.replace(`${part.dir}/trash/`, `${part.dir}/`);
+  const ensureFile = (page: LoadedNotePage, inside: { path: string }): string => {
+    const existing = fileNames.get(page.id);
+    if (existing) return existing;
+    const spec = specOf(page);
+    const namer = namerOf(logical(inside.path));
+    const claimed = spec
+      ? namer.claimFile(spec.fileName)
+      : namer.claimFile(`${safeName(pageName(page))}.md`);
+    fileNames.set(page.id, claimed);
+    return claimed;
+  };
+  const container = (page: LoadedNotePage, guard: Set<string>): { path: string; trashed: boolean } => {
+    const held = containers.get(page.id);
+    if (held) return held;
+    const parent = page.parent_id && !guard.has(page.parent_id) ? allPages[page.parent_id] : undefined;
+    let result: { path: string; trashed: boolean };
+    if (parent && inScope.has(parent.id)) {
+      const above = folder(parent, new Set([...guard, parent.id]));
+      result = above.trashed || page.archived
+        ? { path: above.path.replace(`${part.dir}/pages/`, `${part.dir}/trash/pages/`), trashed: true }
+        : above;
+    } else {
+      result = { path: `${part.dir}/${page.archived ? "trash/" : ""}pages/`, trashed: page.archived === true };
+    }
+    containers.set(page.id, result);
+    return result;
+  };
+  const folder = (page: LoadedNotePage, guard: Set<string>): { path: string; trashed: boolean } => {
+    const held = folders.get(page.id);
+    if (held) return held;
+    const inside = container(page, guard);
+    const claimedFile = ensureFile(page, inside);
+    const stem = specOf(page) ? splitFileName(claimedFile).stem : claimedFile.slice(0, -3);
+    const dirName = namerOf(logical(inside.path)).claim(stem);
+    const result = { path: `${inside.path}${dirName}/`, trashed: inside.trashed };
+    folders.set(page.id, result);
+    return result;
+  };
+
+  const sorted = [...part.pages].sort((a, b) => pageName(a).localeCompare(pageName(b), "zh-Hans") || a.id.localeCompare(b.id));
+  const planned: PlannedScopePage[] = [];
+  for (const page of sorted) {
+    const inside = container(page, new Set([page.id]));
+    const claimedFile = ensureFile(page, inside);
+    planned.push({ page, path: `${inside.path}${claimedFile}`, sourceFile: specOf(page) });
+  }
+  return planned;
+}
+
 function pageMarkdown(pages: Record<string, LoadedNotePage>, page: LoadedNotePage, depth: number): string {
   const titleOf = (id: string) => pages[id] && !isPurging(pages, id) ? pageName(pages[id]) : "";
   const prefix = "../".repeat(depth);
   const href = (file: StoredFile) => `${prefix}attachments/${encodeURI(cleanAttachmentPath(file.path) ?? file.path)}`;
   const markdown = page.kind === "canvas"
     ? canvasTreeToMarkdown(page.block_tree, titleOf, href, wikilinkDescriber(titleOf))
-    : blockTreeToMarkdown(page.block_tree, titleOf, href, wikilinkDescriber(titleOf));
+    : page.kind === "typst"
+      ? typstPageToMarkdown(page)
+      : page.kind === "slides"
+        ? slidesPageToMarkdown(page, titleOf, href, wikilinkDescriber(titleOf))
+        : blockTreeToMarkdown(page.block_tree, titleOf, href, wikilinkDescriber(titleOf));
   const name = pageName(page);
   if (page.kind === "database" && page.database) {
     const columns = page.database.properties.map((property) =>
