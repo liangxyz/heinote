@@ -31,50 +31,77 @@ export function canonicalJson(value: unknown): string {
   return JSON.stringify(value);
 }
 
+function cloneValue<T>(value: T): T {
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map(cloneValue) as unknown as T;
+  const out: Record<string, unknown> = {};
+  for (const key in value as Record<string, unknown>) if (Object.hasOwn(value as object, key)) out[key] = cloneValue((value as Record<string, unknown>)[key]);
+  return out as T;
+}
+
+function hasKeys(obj: Record<string, unknown>): boolean {
+  for (const key in obj) if (Object.hasOwn(obj, key)) return true;
+  return false;
+}
+
 export function deepEqual(left: unknown, right: unknown): boolean {
-  return canonicalJson(left) === canonicalJson(right);
+  if (left === right) return true;
+  if (left === null || right === null || typeof left !== "object" || typeof right !== "object") return Number.isNaN(left) && Number.isNaN(right);
+  if (Array.isArray(left)) {
+    if (!Array.isArray(right) || left.length !== right.length) return false;
+    for (let i = 0; i < left.length; i += 1) if (!deepEqual(left[i], right[i])) return false;
+    return true;
+  }
+  if (Array.isArray(right)) return false;
+  const a = left as Record<string, unknown>, b = right as Record<string, unknown>;
+  let aCount = 0, bCount = 0;
+  for (const key in a) {
+    if (!Object.hasOwn(a, key) || a[key] === undefined) continue;
+    aCount += 1;
+    if (!Object.hasOwn(b, key) || !deepEqual(a[key], b[key])) return false;
+  }
+  for (const key in b) if (Object.hasOwn(b, key) && b[key] !== undefined) bCount += 1;
+  return aCount === bCount;
 }
 
 export function cleanMarks(value?: Marks | MarkPatch, isEmbed = false): Marks {
   if (!value) return {};
   const result: Marks = {};
-  for (const [key, item] of Object.entries(value)) {
-    if (item === undefined || item === null || item === false) continue;
-    if (isEmbed && MENTION_FORBIDDEN_MARKS.has(key)) continue;
-    result[key] = structuredClone(item);
+  for (const key in value) {
+    if (!Object.hasOwn(value, key)) continue;
+    const item = value[key];
+    if (item !== undefined && item !== null && item !== false && (!isEmbed || !MENTION_FORBIDDEN_MARKS.has(key))) result[key] = cloneValue(item);
   }
   return result;
 }
 
 export function cleanMarkPatch(value?: MarkPatch): MarkPatch | undefined {
   if (!value) return undefined;
-  const result: MarkPatch = {};
-  for (const [key, item] of Object.entries(value)) {
-    if (item === undefined) continue;
-    result[key] = item === null || item === false ? null : structuredClone(item);
+  let result: MarkPatch | undefined;
+  for (const key in value) {
+    if (Object.hasOwn(value, key) && value[key] !== undefined) (result ??= {})[key] = value[key] === null || value[key] === false ? null : cloneValue(value[key]);
   }
-  return Object.keys(result).length ? result : undefined;
+  return result;
 }
 
 function applyMarkPatch(base: Marks, patch?: MarkPatch, isEmbed = false): Marks {
-  if (!patch) return cleanMarks(base, isEmbed);
-  const next: Marks = { ...base };
-  for (const [key, item] of Object.entries(patch)) {
+  const next = cleanMarks(base, isEmbed);
+  if (!patch) return next;
+  for (const key in patch) {
+    if (!Object.hasOwn(patch, key)) continue;
+    const item = patch[key];
     if (item === null || item === false || item === undefined) delete next[key];
-    else next[key] = structuredClone(item);
+    else if (!isEmbed || !MENTION_FORBIDDEN_MARKS.has(key)) next[key] = cloneValue(item);
   }
-  return cleanMarks(next, isEmbed);
+  return next;
 }
 
 function composeMarkPatches(first?: MarkPatch, second?: MarkPatch): MarkPatch | undefined {
   if (!first && !second) return undefined;
-  const merged: MarkPatch = { ...(first ? structuredClone(first) : {}) };
-  if (second) {
-    for (const [key, item] of Object.entries(second)) {
-      if (item !== undefined) merged[key] = item === null || item === false ? null : structuredClone(item);
-    }
-  }
-  return Object.keys(merged).length ? merged : undefined;
+  let merged: MarkPatch | undefined;
+  if (first) for (const key in first) if (Object.hasOwn(first, key) && first[key] !== undefined) (merged ??= {})[key] = cloneValue(first[key]);
+  if (second) for (const key in second) if (Object.hasOwn(second, key) && second[key] !== undefined) (merged ??= {})[key] = second[key] === null || second[key] === false ? null : cloneValue(second[key]);
+  return merged;
 }
 
 function isHighSurrogate(code: number): boolean {
@@ -186,16 +213,16 @@ export function normalizeRichText(runs: RichText): RichText {
   for (const run of runs) {
     if (run.embed !== undefined && run.embed && typeof run.embed === "object") {
       const marks = cleanMarks(run.marks, true);
-      out.push(Object.keys(marks).length ? { embed: structuredClone(run.embed), marks } : { embed: structuredClone(run.embed) });
+      out.push(hasKeys(marks) ? { embed: cloneValue(run.embed), marks } : { embed: cloneValue(run.embed) });
       continue;
     }
     if (typeof run.text !== "string" || !run.text.length) continue;
     const marks = cleanMarks(run.marks, false);
     const prev = out.at(-1);
-    if (prev && prev.embed === undefined && typeof prev.text === "string" && deepEqual(cleanMarks(prev.marks, false), marks)) {
+    if (prev && prev.embed === undefined && typeof prev.text === "string" && deepEqual(prev.marks ?? {}, marks)) {
       prev.text += run.text;
     } else {
-      out.push(Object.keys(marks).length ? { text: run.text, marks } : { text: run.text });
+      out.push(hasKeys(marks) ? { text: run.text, marks } : { text: run.text });
     }
   }
   return out;
@@ -270,15 +297,15 @@ export function compactTextOps(ops: readonly TextStep[]): TextStep[] {
         if (!raw.insert.length) continue;
         const marks = cleanMarks(raw.marks, false);
         const prev = out.at(-1);
-        if (prev && "insert" in prev && typeof prev.insert === "string" && deepEqual(cleanMarks(prev.marks, false), marks)) {
+        if (prev && "insert" in prev && typeof prev.insert === "string" && deepEqual(prev.marks ?? {}, marks)) {
           prev.insert += raw.insert;
         } else {
-          out.push(Object.keys(marks).length ? { insert: raw.insert, marks } : { insert: raw.insert });
+          out.push(hasKeys(marks) ? { insert: raw.insert, marks } : { insert: raw.insert });
         }
       } else {
         const marks = cleanMarks(raw.marks, true);
-        const embed = structuredClone(raw.insert.embed);
-        out.push(Object.keys(marks).length ? { insert: { embed }, marks } : { insert: { embed } });
+        const embed = cloneValue(raw.insert.embed);
+        out.push(hasKeys(marks) ? { insert: { embed }, marks } : { insert: { embed } });
       }
     }
   }
@@ -294,53 +321,69 @@ export function isNoopTextOps(ops: readonly TextStep[]): boolean {
   return compactTextOps(ops).length === 0;
 }
 
-/** Apply TextSteps onto a RichText document. Throws if steps overrun document length. */
+/** Apply TextSteps onto a RichText document in a single forward pass without pre-cloning runs. */
 export function applyTextOps(runs: RichText, ops: readonly TextStep[]): RichText {
-  const normalized = normalizeRichText(runs);
-  const total = richTextLength(normalized);
+  const total = richTextLength(runs);
   const out: RichText = [];
   let cursor = 0;
+  let runIdx = 0;
+  let runOff = 0;
 
-  const pushSlice = (from: number, len: number, markPatch?: MarkPatch) => {
-    if (len <= 0) return;
-    const sliced = sliceRichText(normalized, from, from + len);
-    for (const run of sliced) {
-      if (run.embed !== undefined) {
-        const nextMarks = applyMarkPatch(cleanMarks(run.marks, true), markPatch, true);
-        out.push(Object.keys(nextMarks).length ? { embed: structuredClone(run.embed), marks: nextMarks } : { embed: structuredClone(run.embed) });
-      } else if (typeof run.text === "string" && run.text.length) {
-        const nextMarks = applyMarkPatch(cleanMarks(run.marks, false), markPatch, false);
-        out.push(Object.keys(nextMarks).length ? { text: run.text, marks: nextMarks } : { text: run.text });
+  const pushText = (text: string, marks: Marks) => {
+    if (!text.length) return;
+    const prev = out.at(-1);
+    if (prev && prev.embed === undefined && typeof prev.text === "string" && deepEqual(prev.marks ?? {}, marks)) {
+      prev.text += text;
+    } else {
+      out.push(hasKeys(marks) ? { text, marks } : { text });
+    }
+  };
+
+  const advance = (len: number, emit: boolean, markPatch?: MarkPatch) => {
+    let rem = len;
+    while (rem > 0 && runIdx < runs.length) {
+      const run = runs[runIdx];
+      if (run.embed !== undefined && run.embed && typeof run.embed === "object") {
+        if (emit) {
+          const nextMarks = applyMarkPatch(run.marks ?? {}, markPatch, true);
+          out.push(hasKeys(nextMarks) ? { embed: cloneValue(run.embed), marks: nextMarks } : { embed: cloneValue(run.embed) });
+        }
+        runIdx += 1; runOff = 0; rem -= 1;
+      } else {
+        const text = typeof run.text === "string" ? run.text : "";
+        if (!text.length) { runIdx += 1; runOff = 0; continue; }
+        const avail = text.length - runOff;
+        const take = rem < avail ? rem : avail;
+        if (emit && take > 0) {
+          const piece = take === text.length && runOff === 0 ? text : text.slice(runOff, runOff + take);
+          pushText(piece, applyMarkPatch(run.marks ?? {}, markPatch, false));
+        }
+        runOff += take;
+        if (runOff >= text.length) { runIdx += 1; runOff = 0; }
+        rem -= take;
       }
     }
   };
 
   for (const step of ops) {
     if ("retain" in step) {
-      if (step.retain < 0 || cursor + step.retain > total) {
-        throw new Error(`Text op retain(${step.retain}) exceeds document length ${total} at ${cursor}`);
-      }
-      pushSlice(cursor, step.retain, step.marks);
+      if (step.retain < 0 || cursor + step.retain > total) throw new Error(`Text op retain(${step.retain}) exceeds document length ${total} at ${cursor}`);
+      advance(step.retain, true, step.marks);
       cursor += step.retain;
     } else if ("delete" in step) {
-      if (step.delete < 0 || cursor + step.delete > total) {
-        throw new Error(`Text op delete(${step.delete}) exceeds document length ${total} at ${cursor}`);
-      }
+      if (step.delete < 0 || cursor + step.delete > total) throw new Error(`Text op delete(${step.delete}) exceeds document length ${total} at ${cursor}`);
+      advance(step.delete, false);
       cursor += step.delete;
     } else if ("insert" in step) {
-      if (typeof step.insert === "string") {
-        if (!step.insert.length) continue;
-        const marks = cleanMarks(step.marks, false);
-        out.push(Object.keys(marks).length ? { text: step.insert, marks } : { text: step.insert });
-      } else {
+      if (typeof step.insert === "string") pushText(step.insert, cleanMarks(step.marks, false));
+      else {
         const marks = cleanMarks(step.marks, true);
-        out.push(Object.keys(marks).length ? { embed: structuredClone(step.insert.embed), marks } : { embed: structuredClone(step.insert.embed) });
+        out.push(hasKeys(marks) ? { embed: cloneValue(step.insert.embed), marks } : { embed: cloneValue(step.insert.embed) });
       }
     }
   }
-
-  if (cursor < total) pushSlice(cursor, total - cursor);
-  return normalizeRichText(out);
+  if (cursor < total) advance(total - cursor, true);
+  return out;
 }
 
 /** Validate that a sequence of TextSteps stays within `runs` and never splits a UTF-16 surrogate pair. */
@@ -410,13 +453,13 @@ class StepCursor {
     } else {
       this.offset += size;
     }
-    if ("retain" in step) return step.marks ? { retain: size, marks: structuredClone(step.marks) } : { retain: size };
+    if ("retain" in step) return step.marks ? { retain: size, marks: cloneValue(step.marks) } : { retain: size };
     if ("delete" in step) return { delete: size };
     if (typeof step.insert === "string") {
       const piece = step.insert.slice(start, start + size);
-      return step.marks ? { insert: piece, marks: structuredClone(step.marks) } : { insert: piece };
+      return step.marks ? { insert: piece, marks: cloneValue(step.marks) } : { insert: piece };
     }
-    return step.marks ? { insert: { embed: structuredClone(step.insert.embed) }, marks: structuredClone(step.marks) } : { insert: { embed: structuredClone(step.insert.embed) } };
+    return step.marks ? { insert: { embed: cloneValue(step.insert.embed) }, marks: cloneValue(step.marks) } : { insert: { embed: cloneValue(step.insert.embed) } };
   }
 }
 
@@ -508,14 +551,17 @@ export function transformTextPair(
     }
     if ("retain" in stepL && "retain" in stepR) {
       // Right wins on overlapping mark keys so both sides converge identically.
-      const lMarks: MarkPatch = {};
+      let lMarks: MarkPatch | undefined;
       if (stepL.marks) {
-        for (const [key, value] of Object.entries(stepL.marks)) {
-          if (!stepR.marks || !(key in stepR.marks)) lMarks[key] = structuredClone(value);
+        for (const key in stepL.marks) {
+          if (Object.hasOwn(stepL.marks, key) && (!stepR.marks || !(key in stepR.marks))) {
+            lMarks ??= {};
+            lMarks[key] = cloneValue(stepL.marks[key]);
+          }
         }
       }
-      leftPrime.push(Object.keys(lMarks).length ? { retain: len, marks: lMarks } : { retain: len });
-      rightPrime.push(stepR.marks ? { retain: len, marks: structuredClone(stepR.marks) } : { retain: len });
+      leftPrime.push(lMarks ? { retain: len, marks: lMarks } : { retain: len });
+      rightPrime.push(stepR.marks ? { retain: len, marks: cloneValue(stepR.marks) } : { retain: len });
     }
   }
 

@@ -343,10 +343,11 @@ export function normalizeBlockTree(value: unknown): BlockTree {
   return { by_id: byId };
 }
 
-export function normalizePage(value: unknown, ensureParagraph = true): NotePage | null {
+export function normalizePageFields(value: unknown, pageId?: string): Omit<NotePage, "block_tree"> | null {
   if (!value || typeof value !== "object") return null;
   const candidate = value as Record<string, unknown>;
-  if (typeof candidate.id !== "string") return null;
+  const id = pageId ?? candidate.id;
+  if (typeof id !== "string") return null;
   const kind = candidate.kind === "database"
     ? "database"
     : candidate.kind === "app"
@@ -358,11 +359,6 @@ export function normalizePage(value: unknown, ensureParagraph = true): NotePage 
           : candidate.kind === "todo"
             ? "todo"
             : "document";
-  const blockTree = normalizeBlockTree(candidate.block_tree);
-  if (ensureParagraph && kind !== "canvas" && !Object.keys(blockTree.by_id).length) {
-    const block = createBlock(`block_${candidate.id}_root`);
-    blockTree.by_id[block.id] = block;
-  }
   const canvas = kind === "canvas" ? normalizeCanvasConfig(candidate.canvas) : undefined;
   const pinned = typeof candidate.pinned === "boolean" ? candidate.pinned : undefined;
   const tags = Array.isArray(candidate.tags)
@@ -372,22 +368,39 @@ export function normalizePage(value: unknown, ensureParagraph = true): NotePage 
     ? candidate.completed_at
     : undefined;
   const linked_page_ids = Array.isArray(candidate.linked_page_ids)
-    ? [...new Set(candidate.linked_page_ids.filter((id): id is string => typeof id === "string" && id.length > 0))]
+    ? [...new Set(candidate.linked_page_ids.filter((item): item is string => typeof item === "string" && item.length > 0))]
     : undefined;
   const todo_order = typeof candidate.todo_order === "number" && Number.isFinite(candidate.todo_order)
     ? candidate.todo_order
     : undefined;
   const color = normalizeTodoColor(candidate.color) ?? undefined;
-  return {
-    ...candidate,
-    kind,
-    ...(canvas !== undefined ? { canvas } : {}),
-    ...(pinned !== undefined ? { pinned } : {}),
-    ...(tags !== undefined ? { tags } : {}),
-    ...(completed_at !== undefined ? { completed_at } : {}),
-    ...(linked_page_ids !== undefined ? { linked_page_ids } : {}),
-    ...(todo_order !== undefined ? { todo_order } : {}),
-    ...(color !== undefined ? { color } : {}),
-    block_tree: blockTree,
-  } as unknown as NotePage;
+  const out: Record<string, unknown> = {};
+  for (const key in candidate) {
+    if (key === "block_tree" || key === "title_content" || !Object.hasOwn(candidate, key)) continue;
+    out[key] = candidate[key];
+  }
+  out.id = id;
+  if (pageId !== undefined) out.parent_id = typeof candidate.parent_id === "string" ? candidate.parent_id : null;
+  out.kind = kind;
+  if (canvas !== undefined) out.canvas = canvas;
+  if (pinned !== undefined) out.pinned = pinned;
+  if (tags !== undefined) out.tags = tags;
+  if (completed_at !== undefined) out.completed_at = completed_at;
+  if (linked_page_ids !== undefined) out.linked_page_ids = linked_page_ids;
+  if (todo_order !== undefined) out.todo_order = todo_order;
+  if (color !== undefined) out.color = color;
+  if (pageId === undefined && candidate.title_content !== undefined) out.title_content = candidate.title_content;
+  return out as unknown as Omit<NotePage, "block_tree">;
+}
+
+export function normalizePage(value: unknown, ensureParagraph = true): NotePage | null {
+  const fields = normalizePageFields(value);
+  if (!fields) return null;
+  const candidate = value as Record<string, unknown>;
+  const blockTree = normalizeBlockTree(candidate.block_tree);
+  if (ensureParagraph && fields.kind !== "canvas" && !Object.keys(blockTree.by_id).length) {
+    const block = createBlock(`block_${fields.id}_root`);
+    blockTree.by_id[block.id] = block;
+  }
+  return { ...fields, block_tree: blockTree } as NotePage;
 }

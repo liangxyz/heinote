@@ -38,15 +38,12 @@ const BACKDROP_FILTER_CSS_ALLOWLIST = new Set([
 // Prefer hoisting statements outside loops or batching IN queries.
 const SERVER_LOOP_SQL_BASELINE: Record<string, number> = {
   "agent-runners.ts": 2,
-  "collaboration.ts": 9,
   "files.ts": 2,
   "import.ts": 1,
   "maintenance.ts": 6,
   "migrations/003-quota-columns.ts": 1,
-  "purge.ts": 10,
   "quotas.ts": 1,
   "search-index.ts": 1,
-  "tree-transfer.ts": 13,
   "webhooks.ts": 2,
 };
 

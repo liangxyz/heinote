@@ -176,16 +176,22 @@ export class Store {
     this.quotaSuspended = true;
     try { this.collaboration.initialize(); } finally { this.quotaSuspended = false; }
   }
-  all(sql: string, ...params: Array<string | number>): Row[] { return this.db.prepare(sql).all(...params) as Row[]; }
+  all(sql: string, ...params: Array<string | number>): Row[] { return this.stmt(sql).all(...params) as Row[]; }
   private readonly prepared = new Map<string, ReturnType<DatabaseSync["prepare"]>>();
-  private stmt(sql: string): ReturnType<DatabaseSync["prepare"]> {
+  stmt(sql: string): ReturnType<DatabaseSync["prepare"]> {
     let stmt = this.prepared.get(sql);
-    if (!stmt) { stmt = this.db.prepare(sql); this.prepared.set(sql, stmt); }
+    if (!stmt) {
+      if (this.prepared.size >= 256) {
+        const oldest = this.prepared.keys().next();
+        if (!oldest.done) this.prepared.delete(oldest.value);
+      }
+      stmt = this.db.prepare(sql);
+      this.prepared.set(sql, stmt);
+    }
     return stmt;
   }
-  private select(sql: string, ...params: Array<string | number>): Row[] { return this.stmt(sql).all(...params) as Row[]; }
-  private selectOne(sql: string, ...params: Array<string | number>): Row | undefined { return this.select(sql, ...params)[0]; }
-  one(sql: string, ...params: Array<string | number>): Row | undefined { return this.all(sql, ...params)[0]; }
+  private selectOne(sql: string, ...params: Array<string | number>): Row | undefined { return this.stmt(sql).get(...params) as Row | undefined; }
+  one(sql: string, ...params: Array<string | number>): Row | undefined { return this.stmt(sql).get(...params) as Row | undefined; }
   /** Mark a whole-vault-scale commit: per-write lookups and dirty triggers
       switch to bulk forms. The single transaction and its quotas are kept. */
   private bulk = false;
@@ -305,21 +311,33 @@ export class Store {
     if (role !== "owner" && role !== "admin") fail(403, "需要空间管理权限。", "forbidden");
     return role;
   }
-  records(scope: string, collection: string, options: { excludeKind?: string; excludeKinds?: readonly string[] } = {}): Array<{ id: string; value: Row }> {
-    const excluded = [
-      ...(options.excludeKinds ?? []),
-      ...(options.excludeKind ? [options.excludeKind] : []),
-    ];
+  private rawRecordsRows(scope: string, collection: string, options: { excludeKind?: string; excludeKinds?: readonly string[] } = {}): Row[] {
+    const excluded = [...(options.excludeKinds ?? []), ...(options.excludeKind ? [options.excludeKind] : [])];
     if (excluded.length) {
       const marks = excluded.map(() => "?").join(",");
       return this.all(
         `SELECT id,value FROM records WHERE scope=? AND collection=? AND coalesce(json_extract(value,'$.kind'),'') NOT IN (${marks}) ORDER BY id`,
-        scope,
-        collection,
-        ...excluded,
-      ).map((row) => ({ id: String(row.id), value: JSON.parse(String(row.value)) }));
+        scope, collection, ...excluded,
+      );
     }
-    return this.all("SELECT id,value FROM records WHERE scope=? AND collection=? ORDER BY id", scope, collection).map((row) => ({ id: String(row.id), value: JSON.parse(String(row.value)) }));
+    return this.all("SELECT id,value FROM records WHERE scope=? AND collection=? ORDER BY id", scope, collection);
+  }
+  records(scope: string, collection: string, options: { excludeKind?: string; excludeKinds?: readonly string[] } = {}): Array<{ id: string; value: Row }> {
+    return this.rawRecordsRows(scope, collection, options).map((row) => ({ id: String(row.id), value: JSON.parse(String(row.value)) }));
+  }
+  /** Pre-serialized JSON array of `{id, value}` directly from stored JSON values without parse+stringify round-trip. */
+  recordsRawJson(scope: string, collection: string, options: { excludeKind?: string; excludeKinds?: readonly string[] } = {}): string {
+    const rows = this.rawRecordsRows(scope, collection, options);
+    let out = "[";
+    for (let i = 0; i < rows.length; i += 1) {
+      if (i > 0) out += ",";
+      out += `{"id":${JSON.stringify(String(rows[i].id))},"value":${String(rows[i].value)}}`;
+    }
+    return `${out}]`;
+  }
+  recordsColdDeltaRawJson(scope: string, collection: string, options: { excludeKind?: string; excludeKinds?: readonly string[] } = {}): string {
+    const { latest } = this.watermarkState(scope, collection);
+    return `{"latest":${latest},"epoch":${JSON.stringify(this.dbEpoch)},"rows":${this.recordsRawJson(scope, collection, options)},"deleted":[]}`;
   }
   saveRequest(userId: string, requestId: string, digest: string, result: unknown): void {
     this.stmt("INSERT INTO requests(user_id,request_id,digest,result,created_at) VALUES(?,?,?,?,?)")
@@ -328,7 +346,7 @@ export class Store {
   private watermarkState(scope: string, collection: string): { latest: number; prunedBefore: number } {
     const found = this.one("SELECT seq, pruned_before FROM record_seq WHERE scope=? AND collection=?", scope, collection);
     if (found) return { latest: Number(found.seq), prunedBefore: Number(found.pruned_before ?? 0) };
-    this.db.prepare("INSERT INTO record_seq(scope,collection,seq) SELECT ?,?,1 WHERE NOT EXISTS(SELECT 1 FROM record_seq WHERE scope=? AND collection=?)").run(scope, collection, scope, collection);
+    this.stmt("INSERT INTO record_seq(scope,collection,seq) SELECT ?,?,1 WHERE NOT EXISTS(SELECT 1 FROM record_seq WHERE scope=? AND collection=?)").run(scope, collection, scope, collection);
     return { latest: 1, prunedBefore: 0 };
   }
   /** The collection's watermark, lazily seeded: collections whose rows all

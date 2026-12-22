@@ -48,7 +48,8 @@ function queryRecordsCollection(store: Store, who: Actor, req: Request) {
     for (const group of groups) if (group.since > 0) merge(store.recordsSincePages(scope, collection, [group.pageId], group.since));
     return { latest, epoch: store.dbEpoch, ...(reset ? { reset: true } : {}), rows: [...rows].map(([rowId, value]) => ({ id: rowId, value })), deleted: [...deleted] };
   }
-  if (after === undefined) return store.records(scope, collection, collection === "pages" ? { excludeKinds: ["memo", "todo"] } : {});
+  if (after === undefined) return { rawJson: store.recordsRawJson(scope, collection, collection === "pages" ? { excludeKinds: ["memo", "todo"] } : {}) };
+  if (after <= 0) return { rawJson: store.recordsColdDeltaRawJson(scope, collection, collection === "pages" ? { excludeKinds: ["memo", "todo"] } : {}) };
   return store.recordsSince(scope, collection, after, collection === "pages" ? { excludeKinds: ["memo", "todo"] } : {});
 }
 
@@ -64,7 +65,12 @@ export function attachRecordRoutes(app: Express, deps: RecordRoutesDeps): void {
   });
 
   app.get("/api/records/:scope/:collection", (req, res) => {
-    res.json(queryRecordsCollection(store, actor(req), req));
+    const payload = queryRecordsCollection(store, actor(req), req);
+    if (payload && typeof payload === "object" && "rawJson" in payload && typeof payload.rawJson === "string") {
+      res.type("application/json").send(payload.rawJson);
+      return;
+    }
+    res.json(payload);
   });
 
   app.get("/api/collaboration/:scope/:pageId/ops", (req, res) => {

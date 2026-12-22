@@ -339,8 +339,8 @@ export class CollaborationStore {
     for (let i = 0; i < pageIds.length; i += 400) {
       const chunk = pageIds.slice(i, i + 400);
       const marks = chunk.map(() => "?").join(",");
-      this.store.db.prepare(`DELETE FROM collaboration_ops WHERE scope=? AND page_id IN (${marks})`).run(scope, ...chunk);
-      this.store.db.prepare(`DELETE FROM collaboration_pages WHERE scope=? AND page_id IN (${marks})`).run(scope, ...chunk);
+      this.store.stmt(`DELETE FROM collaboration_ops WHERE scope=? AND page_id IN (${marks})`).run(scope, ...chunk);
+      this.store.stmt(`DELETE FROM collaboration_pages WHERE scope=? AND page_id IN (${marks})`).run(scope, ...chunk);
       for (const pageId of chunk) {
         this.events.set(documentKey({ scope, pageId }), { scope, pageId, type: "removed" });
       }
@@ -370,16 +370,16 @@ export class CollaborationStore {
   /** Bulk-migrate collaboration metadata across scopes inside a transaction (UC-59/UC-60). */
   migrateScope(fromScope: string, toScope: string, pageIds: readonly string[], _rootId: string): void {
     if (fromScope === toScope || !pageIds.length) return;
+    const insertPage = this.store.stmt(
+      `INSERT INTO collaboration_pages(scope, page_id, epoch, seq, pruned_before) VALUES(?,?,?,0,0)
+       ON CONFLICT(scope, page_id) DO UPDATE SET epoch=excluded.epoch, seq=0, pruned_before=0`,
+    );
     for (let i = 0; i < pageIds.length; i += 400) {
       const chunk = pageIds.slice(i, i + 400);
       const marks = chunk.map(() => "?").join(",");
-      this.store.db.prepare(`DELETE FROM collaboration_ops WHERE scope=? AND page_id IN (${marks})`).run(fromScope, ...chunk);
-      this.store.db.prepare(`DELETE FROM collaboration_ops WHERE scope=? AND page_id IN (${marks})`).run(toScope, ...chunk);
-      this.store.db.prepare(`DELETE FROM collaboration_pages WHERE scope=? AND page_id IN (${marks})`).run(fromScope, ...chunk);
-      const insertPage = this.store.db.prepare(
-        `INSERT INTO collaboration_pages(scope, page_id, epoch, seq, pruned_before) VALUES(?,?,?,0,0)
-         ON CONFLICT(scope, page_id) DO UPDATE SET epoch=excluded.epoch, seq=0, pruned_before=0`,
-      );
+      this.store.stmt(`DELETE FROM collaboration_ops WHERE scope=? AND page_id IN (${marks})`).run(fromScope, ...chunk);
+      this.store.stmt(`DELETE FROM collaboration_ops WHERE scope=? AND page_id IN (${marks})`).run(toScope, ...chunk);
+      this.store.stmt(`DELETE FROM collaboration_pages WHERE scope=? AND page_id IN (${marks})`).run(fromScope, ...chunk);
       for (const pageId of chunk) {
         const nextEpoch = id();
         insertPage.run(toScope, pageId, nextEpoch);
@@ -542,9 +542,10 @@ export class CollaborationStore {
         const blockSpec = schema.definition.collections.blocks;
 
         // 1. Delete removed blocks
+        const deleteBlock = this.store.stmt("DELETE FROM records WHERE scope=? AND collection='blocks' AND id=?");
         for (const [recordId] of beforeBlocksById) {
           if (!afterBlocksById.has(recordId)) {
-            this.store.db.prepare("DELETE FROM records WHERE scope=? AND collection='blocks' AND id=?").run(scope, recordId);
+            deleteBlock.run(scope, recordId);
             const parsedId = parseBlockRecordId(recordId);
             if (parsedId) { targets.add(parsedId.blockId); labels.add("删除了段落"); }
           }
@@ -602,11 +603,11 @@ export class CollaborationStore {
         }
 
         const nextSeq = meta.seq + 1;
-        this.store.db.prepare(
+        this.store.stmt(
           `INSERT INTO collaboration_pages(scope, page_id, epoch, seq, pruned_before) VALUES(?,?,?,?,?)
            ON CONFLICT(scope, page_id) DO UPDATE SET epoch=excluded.epoch, seq=excluded.seq`,
         ).run(scope, sub.pageId, meta.epoch, nextSeq, meta.prunedBefore);
-        this.store.db.prepare(
+        this.store.stmt(
           "INSERT INTO collaboration_ops(scope, page_id, seq, epoch, request_id, actor_id, ops, created_at) VALUES(?,?,?,?,?,?,?,?)",
         ).run(scope, sub.pageId, nextSeq, meta.epoch, this.requestId ?? null, actor.user.id, JSON.stringify(appliedOps), nowIso);
 
