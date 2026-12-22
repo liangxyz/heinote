@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "records": [
+    {
+      "hash": "81ac5b0",
+      "fullHash": "81ac5b076b36b2e8dcd0e1abc0f9d7d28a92da12",
+      "tag": "",
+      "ts": 1797945883,
+      "msg": "Merge branch 'liu-zhengdong:main' into main",
+      "env": "linux/x64 · CI",
+      "server": {
+        "SQLiteListPages300": {
+          "ns": 1083182,
+          "bytes": 34020,
+          "samples": 3
+        },
+        "SQLiteLoadPageBlocks200": {
+          "ns": 331325,
+          "bytes": 9172,
+          "samples": 3
+        },
+        "FTS5Search300Pages": {
+          "ns": 1521752,
+          "bytes": 26490,
+          "samples": 3
+        },
+        "CollabSnapshot200Blocks": {
+          "ns": 102628,
+          "bytes": 3870,
+          "samples": 3
+        },
+        "OTTransformBatch100": {
+          "ns": 612570,
+          "bytes": 29328,
+          "samples": 3
+        },
+        "HTTPListPages300": {
+          "ns": 2649684,
+          "bytes": 107834,
+          "samples": 3
+        }
+      },
+      "web": {}
+    }
+  ]
+}
