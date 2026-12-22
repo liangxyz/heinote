@@ -156,20 +156,21 @@ function CalcCell({
 }) {
   const kinds = calcKinds(column, property);
   const kind = view.calcs?.[column] ?? "";
+  if (!kinds.length || (readOnly && !kind)) return null;
   const options = [
-    { value: "", label: "None" },
+    ...(kind ? [{ value: "", label: "不统计" }] : []),
     ...kinds.map((item) => ({ value: item, label: CALC_LABELS[item] ?? item })),
     // A stored name this type no longer offers stays named, not silent.
     ...(kind && !kinds.includes(kind) ? [{ value: kind, label: CALC_LABELS[kind] ?? kind }] : []),
   ];
-  if (!kinds.length) return <span className="db__calc db__calc--none">—</span>;
   const answer = kind ? calcValue(rows, column, property, kind, allProperties) : null;
   return (
-    <span className="db__calc">
+    <span className={`db__calc ${kind ? "" : "is-unset"}`}>
       <Select
         size="compact"
         variant="ghost"
         className="db__calc-fn"
+        placeholder="计算"
         aria-label={`Calculation for ${property ? propertyName(property) : "the name column"}`}
         disabled={readOnly || !kinds.length}
         value={kind}
@@ -646,8 +647,8 @@ export function TableLayout({
           </tr>
         </thead>
         {body}
-        {view.calcs && Object.keys(view.calcs).length ? (
-          <tfoot>
+        {(view.calcs && Object.keys(view.calcs).length) || (!readOnly && !minimal) ? (
+          <tfoot className={view.calcs && Object.keys(view.calcs).length ? undefined : "is-idle"}>
             <tr>
               {/* The footer counts what the rows show — filter and search
                   applied — under the column it belongs to. */}

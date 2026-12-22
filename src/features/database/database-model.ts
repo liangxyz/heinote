@@ -1723,10 +1723,10 @@ export function withCalc(view: DatabaseView, column: string, kind: string | null
 
 /** The calculation names as the footer menu lists them. */
 export const CALC_LABELS: Record<string, string> = {
-  count: "Count", count_unique: "Unique", count_empty: "Empty", count_not_empty: "Not empty",
-  sum: "Sum", avg: "Average", min: "Min", max: "Max",
-  checked: "Checked", unchecked: "Unchecked", percent_checked: "% checked",
-  earliest: "Earliest", latest: "Latest",
+  count: "计数", count_unique: "唯一值", count_empty: "空值", count_not_empty: "非空",
+  sum: "求和", avg: "平均", min: "最小", max: "最大",
+  checked: "已勾选", unchecked: "未勾选", percent_checked: "勾选率",
+  earliest: "最早", latest: "最晚",
 };
 
 /** The calculations a column offers. The row-name column counts only, and

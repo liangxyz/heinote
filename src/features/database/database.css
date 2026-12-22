@@ -2353,10 +2353,31 @@ button.db__th:hover,
   z-index: 1;
 }
 
+.db__table tfoot.is-idle td {
+  box-shadow: 0 -1px 0 var(--hairline);
+}
+
 .db__calc {
   display: inline-flex;
   align-items: baseline;
   gap: 6px;
+}
+
+.db__calc.is-unset {
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.db__table tfoot td:hover .db__calc.is-unset,
+.db__table tfoot td:focus-within .db__calc.is-unset,
+.db__calc.is-unset:has([aria-expanded="true"]) {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .db__calc.is-unset {
+    opacity: 0.55;
+  }
 }
 
 .db__calc-fn {

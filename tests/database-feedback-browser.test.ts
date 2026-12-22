@@ -155,4 +155,13 @@ test("inline select/multi_select Enter-to-create, sub-items tree, and formula ed
   await expect(firstRow.locator(".db__sub-count")).toHaveText("1");
   await firstRow.getByRole("button", { name: "展开子项", exact: true }).click();
   await expect(table.locator('tbody tr[data-sub-depth="1"]')).toHaveCount(1);
+
+  // 6. Table footer calculation is always accessible on editable tables even when calcs starts empty.
+  const priceCalc = table.locator("tfoot").getByRole("combobox", { name: "Calculation for 单价", exact: true });
+  await priceCalc.click();
+  await page.getByRole("option", { name: "求和", exact: true }).click();
+  await expect(table.locator("tfoot")).toContainText("25");
+  await priceCalc.click();
+  await page.getByRole("option", { name: "不统计", exact: true }).click();
+  await expect(table.locator("tfoot")).toHaveClass(/is-idle/);
 });
