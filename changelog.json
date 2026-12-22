@@ -1,5 +1,12 @@
 [
   {
+    "version": "0.1.139",
+    "date": "2026-12-22",
+    "items": [
+      { "category": "feature", "text": "新增本地文件夹与多类型文本/代码导入（#24）：完整保留多级目录层级并映射为父子页面树，自动识别 UTF-8 / UTF-8 BOM / UTF-16 / GBK（GB18030）编码并拦截二进制文件；`.txt` 与可读无扩展名文件原样保留换行与空行不误解析 Markdown，常见源码与配置文件（`.sql`/`.php`/`.json`/`.xml`/`.yaml`/`.csv`/`.ini`/`.log` 等）按对应语言代码块导入，`.html`/`.htm` 提取可读结构化正文并在无正文时无损回退为 HTML 代码块；自动过滤 `.DS_Store`/`__MACOSX`/`.git`/`node_modules` 等噪声并汇总跳过的图片/二进制文件；侧边栏拖放、「设置 → 数据 → 导入本地文件 / 文件夹」向导、`/api/v1/imports`（`source: \"folder\"`）与 `heinote import folder` 全链路同步支持。" }
+    ]
+  },
+  {
     "version": "0.1.138",
     "date": "2026-12-22",
     "items": [
