@@ -78,71 +78,73 @@ export function GovernancePanel() {
 
   return (
     <div className="ac-overview">
-      {/* 1. Site access & registration */}
-      <section className="ac-panel">
-        <div className="ac-panel__hd">
-          <h3><ShieldAlert size={15} /> 站点访问控制</h3>
-          <span className={`ac-pill ${settings.registrationOpen ? "ac-pill--ok" : "ac-pill--neutral"}`}>
-            {settings.registrationOpen ? "公开注册已开启" : "仅管理员建号"}
-          </span>
-        </div>
-        <dl className="ac-fields ac-fields--compact">
-          <div className="ac-field">
-            <dt>允许公开注册</dt>
-            <dd>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={settings.registrationOpen}
-                aria-label="允许公开注册"
-                className={`ac-switch ${settings.registrationOpen ? "is-on" : ""}`}
-                disabled={busy}
-                onClick={toggleRegistration}
-              >
-                <span className="ac-switch__thumb" />
-              </button>
-              <span className="ac-switch__label">{settings.registrationOpen ? "已开启" : "已关闭"}</span>
-              <span className="ac-muted">关闭后外部访客无法自助注册，管理员仍可在「用户」页手动创建账号。</span>
-            </dd>
+      <div className="ac-grid-2 ac-grid-2--wide">
+        {/* 1. Site access & registration */}
+        <section className="ac-panel">
+          <div className="ac-panel__hd">
+            <h3><ShieldAlert size={15} /> 站点访问控制</h3>
+            <span className={`ac-pill ${settings.registrationOpen ? "ac-pill--ok" : "ac-pill--neutral"}`}>
+              {settings.registrationOpen ? "公开注册已开启" : "仅管理员建号"}
+            </span>
           </div>
-          <div className="ac-field">
-            <dt>允许本机与内网 Webhook</dt>
-            <dd>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={settings.webhookAllowPrivateNet}
-                aria-label="允许本机与内网 Webhook"
-                className={`ac-switch ${settings.webhookAllowPrivateNet ? "is-on" : ""}`}
-                disabled={busy}
-                onClick={toggleWebhookPrivateNet}
-              >
-                <span className="ac-switch__thumb" />
-              </button>
-              <span className="ac-switch__label">{settings.webhookAllowPrivateNet ? "已允许" : "已拦截"}</span>
-              <span className="ac-muted">适用于本机或局域网部署时接收 HTTP/HTTPS 回调（如 localhost / 127.0.0.1 / 内网地址）；云元数据与保留地址仍强制拦截。</span>
-            </dd>
-          </div>
-        </dl>
-      </section>
+          <dl className="ac-fields ac-fields--compact">
+            <div className="ac-field">
+              <dt>允许公开注册</dt>
+              <dd>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.registrationOpen}
+                  aria-label="允许公开注册"
+                  className={`ac-switch ${settings.registrationOpen ? "is-on" : ""}`}
+                  disabled={busy}
+                  onClick={toggleRegistration}
+                >
+                  <span className="ac-switch__thumb" />
+                </button>
+                <span className="ac-switch__label">{settings.registrationOpen ? "已开启" : "已关闭"}</span>
+                <span className="ac-muted">关闭后外部访客无法自助注册，管理员仍可在「用户」页手动创建账号。</span>
+              </dd>
+            </div>
+            <div className="ac-field">
+              <dt>允许本机与内网 Webhook</dt>
+              <dd>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={settings.webhookAllowPrivateNet}
+                  aria-label="允许本机与内网 Webhook"
+                  className={`ac-switch ${settings.webhookAllowPrivateNet ? "is-on" : ""}`}
+                  disabled={busy}
+                  onClick={toggleWebhookPrivateNet}
+                >
+                  <span className="ac-switch__thumb" />
+                </button>
+                <span className="ac-switch__label">{settings.webhookAllowPrivateNet ? "已允许" : "已拦截"}</span>
+                <span className="ac-muted">适用于本机或局域网部署时接收 HTTP/HTTPS 回调（如 localhost / 127.0.0.1 / 内网地址）；云元数据与保留地址仍强制拦截。</span>
+              </dd>
+            </div>
+          </dl>
+        </section>
 
-      {/* 2. Runtime status */}
-      <section className="ac-panel">
-        <div className="ac-panel__hd">
-          <h3><Activity size={15} /> 实时运行状态</h3>
-          <button type="button" className="btn btn--outline ac-btn-xs" disabled={busy} onClick={() => void load(actionFilter)}>
-            <RefreshCw size={13} /> 刷新
-          </button>
-        </div>
-        <div className="ac-kpi-row">
-          <div className="ac-kpi"><span className="ac-kpi__label">实时在线用户</span><strong className="ac-num">{runtime.onlineUsers}</strong></div>
-          <div className="ac-kpi"><span className="ac-kpi__label">协作连接数</span><strong className="ac-num">{runtime.wsConnections}</strong></div>
-          <div className="ac-kpi"><span className="ac-kpi__label">待清理队列</span><strong className="ac-num">{runtime.purgeQueueCount}</strong></div>
-          <div className="ac-kpi"><span className="ac-kpi__label">单附件上限</span><strong className="ac-num">{Math.round(runtime.maxAttachmentBytes / (1024 * 1024))} MB</strong></div>
-          <div className="ac-kpi"><span className="ac-kpi__label">数据库版本</span><strong className="ac-num">v{runtime.schemaVersion}</strong></div>
-          <div className="ac-kpi"><span className="ac-kpi__label">服务启动于</span><strong className="ac-num ac-kpi__time">{formatDateTime(runtime.startedAt)}</strong></div>
-        </div>
-      </section>
+        {/* 2. Runtime status */}
+        <section className="ac-panel">
+          <div className="ac-panel__hd">
+            <h3><Activity size={15} /> 实时运行状态</h3>
+            <button type="button" className="btn btn--outline ac-btn-xs" disabled={busy} onClick={() => void load(actionFilter)}>
+              <RefreshCw size={13} /> 刷新
+            </button>
+          </div>
+          <div className="ac-kpi-row ac-gov-kpis">
+            <div className="ac-kpi"><span className="ac-kpi__label">实时在线用户</span><strong className="ac-num">{runtime.onlineUsers}</strong></div>
+            <div className="ac-kpi"><span className="ac-kpi__label">协作连接数</span><strong className="ac-num">{runtime.wsConnections}</strong></div>
+            <div className="ac-kpi"><span className="ac-kpi__label">待清理队列</span><strong className="ac-num">{runtime.purgeQueueCount}</strong></div>
+            <div className="ac-kpi"><span className="ac-kpi__label">单附件上限</span><strong className="ac-num">{Math.round(runtime.maxAttachmentBytes / (1024 * 1024))} MB</strong></div>
+            <div className="ac-kpi"><span className="ac-kpi__label">数据库版本</span><strong className="ac-num">v{runtime.schemaVersion}</strong></div>
+            <div className="ac-kpi"><span className="ac-kpi__label">服务启动于</span><strong className="ac-num ac-kpi__time">{formatDateTime(runtime.startedAt)}</strong></div>
+          </div>
+        </section>
+      </div>
 
       {/* 3. Admin audit log */}
       <section className="ac-panel">

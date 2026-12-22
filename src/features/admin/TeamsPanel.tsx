@@ -320,7 +320,7 @@ export function TeamsPanel({ selected, onSelect, onBack, onOpenUser, onConfirm }
 
             {detail ? (
               <div className="ac-detail-sections">
-                <section className="ac-subpanel">
+                <section className="ac-subpanel ac-subpanel--full">
                   <h4>成员清单（{detail.members.length}）</h4>
                   <ul className="ac-simple-list">
                     {detail.members.map((m) => (

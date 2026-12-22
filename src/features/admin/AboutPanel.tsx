@@ -22,49 +22,53 @@ export function AboutPanel() {
   if (!data) return <div className="ac-empty"><p>载入中…</p></div>;
 
   return (
-    <div className="ac-quotas ac-about">
-      <div className="ac-about__head">
-        <span className="ac-about__logo"><Info size={22} /></span>
-        <div>
-          <h3>小黑笔记</h3>
-          <p className="ac-muted">自托管的团队笔记与知识库。</p>
-        </div>
-      </div>
-      <dl className="ac-fields">
-        <div className="ac-field">
-          <dt>版本</dt>
-          <dd style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-            <strong className="ac-about__value">{data.version ? `v${data.version}` : "未知"}</strong>
-            <button type="button" className="btn btn--outline" style={{ minHeight: 26, padding: "0 9px", fontSize: 12 }} onClick={() => setChangelogOpen(true)}>
-              更新日志
-            </button>
-          </dd>
-        </div>
-        <div className="ac-field">
-          <dt>代码仓库</dt>
-          <dd>
-            {data.repository ? <a className="ac-about__link" href={data.repository} target="_blank" rel="noreferrer"><Code2 size={15} /> {data.repository.replace(/^https?:\/\//, "")} <ExternalLink size={13} /></a> : <span className="ac-muted">未在 package.json 中声明。</span>}
-          </dd>
-        </div>
-        {data.contact ? (
-          <div className="ac-field">
-            <dt>联系邮箱</dt>
-            <dd>
-              <a className="ac-about__link" href={`mailto:${data.contact}`}><Mail size={15} /> {data.contact}</a>
-            </dd>
+    <div className="ac-overview ac-about">
+      <div className="ac-grid-2 ac-grid-2--wide">
+        <section className="ac-panel">
+          <div className="ac-about__head">
+            <span className="ac-about__logo"><Info size={22} /></span>
+            <div>
+              <h3>小黑笔记</h3>
+              <p className="ac-muted">自托管的团队笔记与知识库。</p>
+            </div>
           </div>
-        ) : null}
-        <div className="ac-field">
-          <dt>运行环境</dt>
-          <dd><span className="ac-muted">Node.js {data.node} · 站点时区 {data.timezone}</span></dd>
-        </div>
-        <div className="ac-field">
-          <dt>服务启动于</dt>
-          <dd><span className="ac-muted">{formatDateTime(data.startedAt)}</span></dd>
-        </div>
-        <DesktopStorageRow variant="field" onChanged={() => void load()} />
+          <dl className="ac-fields ac-fields--compact">
+            <div className="ac-field">
+              <dt>版本</dt>
+              <dd style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                <strong className="ac-about__value">{data.version ? `v${data.version}` : "未知"}</strong>
+                <button type="button" className="btn btn--outline" style={{ minHeight: 26, padding: "0 9px", fontSize: 12 }} onClick={() => setChangelogOpen(true)}>
+                  更新日志
+                </button>
+              </dd>
+            </div>
+            <div className="ac-field">
+              <dt>代码仓库</dt>
+              <dd>
+                {data.repository ? <a className="ac-about__link" href={data.repository} target="_blank" rel="noreferrer"><Code2 size={15} /> {data.repository.replace(/^https?:\/\//, "")} <ExternalLink size={13} /></a> : <span className="ac-muted">未在 package.json 中声明。</span>}
+              </dd>
+            </div>
+            {data.contact ? (
+              <div className="ac-field">
+                <dt>联系邮箱</dt>
+                <dd>
+                  <a className="ac-about__link" href={`mailto:${data.contact}`}><Mail size={15} /> {data.contact}</a>
+                </dd>
+              </div>
+            ) : null}
+            <div className="ac-field">
+              <dt>运行环境</dt>
+              <dd><span className="ac-muted">Node.js {data.node} · 站点时区 {data.timezone}</span></dd>
+            </div>
+            <div className="ac-field">
+              <dt>服务启动于</dt>
+              <dd><span className="ac-muted">{formatDateTime(data.startedAt)}</span></dd>
+            </div>
+            <DesktopStorageRow variant="field" onChanged={() => void load()} />
+          </dl>
+        </section>
         <UpdateCard data={data} />
-      </dl>
+      </div>
       <p className="ac-muted ac-about__foot">包标识 {data.name} · 反馈问题请前往仓库提交 Issue{data.contact ? "，或通过上方邮箱联系。" : "。"}</p>
       <ChangelogModal
         open={changelogOpen}
@@ -133,9 +137,12 @@ function UpdateCard({ data }: { data: About }) {
   const releaseUrl = check?.tag ? `${data.repository}/releases/tag/${check.tag}` : null;
 
   return (
-    <div className="ac-field ac-update">
-      <dt>版本更新</dt>
-      <dd className="ac-update__body">
+    <section className="ac-panel ac-update">
+      <div className="ac-panel__hd">
+        <h3>版本更新</h3>
+        <span className="ac-muted ac-num">当前 {data.version ? `v${data.version}` : "未知"}</span>
+      </div>
+      <div className="ac-update__body">
         {running ? (
           <>
             <p className="ac-update__line"><span className="spinner" aria-hidden="true" />正在更新到 {status?.version} · {status?.step ? STEP_LABEL[status.step] : "准备中"}，服务会短暂不可用。</p>
@@ -153,6 +160,9 @@ function UpdateCard({ data }: { data: About }) {
           ) : <p className="ac-update__line ac-update__line--ok"><CheckCircle2 size={15} aria-hidden="true" />已是最新版本（{check.tag}）</p>
         ) : null}
         {!running && error ? <p className="ac-update__line ac-update__line--error"><AlertTriangle size={15} aria-hidden="true" />{error}</p> : null}
+        {!running && !check && !error && (!status || status.status === "idle") ? (
+          <p className="ac-muted" style={{ margin: 0 }}>检查并应用来自官方仓库的最新正式发布包，支持一键自动升级。</p>
+        ) : null}
         {!running ? (
           <div className="ac-update__actions">
             {check?.newer ? (
@@ -165,7 +175,7 @@ function UpdateCard({ data }: { data: About }) {
             </button>
           </div>
         ) : null}
-      </dd>
-    </div>
+      </div>
+    </section>
   );
 }

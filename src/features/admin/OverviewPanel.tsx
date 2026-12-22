@@ -117,55 +117,57 @@ export function OverviewPanel({ onOpen, onNavigate, onLoaded }: {
         </section>
       ) : null}
 
-      <section className="ac-panel">
-        <div className="ac-panel__hd">
-          <h3>存储占用分布</h3>
-          <span className="ac-muted ac-num">
-            已用 {formatBytes(usedDisk)}{data.disk.freeBytes != null ? ` · 卷剩余可用 ${formatBytes(data.disk.freeBytes)}` : ""}
-          </span>
-        </div>
-        <div className="ac-disk-bar" aria-hidden="true">
-          <span className="ac-disk-bar__seg ac-disk-bar__db" style={{ width: `${Math.min(100, dbPct)}%` }} />
-          <span className="ac-disk-bar__seg ac-disk-bar__att" style={{ width: `${Math.min(100 - dbPct, attPct)}%` }} />
-        </div>
-        <div className="ac-disk-legend">
-          <span><i className="ac-legend-dot ac-legend-dot--db" />数据库 <strong className="ac-num">{formatBytes(data.disk.databaseBytes)}</strong></span>
-          <span><i className="ac-legend-dot ac-legend-dot--att" />附件目录 <strong className="ac-num">{formatBytes(data.disk.attachmentsBytes)}</strong></span>
-          {data.disk.freeBytes != null ? <span><i className="ac-legend-dot ac-legend-dot--free" />剩余可用 <strong className="ac-num">{formatBytes(data.disk.freeBytes)}</strong></span> : null}
-        </div>
-        <DesktopStorageRow variant="panel" onChanged={() => void load()} />
-      </section>
-
-      <section className="ac-panel ac-queue">
-        <div className="ac-panel__hd">
-          <h3>需要处理</h3>
-          {data.over.length ? <span className="ac-pill ac-pill--danger">{data.over.length} 项待处理</span> : null}
-        </div>
-        {data.over.length ? (
-          <ul className="ac-queue__list">
-            {data.over.map((row) => (
-              <li key={`${row.kind}:${row.id}`}>
-                <button type="button" className="ac-queue__row" onClick={() => onOpen(row.kind, row.id)}>
-                  <span className="ac-queue__name">{row.label}</span>
-                  <Meter used={row.used} limit={row.limit} />
-                  <OverBadge bytes={row.over} />
-                </button>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <div className="ac-health">
-            <div className="ac-health__left">
-              <span className="ac-health__icon" aria-hidden="true"><CheckCircle2 size={17} /></span>
-              <div>
-                <p className="ac-health__title">所有对象都在限额内。</p>
-                <p className="ac-muted">暂无超额告警；可在「限额设置」调整全局默认上限。</p>
-              </div>
-            </div>
-            <button type="button" className="btn btn--outline" onClick={() => onNavigate("quotas")}>查看默认限额</button>
+      <div className="ac-grid-2 ac-grid-2--wide">
+        <section className="ac-panel">
+          <div className="ac-panel__hd">
+            <h3>存储占用分布</h3>
+            <span className="ac-muted ac-num">
+              已用 {formatBytes(usedDisk)}{data.disk.freeBytes != null ? ` · 卷剩余可用 ${formatBytes(data.disk.freeBytes)}` : ""}
+            </span>
           </div>
-        )}
-      </section>
+          <div className="ac-disk-bar" aria-hidden="true">
+            <span className="ac-disk-bar__seg ac-disk-bar__db" style={{ width: `${Math.min(100, dbPct)}%` }} />
+            <span className="ac-disk-bar__seg ac-disk-bar__att" style={{ width: `${Math.min(100 - dbPct, attPct)}%` }} />
+          </div>
+          <div className="ac-disk-legend">
+            <span><i className="ac-legend-dot ac-legend-dot--db" />数据库 <strong className="ac-num">{formatBytes(data.disk.databaseBytes)}</strong></span>
+            <span><i className="ac-legend-dot ac-legend-dot--att" />附件目录 <strong className="ac-num">{formatBytes(data.disk.attachmentsBytes)}</strong></span>
+            {data.disk.freeBytes != null ? <span><i className="ac-legend-dot ac-legend-dot--free" />剩余可用 <strong className="ac-num">{formatBytes(data.disk.freeBytes)}</strong></span> : null}
+          </div>
+          <DesktopStorageRow variant="panel" onChanged={() => void load()} />
+        </section>
+
+        <section className="ac-panel ac-queue">
+          <div className="ac-panel__hd">
+            <h3>需要处理</h3>
+            {data.over.length ? <span className="ac-pill ac-pill--danger">{data.over.length} 项待处理</span> : null}
+          </div>
+          {data.over.length ? (
+            <ul className="ac-queue__list">
+              {data.over.map((row) => (
+                <li key={`${row.kind}:${row.id}`}>
+                  <button type="button" className="ac-queue__row" onClick={() => onOpen(row.kind, row.id)}>
+                    <span className="ac-queue__name">{row.label}</span>
+                    <Meter used={row.used} limit={row.limit} />
+                    <OverBadge bytes={row.over} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div className="ac-health">
+              <div className="ac-health__left">
+                <span className="ac-health__icon" aria-hidden="true"><CheckCircle2 size={17} /></span>
+                <div>
+                  <p className="ac-health__title">所有对象都在限额内。</p>
+                  <p className="ac-muted">暂无超额告警；可在「限额设置」调整全局默认上限。</p>
+                </div>
+              </div>
+              <button type="button" className="btn btn--outline" onClick={() => onNavigate("quotas")}>查看默认限额</button>
+            </div>
+          )}
+        </section>
+      </div>
     </div>
   );
 }

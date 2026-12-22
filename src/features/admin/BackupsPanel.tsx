@@ -173,111 +173,113 @@ export function BackupsPanel() {
         </section>
       ) : null}
 
-      <section className="ac-panel">
-        <div className="ac-panel__hd">
-          <h3>WebDAV 存储目标</h3>
-          <span className={`ac-pill ${webdavSet ? "ac-pill--ok" : "ac-pill--neutral"}`}>
-            {webdavSet ? <><CheckCircle2 size={12} /> 已配置</> : "未配置"}
-          </span>
-        </div>
-        <dl className="ac-fields ac-fields--compact">
-          <div className="ac-field">
-            <dt>WebDAV 地址</dt>
-            <dd>
-              <input className="ac-input" type="url" placeholder="https://dav.example.com/dav/目录" aria-label="WebDAV 地址" value={form.url} disabled={busy} onChange={(event) => { setForm({ ...form, url: event.target.value }); setTesting(null); }} />
-            </dd>
+      <div className="ac-grid-2 ac-grid-2--wide">
+        <section className="ac-panel">
+          <div className="ac-panel__hd">
+            <h3>WebDAV 存储目标</h3>
+            <span className={`ac-pill ${webdavSet ? "ac-pill--ok" : "ac-pill--neutral"}`}>
+              {webdavSet ? <><CheckCircle2 size={12} /> 已配置</> : "未配置"}
+            </span>
           </div>
-          <div className="ac-field">
-            <dt>账号</dt>
-            <dd>
-              <input className="ac-input" type="text" placeholder="云盘账号或邮箱" aria-label="WebDAV 账号" autoComplete="off" value={form.user} disabled={busy} onChange={(event) => { setForm({ ...form, user: event.target.value }); setTesting(null); }} />
-            </dd>
-          </div>
-          <div className="ac-field">
-            <dt>密码</dt>
-            <dd>
-              <input className="ac-input" type="password" placeholder={config.webdav.passwordSet ? "已设置（留空保持不变）" : "应用专用密码"} aria-label="WebDAV 密码" value={form.password} disabled={busy} onChange={(event) => { setForm({ ...form, password: event.target.value }); setTesting(null); }} />
-            </dd>
-          </div>
-        </dl>
-        <div className="ac-panel__foot">
-          <div className="ac-panel__status">
-            {testing ? (
-              testing.ok ? (
-                <span className="ac-status-ok"><CheckCircle2 size={14} /> 连接成功。{testing.warning ? <span className="ac-warn-inline">（{testing.warning}）</span> : null}</span>
+          <dl className="ac-fields ac-fields--compact">
+            <div className="ac-field">
+              <dt>WebDAV 地址</dt>
+              <dd>
+                <input className="ac-input" type="url" placeholder="https://dav.example.com/dav/目录" aria-label="WebDAV 地址" value={form.url} disabled={busy} onChange={(event) => { setForm({ ...form, url: event.target.value }); setTesting(null); }} />
+              </dd>
+            </div>
+            <div className="ac-field">
+              <dt>账号</dt>
+              <dd>
+                <input className="ac-input" type="text" placeholder="云盘账号或邮箱" aria-label="WebDAV 账号" autoComplete="off" value={form.user} disabled={busy} onChange={(event) => { setForm({ ...form, user: event.target.value }); setTesting(null); }} />
+              </dd>
+            </div>
+            <div className="ac-field">
+              <dt>密码</dt>
+              <dd>
+                <input className="ac-input" type="password" placeholder={config.webdav.passwordSet ? "已设置（留空保持不变）" : "应用专用密码"} aria-label="WebDAV 密码" value={form.password} disabled={busy} onChange={(event) => { setForm({ ...form, password: event.target.value }); setTesting(null); }} />
+              </dd>
+            </div>
+          </dl>
+          <div className="ac-panel__foot">
+            <div className="ac-panel__status">
+              {testing ? (
+                testing.ok ? (
+                  <span className="ac-status-ok"><CheckCircle2 size={14} /> 连接成功。{testing.warning ? <span className="ac-warn-inline">（{testing.warning}）</span> : null}</span>
+                ) : (
+                  <span className="ac-error"><AlertTriangle size={14} /> 测试失败：{testing.error}</span>
+                )
               ) : (
-                <span className="ac-error"><AlertTriangle size={14} /> 测试失败：{testing.error}</span>
-              )
-            ) : (
-              <span className="ac-muted">推荐使用云盘的应用专用密码，凭据仅保存在本地服务配置中。</span>
-            )}
+                <span className="ac-muted">推荐使用云盘的应用专用密码，凭据仅保存在本地服务配置中。</span>
+              )}
+            </div>
+            <div className="ac-panel__actions">
+              <button type="button" className="btn btn--outline" disabled={busy} onClick={test}>测试连接</button>
+              <button type="button" className="btn btn--primary" disabled={busy} onClick={saveWebdav}>保存</button>
+            </div>
           </div>
-          <div className="ac-panel__actions">
-            <button type="button" className="btn btn--outline" disabled={busy} onClick={test}>测试连接</button>
-            <button type="button" className="btn btn--primary" disabled={busy} onClick={saveWebdav}>保存</button>
-          </div>
-        </div>
-      </section>
+        </section>
 
-      <section className="ac-panel">
-        <div className="ac-panel__hd">
-          <h3>备份计划与执行</h3>
-          <button type="button" className="btn btn--outline" disabled={busy || state.running || !webdavSet} onClick={runNow}>
-            <CloudUpload size={14} />
-            {state.running ? "进行中…" : state.pending ? "立即备份（续传）" : "立即备份"}
-          </button>
-        </div>
-        <dl className="ac-fields ac-fields--compact">
-          <div className="ac-field">
-            <dt>自动备份</dt>
-            <dd>
-              <button type="button" role="switch" aria-checked={config.enabled} aria-label="自动备份" className={`ac-switch ${config.enabled ? "is-on" : ""}`} disabled={busy || !webdavSet} onClick={() => void saveSettings({ enabled: !config.enabled })}>
-                <span className="ac-switch__thumb" />
-              </button>
-              <span className="ac-switch__label">{config.enabled ? "已开启" : "已关闭"}</span>
-              <span className="ac-muted">{!webdavSet ? "先配置 WebDAV 目标后可开启" : "到达计划时刻自动执行；失败当日不重试"}</span>
-            </dd>
+        <section className="ac-panel">
+          <div className="ac-panel__hd">
+            <h3>备份计划与执行</h3>
+            <button type="button" className="btn btn--outline" disabled={busy || state.running || !webdavSet} onClick={runNow}>
+              <CloudUpload size={14} />
+              {state.running ? "进行中…" : state.pending ? "立即备份（续传）" : "立即备份"}
+            </button>
           </div>
-          <div className="ac-field">
-            <dt>备份计划</dt>
-            <dd>
-              <span className="ac-plan-chips">
-                <span className="ac-pill ac-pill--neutral ac-num">每天 {scheduleText}</span>
-                <span className="ac-pill ac-pill--neutral ac-num">保留 {config.retention} 份</span>
-                <span className="ac-pill ac-pill--neutral ac-num">分片 {chunkMiB} MiB</span>
-              </span>
-              <button type="button" className="btn btn--outline" disabled={busy || Boolean(planEdit)} onClick={() => setPlanEdit({ hour: String(config.schedule.hour), minute: String(config.schedule.minute), retention: String(config.retention), chunk: String(chunkMiB) })}>调整</button>
-              {planEdit ? (
-                <div className="ac-plan-edit">
-                  <div className="ac-plan-edit__grid">
-                    <label className="ac-plan-field">
-                      <span>执行时刻（服务时区）</span>
-                      <span className="ac-plan-time">
-                        <input className="ac-input ac-input--s" type="number" min={0} max={23} value={planEdit.hour} aria-label="执行小时" onChange={(e) => setPlanEdit({ ...planEdit, hour: e.target.value })} />
-                        <span>:</span>
-                        <input className="ac-input ac-input--s" type="number" min={0} max={59} value={planEdit.minute} aria-label="执行分钟" onChange={(e) => setPlanEdit({ ...planEdit, minute: e.target.value })} />
-                      </span>
-                    </label>
-                    <label className="ac-plan-field">
-                      <span>保留份数（1–100）</span>
-                      <input className="ac-input ac-input--s" type="number" min={1} max={100} value={planEdit.retention} aria-label="保留份数" onChange={(e) => setPlanEdit({ ...planEdit, retention: e.target.value })} />
-                    </label>
-                    <label className="ac-plan-field">
-                      <span>分片大小（MiB）</span>
-                      <input className="ac-input ac-input--s" type="number" min={4} max={512} value={planEdit.chunk} aria-label="分片 MiB" onChange={(e) => setPlanEdit({ ...planEdit, chunk: e.target.value })} />
-                    </label>
+          <dl className="ac-fields ac-fields--compact">
+            <div className="ac-field">
+              <dt>自动备份</dt>
+              <dd>
+                <button type="button" role="switch" aria-checked={config.enabled} aria-label="自动备份" className={`ac-switch ${config.enabled ? "is-on" : ""}`} disabled={busy || !webdavSet} onClick={() => void saveSettings({ enabled: !config.enabled })}>
+                  <span className="ac-switch__thumb" />
+                </button>
+                <span className="ac-switch__label">{config.enabled ? "已开启" : "已关闭"}</span>
+                <span className="ac-muted">{!webdavSet ? "先配置 WebDAV 目标后可开启" : "到达计划时刻自动执行；失败当日不重试"}</span>
+              </dd>
+            </div>
+            <div className="ac-field">
+              <dt>备份计划</dt>
+              <dd>
+                <span className="ac-plan-chips">
+                  <span className="ac-pill ac-pill--neutral ac-num">每天 {scheduleText}</span>
+                  <span className="ac-pill ac-pill--neutral ac-num">保留 {config.retention} 份</span>
+                  <span className="ac-pill ac-pill--neutral ac-num">分片 {chunkMiB} MiB</span>
+                </span>
+                <button type="button" className="btn btn--outline" disabled={busy || Boolean(planEdit)} onClick={() => setPlanEdit({ hour: String(config.schedule.hour), minute: String(config.schedule.minute), retention: String(config.retention), chunk: String(chunkMiB) })}>调整</button>
+                {planEdit ? (
+                  <div className="ac-plan-edit">
+                    <div className="ac-plan-edit__grid">
+                      <label className="ac-plan-field">
+                        <span>执行时刻（服务时区）</span>
+                        <span className="ac-plan-time">
+                          <input className="ac-input ac-input--s" type="number" min={0} max={23} value={planEdit.hour} aria-label="执行小时" onChange={(e) => setPlanEdit({ ...planEdit, hour: e.target.value })} />
+                          <span>:</span>
+                          <input className="ac-input ac-input--s" type="number" min={0} max={59} value={planEdit.minute} aria-label="执行分钟" onChange={(e) => setPlanEdit({ ...planEdit, minute: e.target.value })} />
+                        </span>
+                      </label>
+                      <label className="ac-plan-field">
+                        <span>保留份数（1–100）</span>
+                        <input className="ac-input ac-input--s" type="number" min={1} max={100} value={planEdit.retention} aria-label="保留份数" onChange={(e) => setPlanEdit({ ...planEdit, retention: e.target.value })} />
+                      </label>
+                      <label className="ac-plan-field">
+                        <span>分片大小（MiB）</span>
+                        <input className="ac-input ac-input--s" type="number" min={4} max={512} value={planEdit.chunk} aria-label="分片 MiB" onChange={(e) => setPlanEdit({ ...planEdit, chunk: e.target.value })} />
+                      </label>
+                    </div>
+                    <div className="ac-edit__actions">
+                      <button type="button" className="btn" disabled={busy} onClick={() => setPlanEdit(null)}>取消</button>
+                      <button type="button" className="btn btn--primary" disabled={busy} onClick={savePlan}>保存计划</button>
+                    </div>
                   </div>
-                  <div className="ac-edit__actions">
-                    <button type="button" className="btn" disabled={busy} onClick={() => setPlanEdit(null)}>取消</button>
-                    <button type="button" className="btn btn--primary" disabled={busy} onClick={savePlan}>保存计划</button>
-                  </div>
-                </div>
-              ) : null}
-            </dd>
-          </div>
-        </dl>
-        <p className="ac-panel__note">归档含数据库与全部附件，以分片与清单上传到远端目录；已传分片在续传时会自动跳过。恢复方式：下载同组全部分片拼接解压并替换数据目录。</p>
-      </section>
+                ) : null}
+              </dd>
+            </div>
+          </dl>
+          <p className="ac-panel__note">归档含数据库与全部附件，以分片与清单上传到远端目录；已传分片在续传时会自动跳过。恢复方式：下载同组全部分片拼接解压并替换数据目录。</p>
+        </section>
+      </div>
     </div>
   );
 }
