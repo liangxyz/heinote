@@ -5,7 +5,7 @@
     "node": ">=24"
   },
   "name": "heinote",
-  "version": "0.1.145",
+  "version": "0.1.146",
   "author": {
     "name": "Liu Zhengdong",
     "email": "liuzhengdong666@gmail.com"

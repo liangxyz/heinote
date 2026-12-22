@@ -15,6 +15,16 @@ export interface ChangelogRelease {
 
 export const CHANGELOG_RELEASES: readonly ChangelogRelease[] = [
   {
+    "version": "0.1.146",
+    "date": "2026-12-22",
+    "items": [
+      {
+        "category": "fix",
+        "text": "修复升级前已导入的存量源码/文本页（如 `stevedb.sql`）在导出弹窗中未显示「原文件（对应后缀）」选项的问题（#29）：放宽存量源码页兼容识别条件，标题带明确源码/配置后缀且正文含代码块时，即使混入备注文本、分隔线、标题或不可见空白块仍正常识别并支持单页与目录 ZIP 原文件导出（同时兼容标题显式带 `.txt` 等纯文本后缀的存量页，避免误伤普通笔记与纯散文页）；导出弹窗在正文异步加载完成后自动同步默认选中「原文件」，不残留 Markdown 选中态。"
+      }
+    ]
+  },
+  {
     "version": "0.1.145",
     "date": "2026-12-22",
     "items": [
