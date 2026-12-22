@@ -154,7 +154,9 @@ export function attachFileRoutes(
           ? "obsidian"
           : req.params.source === "onenote"
             ? "onenote"
-            : null;
+            : req.params.source === "folder"
+              ? "folder"
+              : null;
       if (!source) fail(404, "不支持的导入来源。", "not_found");
       if (!Buffer.isBuffer(req.body) || !req.body.length) fail(400, "需要导入内容。");
       const job = startImport(store, who, source, req.body);

@@ -1,8 +1,9 @@
 import type { DragEvent, MouseEvent as ReactMouseEvent, MutableRefObject } from "react";
-import { pageName } from "../../core/block-tree";
-import { readBlobText } from "../../core/file-read";
+import { EMPTY_TREE, pageName } from "../../core/block-tree";
+import { captureDropPayload, entriesFromFileList, type CapturedDrop, type DroppedFileEntry } from "../../core/browser-drop";
+import { readBlobBytes } from "../../core/file-read";
+import { planFolderImport, prepareImportedFilePage } from "../../core/folder-import";
 import { createId } from "../../core/ids";
-import { isMarkdownFileName, prepareMarkdownPage } from "../../core/markdown-import";
 import {
   hasSharedDescendant,
   isShelved,
@@ -11,6 +12,7 @@ import {
   spaceOfPage,
 } from "../../core/page-tree";
 import type { BlockTree, NotePage, PageKind, SidebarSort, SidebarView, SpaceSummary } from "../../core/types";
+import { packEntriesToZipBlob, uploadImportArchive } from "../account/import-upload";
 import { selectRange, stepTreeSelection, toggleItemSelection } from "./selection";
 import { planSidebarBatchReorder, planSidebarReorder, type PageTree } from "./tree";
 import { PAGE_DRAG, PAGE_DRAG_MULTI, type TreeDropPosition, type TreeTarget } from "./TreeRow";
@@ -139,56 +141,168 @@ export function resolveDropPlacement(params: {
   };
 }
 
-export async function importMarkdownFilesAction(params: {
-  files: File[];
+const FAST_IMPORT_MAX_FILES = 25;
+const FAST_IMPORT_MAX_BYTES = 5 * 1024 * 1024;
+const collator = new Intl.Collator("zh-CN", { numeric: true, sensitivity: "base" });
+
+function comparePathSegments(a: string, b: string): number {
+  const segA = a.split("/");
+  const segB = b.split("/");
+  const len = Math.min(segA.length, segB.length);
+  for (let i = 0; i < len; i += 1) {
+    const diff = collator.compare(segA[i], segB[i]);
+    if (diff !== 0) return diff;
+  }
+  return segA.length - segB.length;
+}
+
+export async function importLocalEntriesAction(params: {
+  entries: DroppedFileEntry[];
   parentId: string | null;
+  activeSpaceId?: string;
+  inRemote?: boolean;
   writable: boolean;
   createPage(parentId: string | null, kind: PageKind, opts: { title: string; blockTree: BlockTree; block: boolean; select: boolean }): string | null;
   revealParent(parentId: string | null): void;
+  refreshImports?(): Promise<void>;
   afterNavigate(): void;
   toast(message: string, tone?: "info" | "success" | "error"): void;
 }): Promise<void> {
-  const { files, parentId, writable, createPage, revealParent, afterNavigate, toast } = params;
-  if (!writable || !files.length) return;
-  const mdFiles = files.filter((file) => isMarkdownFileName(file.name));
-  if (!mdFiles.length) {
-    toast("侧边栏仅支持拖入 .md 文件导入（其他文件可拖入正文作为附件）", "info");
+  const { entries, parentId, activeSpaceId, inRemote, writable, createPage, revealParent, refreshImports, afterNavigate, toast } = params;
+  if (!writable || !entries.length) return;
+
+  const plan = planFolderImport(entries.map((entry) => ({ path: entry.path, size: entry.file.size })));
+  const initialSkipped = plan.skippedBinaryCount + plan.skippedTooLarge.length;
+  if (!plan.entries.length) {
+    if (initialSkipped > 0) {
+      toast(`未找到可导入的文本或笔记文件（已跳过 ${initialSkipped} 个非文本或超大文件；图片与附件可拖入正文）`, "info");
+    } else {
+      toast("文件夹中没有可导入的笔记或文本文件", "info");
+    }
     return;
   }
+
+  const fileByPath = new Map(entries.map((entry) => [entry.path, entry.file]));
+  const totalBytes = plan.entries.reduce((sum, item) => sum + item.size, 0);
+
+  // Large batch / large folder → pack filtered files & hand off to server async import pipeline.
+  if (!inRemote && (plan.entries.length > FAST_IMPORT_MAX_FILES || totalBytes > FAST_IMPORT_MAX_BYTES)) {
+    const title = plan.hasSingleRoot ? plan.rootName : `本地导入（${plan.entries.length} 个文件）`;
+    toast(`正在打包「${title}」（${plan.entries.length} 个文件）并后台导入…`, "info");
+    try {
+      const toPack = plan.entries
+        .map((item) => ({ name: item.originalPath, file: fileByPath.get(item.originalPath)! }))
+        .filter((item) => Boolean(item.file));
+      const zipBlob = await packEntriesToZipBlob(toPack, { source: "folder" });
+      await uploadImportArchive({
+        source: "folder",
+        payload: zipBlob,
+        title,
+        ...(parentId ? { parentId } : {}),
+        ...(!parentId && activeSpaceId ? { spaceId: activeSpaceId } : {}),
+        ...(plan.hasSingleRoot ? { keepRootFolder: true } : {}),
+        onSessionCreated: () => { void refreshImports?.(); },
+      });
+      await refreshImports?.();
+      revealParent(parentId);
+      const skipHint = initialSkipped > 0 ? `（已跳过 ${initialSkipped} 个非文本文件）` : "";
+      toast(`「${title}」已开始后台导入${skipHint}`, "success");
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "上传文件夹导入失败", "error");
+    }
+    return;
+  }
+
+  // Small batch / small folder → instant client-side import preserving exact folder hierarchy.
+  const sorted = [...plan.entries].sort((a, b) => comparePathSegments(a.originalPath, b.originalPath));
+  const folderIds = new Map<string, string>();
+  const ensureFolder = (dir: string): string | null => {
+    if (!dir) return parentId;
+    const known = folderIds.get(dir);
+    if (known) return known;
+    const slash = dir.lastIndexOf("/");
+    const parentDir = slash > 0 ? dir.slice(0, slash) : "";
+    const holder = ensureFolder(parentDir);
+    const id = createPage(holder, "document", {
+      title: slash >= 0 ? dir.slice(slash + 1) : dir,
+      blockTree: EMPTY_TREE,
+      block: Boolean(holder),
+      select: false,
+    });
+    if (!id) return null;
+    folderIds.set(dir, id);
+    return id;
+  };
+
   const createdIds: string[] = [];
   let lastTitle = "";
+  let skipped = initialSkipped;
   try {
-    for (let i = 0; i < mdFiles.length; i += 1) {
-      const file = mdFiles[i];
-      const raw = await readBlobText(file, { label: file.name });
-      const { title, blockTree } = prepareMarkdownPage(file.name, raw, () => createId("block"));
-      const id = createPage(parentId, "document", {
-        title,
-        blockTree,
-        block: Boolean(parentId),
-        select: i === mdFiles.length - 1,
+    for (let i = 0; i < sorted.length; i += 1) {
+      const item = sorted[i];
+      const file = fileByPath.get(item.originalPath);
+      if (!file) continue;
+      const bytes = await readBlobBytes(file, { label: item.originalPath });
+      const prepared = prepareImportedFilePage(item.originalPath, bytes, () => createId("block"));
+      if (!prepared) {
+        skipped += 1;
+        continue;
+      }
+      const slash = item.originalPath.lastIndexOf("/");
+      const dir = slash > 0 ? item.originalPath.slice(0, slash) : "";
+      const holder = ensureFolder(dir);
+      const id = createPage(holder, "document", {
+        title: prepared.title,
+        blockTree: prepared.blockTree,
+        block: Boolean(holder),
+        select: i === sorted.length - 1,
       });
       if (id) {
         createdIds.push(id);
-        lastTitle = title;
+        lastTitle = prepared.title;
       }
     }
   } catch (error) {
-    toast(error instanceof Error ? error.message : "读取 Markdown 文件失败", "error");
+    toast(error instanceof Error ? error.message : "读取导入文件失败", "error");
     return;
   }
+
   if (!createdIds.length) {
-    toast("当前空间无法创建页面", "info");
+    toast(
+      skipped > 0
+        ? `未找到可导入的文本或笔记文件（已跳过 ${skipped} 个非文本文件；图片与附件可拖入正文）`
+        : "当前空间无法创建页面",
+      "info",
+    );
     return;
   }
   revealParent(parentId);
   afterNavigate();
-  const skipped = files.length - mdFiles.length;
-  if (createdIds.length === 1) {
-    toast(skipped > 0 ? `已导入《${lastTitle}》（已忽略 ${skipped} 个非 .md 文件）` : `已导入《${lastTitle}》`, "success");
+  const folderHint = folderIds.size > 0 ? `（含 ${folderIds.size} 个目录）` : "";
+  const skipHint = skipped > 0 ? `，已跳过 ${skipped} 个非文本文件` : "";
+  if (createdIds.length === 1 && folderIds.size === 0) {
+    toast(`已导入《${lastTitle}》${skipHint}`, "success");
   } else {
-    toast(skipped > 0 ? `已导入 ${createdIds.length} 篇 Markdown 笔记（已忽略 ${skipped} 个非 .md 文件）` : `已导入 ${createdIds.length} 篇 Markdown 笔记`, "success");
+    toast(`已导入 ${createdIds.length} 篇笔记${folderHint}${skipHint}`, "success");
   }
+}
+
+export async function importMarkdownFilesAction(params: {
+  files: File[];
+  parentId: string | null;
+  activeSpaceId?: string;
+  inRemote?: boolean;
+  writable: boolean;
+  createPage(parentId: string | null, kind: PageKind, opts: { title: string; blockTree: BlockTree; block: boolean; select: boolean }): string | null;
+  revealParent(parentId: string | null): void;
+  refreshImports?(): Promise<void>;
+  afterNavigate(): void;
+  toast(message: string, tone?: "info" | "success" | "error"): void;
+}): Promise<void> {
+  return importLocalEntriesAction({
+    ...params,
+    entries: entriesFromFileList(params.files),
+  });
 }
 
 export function performDragStart(params: {
@@ -351,7 +465,7 @@ export function performDrop(params: {
   canOrderPage(id: string): boolean;
   canMovePage(id: string, targetParentId: string | null | undefined): boolean;
   clearDrag(): void;
-  importMarkdownFiles(files: File[], parentId: string | null): Promise<void>;
+  importDroppedPayload(captured: CapturedDrop, parentId: string | null): Promise<void>;
   movePages(ids: readonly string[], parentId: string | null, opts?: { sidebarOrders?: Readonly<Record<string, number>>; rewriteOrders?: Readonly<Record<string, number>> }): void;
   switchToManualSort(): void;
   revealParent(parentId: string | null): void;
@@ -359,15 +473,15 @@ export function performDrop(params: {
   undo(): void;
   toast(message: string, tone?: "info" | "success" | "error", opts?: { action?: { label: string; onClick(): void } }): void;
 }): void {
-  const { target, event, writable, view, sort, inLibrary, libraryHomeId, pages, spaces, tree, shelvedTree, expanded, draggingIds, canEdit, canOrderPage, canMovePage, clearDrag, importMarkdownFiles, movePages, switchToManualSort, revealParent, clearMultiSelection, undo, toast } = params;
+  const { target, event, writable, view, sort, inLibrary, libraryHomeId, pages, spaces, tree, shelvedTree, expanded, draggingIds, canEdit, canOrderPage, canMovePage, clearDrag, importDroppedPayload, movePages, switchToManualSort, revealParent, clearMultiSelection, undo, toast } = params;
   event.preventDefault();
   if (isExternalFileDrag(event.dataTransfer)) {
-    const droppedFiles = [...event.dataTransfer.files];
+    const captured = captureDropPayload(event.dataTransfer);
     clearDrag();
-    if (!writable || view !== "files" || !droppedFiles.length) return;
+    if (!writable || view !== "files" || (!captured.entries.length && !captured.fallbackFiles.length)) return;
     const targetPage = target ? pages[target.pageId] : null;
     const parentId = targetPage && targetPage.kind !== "app" && canEdit(targetPage.id) ? targetPage.id : null;
-    void importMarkdownFiles(droppedFiles, parentId);
+    void importDroppedPayload(captured, parentId);
     return;
   }
   const rawIds = readDraggedPageIds(event, draggingIds);

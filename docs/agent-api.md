@@ -425,11 +425,13 @@ Agent 与网页端共用同一套落盘分片导入协议，支持将本地 Obsi
   "spaceId": "可选的目标团队知识库或空间 ID",
   "title": "MyVault",
   "mode": "可选（仅 source=onenote）：auto（默认，智能判定）| canvas | document",
+  "keepRootFolder": "可选布尔值（仅 source=folder）：指定 parentId 时是否保留最外层文件夹作为父页下的子页（默认 false）",
   "sha256": "可选的 64 位小写 hex 整包校验和"
 }
 ```
 
-- `source` 取值为 `"obsidian"`、`"notion"` 或 `"onenote"`。
+- `source` 取值为 `"folder"`、`"obsidian"`、`"notion"` 或 `"onenote"`。
+- **本地文件夹导入（`source: "folder"`）**：上传本地文件夹打包的 `.zip`（保留多级目录层级并映射为父子页面树）。自动兼容 UTF-8 / UTF-8 BOM / UTF-16 BOM / GBK(GB18030) 编码并拦截含 NUL 字节的二进制文件：`.md` / `.markdown` 按 Markdown 解析，`.txt` 与可读无扩展名纯文本按原样段落导入（保留换行与空行，不误解析 Markdown 语法），常见代码/配置文件（如 `.sql` / `.php` / `.json` / `.xml` / `.yaml` / `.csv` / `.ini` / `.log` 等）按带语言标识的代码块页导入，`.html` / `.htm` 提取可读结构化正文（无正文时无损回退为 HTML 代码块）；自动忽略 `.DS_Store` / `__MACOSX` / `Thumbs.db` / `.git/` / `node_modules/` 等系统噪声，图片、PDF 等非文本二进制文件不建空页并在 `result.skippedFiles` 与 `warnings` 中汇总报告。
 - **OneNote 导入（`source: "onenote"`）**：直接上传 `.onepkg`（MS-CAB 离线笔记本包）、单个 `.one` 分区文件或包含 `.onetoc2` / `.one` 的 `.zip` 即可（无需提前转为 Markdown）；`mode` 默认为 `"auto"`（含手写墨迹 `Ink`、非单列自由排布容器或独立定位媒体自动转为 `canvas` 画布页并保留 `canvas_ink` / `canvas_card`，纯线性笔记转为 `document` 文档页），也可强制 `"canvas"` 或 `"document"`。已加密的 `.one` 分区会在 `warnings` 中告警跳过而不中断其余分区；最终 `result` 额外附带 `canvasPages`、`documentPages` 与可选 `skippedSections`。
 - `partSize` 可省略（默认 `8 MiB`，合法范围 `1024`–`16 MiB`）。
 - **直接展开挂载**：指定 `parentId` 时，自动继承父页面所属空间，剥离归档共有的最外层根目录（如 `MyVault/`）后，顶层文件夹页、顶层笔记页与 `.base` 数据库直接设置 `parent_id = parentId`（不额外套外框容器页，不修改父页面自身正文），报告返回 `parentPageId` 与 `topLevelPageIds`。

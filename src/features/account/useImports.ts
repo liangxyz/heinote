@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { subscribeImportUpdates } from "../../collaboration/client";
 import { api } from "./api";
 
-export type ImportSource = "obsidian" | "notion" | "onenote";
+export type ImportSource = "obsidian" | "notion" | "onenote" | "folder";
 export type OneNotePageMode = "auto" | "canvas" | "document";
 export type ImportStatus = "uploading" | "queued" | "scanning" | "importing" | "committing" | "done" | "failed";
 
@@ -22,6 +22,7 @@ export interface ImportReportDto {
   canvasPages?: number;
   documentPages?: number;
   skippedSections?: number;
+  skippedFiles?: number;
   attachments: number;
   links: number;
   unresolved: string[];
@@ -43,7 +44,7 @@ export interface ImportJobDto {
   partCount: number;
   uploadedBytes: number;
   receivedParts?: number[];
-  options?: { mode?: OneNotePageMode };
+  options?: { mode?: OneNotePageMode; keepRootFolder?: boolean };
   expiresAt?: number;
   result?: ImportReportDto;
   error?: string;

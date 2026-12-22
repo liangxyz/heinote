@@ -49,14 +49,101 @@ func fileSHA256(p string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-func packDirZipE(directory, source string) (string, string, error) {
-	rootAbs, err := filepath.Abs(directory)
-	if err != nil {
-		return "", "", fmt.Errorf("解析目录失败: %w", err)
+var folderIgnoredDirs = map[string]bool{
+	"__macosx":                  true,
+	"node_modules":              true,
+	"__pycache__":               true,
+	"$recycle.bin":              true,
+	"system volume information": true,
+	"onenote_recyclebin":        true,
+}
+
+var folderIgnoredFiles = map[string]bool{
+	"thumbs.db":   true,
+	"desktop.ini": true,
+}
+
+var folderTextExts = map[string]bool{
+	"md": true, "markdown": true, "mdown": true, "mkd": true,
+	"txt": true, "text": true, "rst": true, "org": true, "adoc": true, "asciidoc": true,
+	"html": true, "htm": true, "xhtml": true,
+	"sql": true, "php": true, "phtml": true,
+	"json": true, "jsonc": true, "json5": true, "jsonl": true,
+	"xml": true, "plist": true, "xaml": true, "xsl": true, "xsd": true, "rss": true, "atom": true,
+	"vue": true, "svelte": true, "astro": true,
+	"yaml": true, "yml": true,
+	"js": true, "mjs": true, "cjs": true, "jsx": true,
+	"ts": true, "mts": true, "cts": true, "tsx": true,
+	"py": true, "pyw": true, "pyi": true,
+	"go": true, "rs": true, "java": true, "kt": true, "kts": true,
+	"c": true, "h": true, "cpp": true, "cc": true, "cxx": true, "hpp": true, "hh": true, "hxx": true,
+	"cs": true, "rb": true, "rake": true, "gemspec": true, "swift": true,
+	"sh": true, "bash": true, "zsh": true, "fish": true, "ksh": true, "bat": true, "cmd": true, "ps1": true,
+	"css": true, "scss": true, "sass": true, "less": true,
+	"diff": true, "patch": true, "mmd": true, "mermaid": true, "puml": true, "plantuml": true,
+	"csv": true, "tsv": true, "ini": true, "conf": true, "cfg": true, "cnf": true, "toml": true,
+	"properties": true, "props": true, "env": true, "log": true,
+	"lua": true, "pl": true, "pm": true, "r": true, "scala": true, "dart": true,
+	"ex": true, "exs": true, "erl": true, "hs": true, "clj": true,
+	"groovy": true, "gradle": true, "cmake": true, "mk": true,
+	"tf": true, "hcl": true, "proto": true, "graphql": true, "gql": true,
+	"nginx": true, "vim": true, "asm": true, "s": true,
+}
+
+var folderExtensionlessCode = map[string]bool{
+	"makefile": true, "dockerfile": true, "justfile": true, "procfile": true,
+	"vagrantfile": true, "gemfile": true, "rakefile": true, "cmakelists": true,
+}
+
+const (
+	cliMaxImportTextBytes        = 10 * 1024 * 1024
+	cliMaxExtensionlessTextBytes = 2 * 1024 * 1024
+)
+
+func isFolderIgnoredName(name string, isDir bool) bool {
+	if name == "" || strings.HasPrefix(name, ".") {
+		return true
 	}
-	vaultName := filepath.Base(rootAbs)
-	if vaultName == "" || vaultName == "." || vaultName == "/" {
-		vaultName = "vault"
+	lower := strings.ToLower(name)
+	if isDir {
+		return folderIgnoredDirs[lower]
+	}
+	if folderIgnoredDirs[lower] || folderIgnoredFiles[lower] {
+		return true
+	}
+	if strings.HasPrefix(name, "~$") || strings.HasSuffix(lower, ".tmp") ||
+		strings.HasSuffix(lower, ".swp") || strings.HasSuffix(lower, ".swo") || strings.HasSuffix(lower, "~") {
+		return true
+	}
+	return false
+}
+
+func isFolderImportableFile(name string, size int64) bool {
+	if isFolderIgnoredName(name, false) {
+		return false
+	}
+	if size > cliMaxImportTextBytes {
+		return false
+	}
+	dot := strings.LastIndex(name, ".")
+	if dot <= 0 {
+		if folderExtensionlessCode[strings.ToLower(name)] {
+			return true
+		}
+		return size <= cliMaxExtensionlessTextBytes
+	}
+	ext := strings.ToLower(name[dot+1:])
+	return folderTextExts[ext]
+}
+
+func packSingleFolderFileZipE(filePath string) (string, string, error) {
+	info, err := os.Stat(filePath)
+	if err != nil {
+		return "", "", fmt.Errorf("无法读取文件: %w", err)
+	}
+	base := filepath.Base(filePath)
+	if !isFolderImportableFile(base, info.Size()) {
+		return "", "", fmt.Errorf("文件 %s 不是可导入的文本或代码文件。", base)
 	}
 	tmpFile, err := os.CreateTemp("", "heinote-import-*.zip")
 	if err != nil {
@@ -67,11 +154,38 @@ func packDirZipE(directory, source string) (string, string, error) {
 		_ = tmpFile.Close()
 		_ = os.Remove(tmpZip)
 	}
-
 	zw := zip.NewWriter(tmpFile)
-	mdCount := 0
-	oneCount := 0
+	w, err := zw.Create(base)
+	if err != nil {
+		cleanup()
+		return "", "", fmt.Errorf("写入 zip 失败: %w", err)
+	}
+	src, err := os.Open(filePath)
+	if err != nil {
+		cleanup()
+		return "", "", fmt.Errorf("读取文件失败: %w", err)
+	}
+	_, copyErr := io.Copy(w, src)
+	_ = src.Close()
+	if copyErr != nil {
+		cleanup()
+		return "", "", fmt.Errorf("压缩文件失败: %w", copyErr)
+	}
+	if err := zw.Close(); err != nil {
+		cleanup()
+		return "", "", fmt.Errorf("完成 zip 写入失败: %w", err)
+	}
+	_ = tmpFile.Close()
+	title := strings.TrimSuffix(base, filepath.Ext(base))
+	if title == "" {
+		title = base
+	}
+	return tmpZip, title, nil
+}
+
+func collectDirFilesToZip(rootAbs, source string) ([]string, int, error) {
 	var filesToZip []string
+	folderSkipped := 0
 	walkErr := filepath.WalkDir(rootAbs, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -82,6 +196,27 @@ func packDirZipE(directory, source string) (string, string, error) {
 		rel, err := filepath.Rel(rootAbs, path)
 		if err != nil {
 			return err
+		}
+		if source == "folder" {
+			if d.IsDir() {
+				if isFolderIgnoredName(d.Name(), true) {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if isFolderIgnoredName(d.Name(), false) {
+				return nil
+			}
+			info, statErr := d.Info()
+			if statErr != nil {
+				return statErr
+			}
+			if !isFolderImportableFile(d.Name(), info.Size()) {
+				folderSkipped++
+				return nil
+			}
+			filesToZip = append(filesToZip, path)
+			return nil
 		}
 		if source == "onenote" {
 			if d.IsDir() {
@@ -113,16 +248,47 @@ func packDirZipE(directory, source string) (string, string, error) {
 		return nil
 	})
 	if walkErr != nil {
-		cleanup()
-		return "", "", fmt.Errorf("扫描目录失败: %w", walkErr)
+		return nil, 0, fmt.Errorf("扫描目录失败: %w", walkErr)
 	}
 	sort.Strings(filesToZip)
+	return filesToZip, folderSkipped, nil
+}
+
+func packDirZipE(directory, source string) (string, string, error) {
+	rootAbs, err := filepath.Abs(directory)
+	if err != nil {
+		return "", "", fmt.Errorf("解析目录失败: %w", err)
+	}
+	vaultName := filepath.Base(rootAbs)
+	if vaultName == "" || vaultName == "." || vaultName == "/" {
+		vaultName = "vault"
+	}
+	filesToZip, folderSkipped, walkErr := collectDirFilesToZip(rootAbs, source)
+	if walkErr != nil {
+		return "", "", walkErr
+	}
+	tmpFile, err := os.CreateTemp("", "heinote-import-*.zip")
+	if err != nil {
+		return "", "", fmt.Errorf("创建临时 zip 失败: %w", err)
+	}
+	tmpZip := tmpFile.Name()
+	cleanup := func() {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmpZip)
+	}
+
+	zw := zip.NewWriter(tmpFile)
+	mdCount := 0
+	oneCount := 0
+	folderCount := 0
 
 	for _, full := range filesToZip {
 		rel, _ := filepath.Rel(rootAbs, full)
 		relSlash := filepath.ToSlash(rel)
 		lowerRel := strings.ToLower(relSlash)
-		if source == "onenote" {
+		if source == "folder" {
+			folderCount++
+		} else if source == "onenote" {
 			if strings.HasSuffix(lowerRel, ".one") {
 				oneCount++
 			}
@@ -154,6 +320,19 @@ func packDirZipE(directory, source string) (string, string, error) {
 		return "", "", fmt.Errorf("完成 zip 写入失败: %w", err)
 	}
 	_ = tmpFile.Close()
+	if source == "folder" {
+		if folderCount == 0 {
+			_ = os.Remove(tmpZip)
+			if folderSkipped > 0 {
+				return "", "", fmt.Errorf("目录 %s 中没有找到可导入的文本或笔记文件（已跳过 %d 个非文本或超大文件）。", directory, folderSkipped)
+			}
+			return "", "", fmt.Errorf("目录 %s 中没有找到可导入的文本或笔记文件。", directory)
+		}
+		if folderSkipped > 0 {
+			fmt.Fprintf(os.Stderr, "# 已跳过 %d 个非文本或超大文件\n", folderSkipped)
+		}
+		return tmpZip, vaultName, nil
+	}
 	if source == "onenote" {
 		if oneCount == 0 {
 			_ = os.Remove(tmpZip)
@@ -169,8 +348,8 @@ func packDirZipE(directory, source string) (string, string, error) {
 }
 
 func validateImportSourceAndMode(source, mode string) error {
-	if source != "obsidian" && source != "notion" && source != "onenote" {
-		return fmt.Errorf("导入来源必须是 obsidian、notion 或 onenote。")
+	if source != "folder" && source != "obsidian" && source != "notion" && source != "onenote" {
+		return fmt.Errorf("导入来源必须是 folder、obsidian、notion 或 onenote。")
 	}
 	if mode != "" {
 		if source != "onenote" {
@@ -185,6 +364,15 @@ func validateImportSourceAndMode(source, mode string) error {
 
 func validateImportFileExt(source, filePath string) error {
 	lower := strings.ToLower(filePath)
+	if source == "folder" {
+		if strings.HasSuffix(lower, ".zip") {
+			return nil
+		}
+		if isFolderImportableFile(filepath.Base(filePath), 0) {
+			return nil
+		}
+		return fmt.Errorf("文件 %s 不是可导入的文本/代码文件或 .zip。", filepath.Base(filePath))
+	}
 	if source == "onenote" {
 		if !strings.HasSuffix(lower, ".onepkg") && !strings.HasSuffix(lower, ".one") && !strings.HasSuffix(lower, ".zip") {
 			return fmt.Errorf("OneNote 文件必须是 .onepkg、.one 或 .zip（收到 %s）。", filepath.Base(filePath))
@@ -250,6 +438,13 @@ func cmdImport(c *Client, rawArgs []string) {
 		zipPath = tempZip
 	} else if err := validateImportFileExt(source, sourcePath); err != nil {
 		die(err.Error(), 2)
+	} else if source == "folder" && !strings.HasSuffix(strings.ToLower(sourcePath), ".zip") {
+		var packErr error
+		tempZip, defaultTitle, packErr = packSingleFolderFileZipE(sourcePath)
+		if packErr != nil {
+			die(packErr.Error(), 2)
+		}
+		zipPath = tempZip
 	}
 	defer func() {
 		if tempZip != "" {

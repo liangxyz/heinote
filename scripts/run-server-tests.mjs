@@ -41,6 +41,7 @@ export const SERVER_TEST_FILES = [
   "tests/import-chunked.test.ts",
   "tests/import-base.test.ts",
   "tests/import-onenote.test.ts",
+  "tests/import-folder.test.ts",
   "tests/admin-quotas.test.ts",
   "tests/admin-governance-analytics.test.ts",
   "tests/agent-tokens.test.ts",

@@ -231,7 +231,7 @@ export function SidebarMenus({
           <MenuDivider />
           <MenuItem
             icon={<FileUp size={16} />}
-            label="导入 Markdown (.md)"
+            label="导入本地文件"
             disabled={!writable}
             onSelect={() => {
               onDismissMenu();
@@ -245,7 +245,6 @@ export function SidebarMenus({
         type="file"
         hidden
         multiple
-        accept=".md,.markdown,text/markdown"
         onChange={(event) => {
           const picked = event.target.files ? [...event.target.files] : [];
           event.target.value = "";

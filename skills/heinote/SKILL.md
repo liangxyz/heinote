@@ -228,8 +228,8 @@ heinote upload <file> [--scope S | --page P] [--path P] [--name N] [--type T]
 heinote download --path P [--scope S] [--out F]
                                               # 下载附件（默认写 stdout）
 heinote export [--out FILE] [--space S]       # 整体导出工作区（或指定空间）为 zip（--out - 输出到 stdout）
-heinote import (obsidian|notion|onenote) <path> [--mode auto|canvas|document] [--parent-id P] [--space-id S] [--concurrency N] [--no-wait]
-                                              # 自动打包或直传 .onepkg/.one/.zip，多通道并发分片上传并断点续传导入整库
+heinote import (folder|obsidian|notion|onenote) <path> [--mode auto|canvas|document] [--parent-id P] [--space-id S] [--concurrency N] [--no-wait]
+                                              # 自动打包本地文件夹（.md/.txt/.html/代码等）或直传 .onepkg/.one/.zip，多通道并发分片上传并断点续传导入整库
 heinote imports / import-status <id> / import-cancel <id>
                                               # 查看或取消批量导入任务
                                               # 状态查询偶发 500 属可重试错误，间隔几秒重试两次再下结论

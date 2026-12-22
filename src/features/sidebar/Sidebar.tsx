@@ -31,6 +31,7 @@ import {
   isPageOwnedByMe,
 } from "./sidebar-derived";
 import {
+  importLocalEntriesAction,
   importMarkdownFilesAction,
   performDragOver,
   performDragStart,
@@ -40,6 +41,7 @@ import {
   performStepOrder,
   type DropIndicatorState,
 } from "./sidebar-drag";
+import { resolveCapturedDrop, type CapturedDrop } from "../../core/browser-drop";
 import { SidebarHeader } from "./SidebarHeader";
 import { SidebarMenus, type SidebarConfirmDialog, type SidebarMenuOverlay } from "./SidebarMenus";
 import { SidebarRail } from "./SidebarRail";
@@ -78,7 +80,7 @@ export function Sidebar() {
   } = useWorkspace();
   const {
     drawerOpen, setDrawerOpen, setQuickFindOpen, requestShare, toast,
-    adminOpen, openAdmin, closeAdmin, importJobs, selectedImportId, selectImport, openChat,
+    adminOpen, openAdmin, closeAdmin, importJobs, selectedImportId, selectImport, refreshImports, openChat,
   } = useUi();
   const { user: sessionUser } = useSession();
   const { summary: chatUnreadSummary, unreadByPage: chatUnreadByPage } = useChatUnread(Boolean(sessionUser));
@@ -337,9 +339,23 @@ export function Sidebar() {
 
   const importMarkdownFiles = useCallback(
     (files: File[], parentId: string | null) => importMarkdownFilesAction({
-      files, parentId, writable, createPage, revealParent, afterNavigate, toast,
+      files, parentId, activeSpaceId, inRemote, writable, createPage, revealParent, refreshImports, afterNavigate, toast,
     }),
-    [afterNavigate, createPage, revealParent, toast, writable],
+    [activeSpaceId, afterNavigate, createPage, inRemote, refreshImports, revealParent, toast, writable],
+  );
+
+  const importDroppedPayload = useCallback(
+    async (captured: CapturedDrop, parentId: string | null) => {
+      try {
+        const entries = await resolveCapturedDrop(captured);
+        await importLocalEntriesAction({
+          entries, parentId, activeSpaceId, inRemote, writable, createPage, revealParent, refreshImports, afterNavigate, toast,
+        });
+      } catch (error) {
+        toast(error instanceof Error ? error.message : "读取拖入的文件或文件夹失败", "error");
+      }
+    },
+    [activeSpaceId, afterNavigate, createPage, inRemote, refreshImports, revealParent, toast, writable],
   );
 
   const focusTreeRow = useCallback((pageId: string) => {
@@ -394,7 +410,7 @@ export function Sidebar() {
       dragEnd: clearDrag,
       dragOver: (target, depth, event) => performDragOver({ target, depth, event, writable, view, inLibrary, libraryHomeId, pages, tree, shelvedTree, expanded, activeIds: draggingIdsRef.current, canEdit, canOrderPage, canMovePage, setExternalFileDrop, setRootDrop, setDropIndicator }),
       dragLeave: (pageId) => setDropIndicator((cur) => (cur?.pageId === pageId ? null : cur)),
-      drop: (target, event) => performDrop({ target, event, writable, view, sort, inLibrary, libraryHomeId, pages, spaces, tree, shelvedTree, expanded, draggingIds: draggingIdsRef.current, canEdit, canOrderPage, canMovePage, clearDrag, importMarkdownFiles, movePages, switchToManualSort, revealParent, clearMultiSelection, undo, toast }),
+      drop: (target, event) => performDrop({ target, event, writable, view, sort, inLibrary, libraryHomeId, pages, spaces, tree, shelvedTree, expanded, draggingIds: draggingIdsRef.current, canEdit, canOrderPage, canMovePage, clearDrag, importDroppedPayload, movePages, switchToManualSort, revealParent, clearMultiSelection, undo, toast }),
       stepOrder: (pageId, delta) => performStepOrder({ pageId, delta, writable, view, sort, pages, tree, canOrderPage, movePage, switchToManualSort }),
       navigateTree: (pageId, key, shiftKey) => performNavigateTree({ pageId, key, shiftKey, view, writable, mobile, pages, tree, shelvedTree, treeVisibleOrder: treeMetrics.visibleOrder, shelvedVisibleOrder: shelvedTreeMetrics.visibleOrder, expanded, selectionRegion, activeMultiSelected, selectionAnchorRef, setSelectionRegion, setMultiSelectedIds, closeMenus: closeSelectionMenus, updateExpanded, focusTreeRow }),
     };

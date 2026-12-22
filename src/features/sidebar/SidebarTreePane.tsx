@@ -328,7 +328,7 @@ export function SidebarTreePane({
       {externalFileDrop && view === "files" ? (
         <div className="sidebar__md-drop-hint" aria-live="polite">
           <FileUp size={13} aria-hidden="true" />
-          <span>松开导入 Markdown 为新笔记</span>
+          <span>松开导入文件或文件夹为新笔记</span>
         </div>
       ) : null}
       {marquee ? (

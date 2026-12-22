@@ -267,7 +267,7 @@ test("files toolbar opens one dark creation menu and dismisses without creating"
   await moreCreate.click();
   await expect(moreCreate).toHaveAttribute("aria-expanded", "true");
   await expect(menu).toBeVisible();
-  await expect(menu.getByRole("menuitem")).toHaveText(["画布", "数据库", "小应用", "导入 Markdown (.md)"]);
+  await expect(menu.getByRole("menuitem")).toHaveText(["画布", "数据库", "小应用", "导入本地文件"]);
   expect(await savedPages(page)).toEqual(baseline);
   await attachLayout(page, testInfo, "dark-creation-menu");
 
@@ -368,7 +368,7 @@ test("toolbar fits a 168px sidebar and a 390px light mobile drawer", async ({ pa
   await createButton(page).click();
   const menu = newMenu(page);
   await expect(menu).toBeVisible();
-  await expect(menu.getByRole("menuitem")).toHaveText(["页面", "画布", "数据库", "小应用", "导入 Markdown (.md)"]);
+  await expect(menu.getByRole("menuitem")).toHaveText(["页面", "画布", "数据库", "小应用", "导入本地文件"]);
   const sheet = page.locator(".bottom-sheet.pop--sheet.is-shown");
   await expect(sheet).toBeVisible();
   await sheet.evaluate((element) => Promise.all(element.getAnimations().map((animation) => animation.finished.catch(() => {}))));
@@ -486,7 +486,7 @@ test("topbar creation works from every view and from the desktop rail", async ({
   // Right-click on railed create opens the full type menu and Escape restores focus without creating.
   await create.click({ button: "right" });
   await expect(newMenu(page)).toBeFocused();
-  await expect(newMenu(page).getByRole("menuitem")).toHaveText([/^页面/, "画布", "数据库", "小应用", "导入 Markdown (.md)"]);
+  await expect(newMenu(page).getByRole("menuitem")).toHaveText([/^页面/, "画布", "数据库", "小应用", "导入本地文件"]);
   await newMenu(page).press("Escape");
   await expect(create).toBeFocused();
   expect(await savedPages(page)).toEqual(baseline);

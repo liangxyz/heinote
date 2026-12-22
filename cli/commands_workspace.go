@@ -250,8 +250,8 @@ func registerFileAndImportCommands() {
 	})
 	register("import", commandSpec{
 		group: "附件与批量导入",
-		usage: "heinote import <obsidian|notion|onenote> <path> [--mode auto|canvas|document] [--parent-id P] [--space-id S] [--title T] [--concurrency N] [--part-size BYTES] [--resume-id ID] [--no-wait]",
-		help:  "分片并发导入 Obsidian/Notion 目录或 zip，以及 OneNote .onepkg/.one/笔记本目录（支持断点续传）",
+		usage: "heinote import <folder|obsidian|notion|onenote> <path> [--mode auto|canvas|document] [--parent-id P] [--space-id S] [--title T] [--concurrency N] [--part-size BYTES] [--resume-id ID] [--no-wait]",
+		help:  "分片并发导入本地文件夹（.md/.txt/.html/代码等）、Obsidian/Notion 目录或 zip，以及 OneNote .onepkg/.one/笔记本目录（支持断点续传）",
 		flags: []flagSpec{
 			{name: "parent-id", valueName: "ID", help: "目标父页面 ID"},
 			{name: "space-id", valueName: "ID", help: "目标空间或知识库 ID"},

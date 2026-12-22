@@ -15,7 +15,7 @@ import {
 import { fail, type Actor, type Store } from "./store.ts";
 
 const createSessionSchema = z.object({
-  source: z.enum(["obsidian", "notion", "onenote"]),
+  source: z.enum(["obsidian", "notion", "onenote", "folder"]),
   totalBytes: z.number().int().min(22).max(100 * 1024 * 1024 * 1024),
   partSize: z.number().int().min(MIN_PART_SIZE).max(MAX_PART_SIZE).optional(),
   parentId: z.string().min(1).max(256).optional(),
@@ -23,18 +23,27 @@ const createSessionSchema = z.object({
   title: z.string().trim().min(1).max(200).optional(),
   sha256: z.string().regex(/^[a-f0-9]{64}$/i, "SHA-256 必须是 64 位十六进制字符串。").optional(),
   mode: z.enum(["auto", "canvas", "document"]).optional(),
+  keepRootFolder: z.boolean().optional(),
 }).strict();
 
 export function attachAgentImports(app: Express, store: Store, actor: (req: Request) => Actor): void {
   app.post("/api/v1/imports", (req, res) => {
     const who = actor(req);
-    const { mode, ...rest } = createSessionSchema.parse(req.body);
+    const { mode, keepRootFolder, ...rest } = createSessionSchema.parse(req.body);
     if (mode && rest.source !== "onenote") {
       fail(400, "mode 参数仅适用于 source=onenote。", "bad_request");
     }
+    if (keepRootFolder !== undefined && rest.source !== "folder") {
+      fail(400, "keepRootFolder 参数仅适用于 source=folder。", "bad_request");
+    }
+    const options = mode
+      ? { mode }
+      : keepRootFolder !== undefined
+        ? { keepRootFolder }
+        : undefined;
     const job = createImportSession(store, who, {
       ...rest,
-      ...(mode ? { options: { mode } } : {}),
+      ...(options ? { options } : {}),
     });
     res.status(201).json(toImportDto(job));
   });
