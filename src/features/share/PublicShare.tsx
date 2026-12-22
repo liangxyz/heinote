@@ -50,6 +50,7 @@ import "./public-reader.css";
 
 const DatabaseSheet = lazy(() => import("../database/DatabasePage").then((module) => ({ default: module.DatabaseSheet })));
 const CanvasPage = lazy(() => import("../canvas/CanvasPage").then((module) => ({ default: module.CanvasPage })));
+const TypstPage = lazy(() => import("../editor/typst/TypstPage").then((module) => ({ default: module.TypstPage })));
 const AppSurface = lazy(() => import("../artifact/AppSurface").then((module) => ({ default: module.AppSurface })));
 const PublicChatHost = lazy(() => import("./PublicChatHost").then((module) => ({ default: module.PublicChatHost })));
 const PublicJoinModal = lazy(() => import("./PublicJoinModal").then((module) => ({ default: module.PublicJoinModal })));
@@ -245,6 +246,7 @@ function PublicShareShell({
 
   const isApp = active.kind === "app";
   const isCanvas = active.kind === "canvas";
+  const isTypst = active.kind === "typst";
   const isDatabase = active.kind === "database";
   const isDatabaseRow = Boolean(active.parent_id && pagesMap.get(active.parent_id)?.kind === "database");
   const hasNav = Boolean(tree && listedCount > 1);
@@ -392,6 +394,7 @@ function PublicShareShell({
         isSiteMode ? "public-reader--site" : "",
         isApp ? "public-reader--app" : "",
         isCanvas ? "public-reader--canvas" : "",
+        isTypst ? "public-reader--canvas" : "",
         isDatabase ? "public-reader--db" : "",
         fullscreen ? "public-reader--fullscreen" : "",
       ].filter(Boolean).join(" ")}
@@ -413,7 +416,7 @@ function PublicShareShell({
         ) : (
           <a href="/" className="public-reader__brand">HeiNote</a>
         )}
-        {(isApp || isCanvas) && (!isSiteMode || !isRootPage) ? (
+        {(isApp || isCanvas || isTypst) && (!isSiteMode || !isRootPage) ? (
           <h1 className="public-reader__head-title">
             {pageIcon(active) ? <ReaderPageIcon page={active} context={context} size={18} /> : null}
             <span>{active.title_content?.length ? <ReaderInline content={active.title_content} context={context} /> : titleOf(active)}</span>
@@ -528,6 +531,20 @@ function PublicShareShell({
             >
               <Suspense fallback={<p className="public-reader__status account-muted" role="status">正在加载画布…</p>}>
                 <CanvasPage
+                  page={{ ...active, block_tree: active.block_tree ?? { by_id: {} } }}
+                  readOnly
+                  shareToken={token}
+                />
+              </Suspense>
+            </article>
+          ) : isTypst ? (
+            <article
+              key={active.id}
+              className={`public-reader__document public-reader__document--canvas${mobile && hasNav ? " public-reader__document--with-mobile-pill" : ""}`}
+              aria-label={titleOf(active)}
+            >
+              <Suspense fallback={<p className="public-reader__status account-muted" role="status">正在加载 Typst 文档…</p>}>
+                <TypstPage
                   page={{ ...active, block_tree: active.block_tree ?? { by_id: {} } }}
                   readOnly
                   shareToken={token}

@@ -18,6 +18,7 @@ import {
   normalizeCanvasShape,
 } from "./canvas";
 import { normalizeEmbed } from "./embeds";
+import { createTypstSourceBlock, extractTypstTitle, typstMainSourceText } from "./typst";
 import { normalizeSimpleTable } from "./simple-table";
 import { normalizeTodoColor } from "./todos";
 import type { Block, BlockKind, BlockTree, InlineContent, LoadedNotePage, NotePage } from "./types";
@@ -62,7 +63,7 @@ export function createBlock(
     ...(normalizeStoredFile(options.file) ? { file: normalizeStoredFile(options.file) } : {}),
     ...(normalizeImageWidth(options.width) ? { width: normalizeImageWidth(options.width) } : {}),
     ...(options.align === "center" || options.align === "right" ? { align: options.align } : {}),
-    ...(kind === "page" && normalizeBlockName(options.name) ? { name: normalizeBlockName(options.name) } : {}),
+    ...((kind === "page" || kind === "code" || kind === "file") && normalizeBlockName(options.name) ? { name: normalizeBlockName(options.name) } : {}),
     // A table's grid, read through its checks whatever wrote it.
     ...(kind === "table" ? { table: normalizeSimpleTable(options.table) } : {}),
     // A card is what its address says it is (core/embeds.ts).
@@ -134,7 +135,11 @@ export function newPage(
     icon: "",
     kind,
     parent_id: parentId,
-    block_tree: kind === "canvas" ? { by_id: {} } : { by_id: { [blockId]: createBlock(blockId) } },
+    block_tree: kind === "canvas"
+      ? { by_id: {} }
+      : kind === "typst"
+        ? { by_id: { [blockId]: createTypstSourceBlock(blockId) } }
+        : { by_id: { [blockId]: createBlock(blockId) } },
     ...(kind === "canvas" ? { canvas: { background: "dot" } } : {}),
     created_at: stamp.now,
     updated_at: stamp.now,
@@ -205,14 +210,16 @@ function firstLineUnder(tree: BlockTree, parentId: string | null, describe?: Des
 /** A page's first line — the first words it holds — which it goes by until
  *  it is named, as a block made from paragraphs is. Empty for one with no
  *  words. */
-export function pageFirstLine(page: Pick<NotePage, "block_tree">, describe?: DescribeMention): string {
-  return page.block_tree ? firstLineUnder(page.block_tree, null, describe) : "";
+export function pageFirstLine(page: Pick<NotePage, "block_tree"> & { kind?: NotePage["kind"] }, describe?: DescribeMention): string {
+  if (!page.block_tree) return "";
+  if (page.kind === "typst") return extractTypstTitle(typstMainSourceText({ block_tree: page.block_tree }));
+  return firstLineUnder(page.block_tree, null, describe);
 }
 
 /** What a page is called: its title, or — unnamed — its first line, or
  *  "Untitled" when it has neither. A block is a page, and is called the
  *  same way everywhere it is listed. */
-export function pageName(page: Pick<NotePage, "title" | "block_tree">, describe?: DescribeMention): string {
+export function pageName(page: Pick<NotePage, "title" | "block_tree"> & { kind?: NotePage["kind"] }, describe?: DescribeMention): string {
   return page.title || pageFirstLine(page, describe) || "Untitled";
 }
 
@@ -354,7 +361,9 @@ export function normalizePageFields(value: unknown, pageId?: string): Omit<NoteP
       ? "app"
       : candidate.kind === "canvas"
         ? "canvas"
-        : candidate.kind === "memo"
+        : candidate.kind === "typst"
+          ? "typst"
+          : candidate.kind === "memo"
           ? "memo"
           : candidate.kind === "todo"
             ? "todo"
@@ -399,7 +408,9 @@ export function normalizePage(value: unknown, ensureParagraph = true): NotePage 
   const candidate = value as Record<string, unknown>;
   const blockTree = normalizeBlockTree(candidate.block_tree);
   if (ensureParagraph && fields.kind !== "canvas" && !Object.keys(blockTree.by_id).length) {
-    const block = createBlock(`block_${fields.id}_root`);
+    const block = fields.kind === "typst"
+      ? createTypstSourceBlock(`block_${fields.id}_root`, "")
+      : createBlock(`block_${fields.id}_root`);
     blockTree.by_id[block.id] = block;
   }
   return { ...fields, block_tree: blockTree } as NotePage;

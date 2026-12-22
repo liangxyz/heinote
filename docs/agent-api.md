@@ -34,7 +34,7 @@ X-HeiNote-Profile: ra_...   # 可选：一机共享设备令牌时指定已注�
 | POST | `/pages/:id/move` | 移动页面（含子树）到指定父页面、数据库或个人顶层 |
 | POST | `/pages/:id/convert` | 原地转换页面类型（`database` ↔ `document`） |
 | POST | `/pages/:id/copy` | 把页面及其子树拷贝到个人空间或指定空间 |
-| PATCH | `/pages/:id` | 修改标题、替换正文（纯文本或 Markdown）；应用页面改 `app` 字段；画布页面改 `canvas` 配置 |
+| PATCH | `/pages/:id` | 修改标题、替换正文（纯文本或 Markdown；Typst 页用 `text` 更新 `main.typ`）；应用页面改 `app` 字段；画布页面改 `canvas` 配置 |
 | POST | `/pages/:id/enable` | 启用应用页面的草稿源码 |
 | POST | `/pages/:id/operations` | 幂等结构化修改 |
 | GET | `/pages/:id/versions` | 读取页面检查点 |
@@ -146,7 +146,7 @@ X-HeiNote-Profile: ra_...   # 可选：一机共享设备令牌时指定已注�
 
 示例省略了页面的其他字段。`page.block_tree` 返回实际编辑器数据。`text` 是按顺序提取的纯文本，不能表达所有块类型。
 
-`GET /pages/:id/markdown` 返回 `{"id","title","revision","scope","markdown"}`，其中 `markdown` 是正文按复制与导出相同规则序列化的结果：文档页将标题、列表、todo、引用、代码块、数学公式块（`$$...$$`）、表格、分割线展开为 Markdown 结构并保留行内标记与公式；画布页（`kind: "canvas"`）按空间阅读顺序 `(y, x)` 线性展开分组（`##`）、卡片正文、形状文字与末尾连线关系清单。页面提及写为页面标题，附件写为可下载链接（`/api/v1/files/<scope>?path=…`，需要同一令牌访问）。这是可读投影，不保留块 ID、画布坐标、提及身份或不可序列化的结构；写回请使用 `PATCH` 的 `markdown` 或 `insert_blocks` / `operations`。应用与数据库页面返回 400。
+`GET /pages/:id/markdown` 返回 `{"id","title","revision","scope","markdown"}`，其中 `markdown` 是正文按复制与导出相同规则序列化的结果：文档页将标题、列表、todo、引用、代码块、数学公式块（`$$...$$`）、表格、分割线展开为 Markdown 结构并保留行内标记与公式；画布页（`kind: "canvas"`）按空间阅读顺序 `(y, x)` 线性展开分组（`##`）、卡片正文、形状文字与末尾连线关系清单；Typst 排版页（`kind: "typst"`）返回带 ```` ```typst ```` 围栏的源码（多模块按文件名分段）。页面提及写为页面标题，附件写为可下载链接（`/api/v1/files/<scope>?path=…`，需要同一令牌访问）。这是可读投影，不保留块 ID、画布坐标、提及身份或不可序列化的结构；写回请使用 `PATCH` 的 `markdown`/`text` 或 `insert_blocks` / `operations`。应用与数据库页面返回 400。
 
 更新输入：
 
@@ -194,7 +194,7 @@ POST /api/v1/pages/:id/move
 { "requestId": "uuid", "parentId": "目标父页面 ID 或 null", "sidebarOrder": 1000 }
 ```
 
-把页面及其子树移动到 `parentId` 下（`null` 表示移回个人空间顶层；省略 `sidebarOrder` 保持既有值）。目标父页面是 `document` 时，页面成为其子页面；目标父页面是 `database` 时，**普通 `document` 页面会直接成为该数据库的一条新行**并写入 `row_order`；非 `document` 页面移入 `database` 或任意页面移入 `app` / `canvas` 返回 `400`。同团队知识库内非首页之间允许调整层级，但知识库首页不能移动（400），跨知识库迁入迁出返回 `403`；跨普通空间与个人空间迁移要求同时拥有源与目标空间的所有者权限。成功返回 `200`，包含 `{ ok, id, parentId, sourceScope, targetScope, movedPages, page }`；相同 `requestId` 重试返回首次结果。
+把页面及其子树移动到 `parentId` 下（`null` 表示移回个人空间顶层；省略 `sidebarOrder` 保持既有值）。目标父页面是 `document` 时，页面成为其子页面；目标父页面是 `database` 时，**普通 `document` 页面会直接成为该数据库的一条新行**并写入 `row_order`；非 `document` 页面移入 `database` 或任意页面移入 `app` / `canvas` / `typst` 返回 `400`。同团队知识库内非首页之间允许调整层级，但知识库首页不能移动（400），跨知识库迁入迁出返回 `403`；跨普通空间与个人空间迁移要求同时拥有源与目标空间的所有者权限。成功返回 `200`，包含 `{ ok, id, parentId, sourceScope, targetScope, movedPages, page }`；相同 `requestId` 重试返回首次结果。
 
 #### 页面与数据库原地互转（`POST /pages/:id/convert`）
 
@@ -312,6 +312,14 @@ POST /api/v1/pages/:id/copy
 - `canvas_group` / `canvas_shape`：区域分组与形状（`shape.kind`: `"rect" | "ellipse" | "diamond" | "sticky"`），携带 `frame`、`content` 文本与可选 `color`。
 - `canvas_edge`：动态连线，携带 `edge: { from, to, from_side?, to_side?, arrow?, style? }`（侧边为 `auto | top | right | bottom | left`，箭头为 `end | both | none`，样式为 `solid | dashed`）。删除节点时服务端自动级联清理其关联连线。
 - `canvas_ink`：矢量手写墨迹，携带包围盒 `frame` 与相对归一化笔画集合 `ink: { strokes: [{ id, points: [[nx, ny], ...], width, color, opacity? }] }`；每笔最多 500 点，单块最多 64 笔且序列化不超过 64 KiB。
+
+### Typst 排版页面
+
+`kind: "typst"` 表示 Typst 排版文档页面：主源码存为页内首个 `kind: "code"`（`language: "typst"`, `name: "main.typ"`）块，其他 `.typ` 模块块与图片/CSV/JSON 等 `kind: "file"` 附件块同属该页 `block_tree`，共享字符级语义 OT 共编与权限隔离。
+
+- 创建：`POST /api/v1/pages` 传 `{ "kind": "typst", "title": "技术简报", "text": "= 标题\n正文..." }`（省略 `text` 时写入默认中文起步模板；不支持 `markdown`）。
+- 覆盖主源码：`PATCH /api/v1/pages/:id` 传 `{ "baseRevision": "...", "text": "..." }`，更新 `main.typ` 并保留其余副模块与附件块。
+- 读取：`GET /api/v1/pages/:id` 或 `GET /api/v1/pages/:id/markdown`。
 
 ## 搜索接口
 

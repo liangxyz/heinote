@@ -166,7 +166,7 @@ export function PageActions({
   const isLibraryHome = library?.homePageId === page.id;
   const shareLabel = library ? "成员" : "Share";
   const mobileShareLabel = library ? "成员…" : "分享…";
-  const showWidthOption = widthOption && editable && page.kind !== "canvas";
+  const showWidthOption = widthOption && editable && page.kind !== "canvas" && page.kind !== "typst";
   const hasStyleOrView = (editable && page.kind === "document") || showWidthOption || Boolean(onToggleFullscreen) || page.kind === "document";
   // Where to, the picker asks the one move rule.
   const movable = canMovePage(page.id, undefined);

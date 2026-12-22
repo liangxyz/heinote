@@ -1,5 +1,6 @@
 import type { RichText } from "./schema";
 import { bodyBlock, createBlock, normalizeBlockTree, normalizePageFields } from "../core/block-tree";
+import { createTypstSourceBlock } from "../core/typst";
 import { inlineFromText, inlinePlainText } from "../core/inline-content";
 import { spaceOfPage, withoutUnhomed } from "../core/page-tree";
 import { contentOfRuns, storedRuns } from "../core/stored-runs";
@@ -492,7 +493,7 @@ export class Projector {
       if (!blocks.length && fields.kind !== "canvas") {
         let blank = this.blankBlocks.get(id);
         if (!blank) {
-          blank = createBlock(`block_${id}_root`);
+          blank = fields.kind === "typst" ? createTypstSourceBlock(`block_${id}_root`, "") : createBlock(`block_${id}_root`);
           if (!this.ephemeral) this.blankBlocks.set(id, blank);
         }
         blocks.push(blank);

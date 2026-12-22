@@ -10,6 +10,7 @@ import {
   FolderInput,
   Frame,
   Link,
+  Type,
   Plus,
   Star,
   Table2,
@@ -226,6 +227,7 @@ export function SidebarMenus({
             <MenuItem icon={<FileText size={16} />} label="页面" hint={mobile ? undefined : newShortcut} disabled={!writable} onSelect={() => onCreateIn(null, "document")} />
           ) : null}
           <MenuItem icon={<Frame size={16} />} label="画布" disabled={!writable} onSelect={() => onCreateIn(null, "canvas")} />
+          <MenuItem icon={<Type size={16} />} label="Typst 排版" disabled={!writable} onSelect={() => onCreateIn(null, "typst")} />
           <MenuItem icon={<Table2 size={16} />} label="数据库" disabled={!writable} onSelect={() => onCreateIn(null, "database")} />
           <MenuItem icon={<AppWindow size={16} />} label="小应用" disabled={!writable} onSelect={() => onCreateIn(null, "app")} />
           <MenuDivider />

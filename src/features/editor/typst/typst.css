@@ -1,0 +1,702 @@
+/* Direction A · Pure Split Workbench for Typst pages.
+   Inherits HeiNote's light/dark tokens with zero extra chrome or heavy borders. */
+
+.page-surface--typst {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+
+.typst-page {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.typst-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  position: relative;
+  overflow: hidden;
+}
+
+/* ── Source Editor Pane ────────────────────────────────────────────────── */
+
+.typst-editor-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--paper);
+  position: relative;
+}
+
+.typst-editor-pane.is-dragover::after {
+  content: "松开即可上传附件并插入引用";
+  position: absolute;
+  inset: 10px;
+  border-radius: 10px;
+  background: var(--blue-tint);
+  border: 1.5px dashed var(--blue);
+  color: var(--blue);
+  font-size: 13.5px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 10;
+}
+
+.typst-file-tabs {
+  height: 34px;
+  padding: 0 10px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-bottom: 1px solid var(--hairline);
+  background: var(--paper);
+  overflow-x: auto;
+}
+
+.typst-file-tab {
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-family: var(--heinote-font-code);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.typst-file-tab:hover {
+  background: var(--fill-hover);
+  color: var(--ink);
+}
+
+.typst-file-tab.is-on {
+  background: var(--fill-active);
+  color: var(--ink-strong);
+  font-weight: 500;
+}
+
+.typst-file-tab--add {
+  padding: 0 6px;
+}
+
+.typst-editor-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  align-items: flex-start;
+  background: var(--paper);
+}
+
+.typst-gutter {
+  width: 44px;
+  flex-shrink: 0;
+  padding: 16px 10px 48px 0;
+  text-align: right;
+  font-family: var(--heinote-font-code);
+  font-size: 12px;
+  line-height: 22px;
+  color: var(--ink-4);
+  user-select: none;
+}
+
+.typst-gutter-line {
+  height: 22px;
+}
+
+.typst-gutter-line.is-err {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.typst-gutter-line.is-flash {
+  color: var(--blue);
+  font-weight: 600;
+}
+
+.typst-code-body {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  padding: 16px 20px 48px 6px;
+}
+
+.typst-code-highlight,
+.typst-textarea {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-family: var(--heinote-font-code);
+  font-size: 13px;
+  line-height: 22px;
+  tab-size: 2;
+  white-space: pre;
+  word-break: normal;
+  min-width: 100%;
+  width: max-content;
+}
+
+.typst-code-highlight {
+  pointer-events: none;
+  color: var(--ink);
+  min-height: 520px;
+}
+
+.typst-code-line {
+  height: 22px;
+  border-radius: 3px;
+}
+
+.typst-code-line.is-flash {
+  background: var(--block-flash);
+}
+
+.typst-code-line.is-err {
+  background: var(--danger-tint);
+  text-decoration: wavy underline var(--danger);
+  text-underline-offset: 3px;
+}
+
+.typst-textarea {
+  position: absolute;
+  top: 16px;
+  left: 6px;
+  width: calc(100% - 26px);
+  height: calc(100% - 64px);
+  resize: none;
+  background: transparent;
+  color: transparent;
+  caret-color: var(--ink-strong);
+  outline: none;
+  overflow: hidden;
+}
+
+.typst-tok-comment { color: var(--syntax-comment); font-style: italic; }
+.typst-tok-heading { color: var(--ink-strong); font-weight: 700; }
+.typst-tok-keyword { color: var(--syntax-keyword); font-weight: 500; }
+.typst-tok-string { color: var(--syntax-string); }
+.typst-tok-number { color: var(--syntax-number); }
+.typst-tok-math { color: var(--syntax-operator); background: var(--fill); border-radius: 3px; }
+
+/* ── Error Bar (flat surface, zero heavy card border) ─────────────────── */
+
+.typst-err-bar {
+  flex-shrink: 0;
+  border-top: 1px solid var(--hairline);
+  background: var(--paper);
+  padding: 7px 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.typst-err-badge {
+  font-family: var(--heinote-font-code);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--danger);
+  background: var(--danger-tint);
+  padding: 2px 6px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.typst-err-msg {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+
+.typst-err-jump {
+  border: 0;
+  background: transparent;
+  color: var(--blue);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 2px 7px;
+  border-radius: 5px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.typst-err-jump:hover {
+  background: var(--blue-tint);
+}
+
+/* ── Splitter ─────────────────────────────────────────────────────────── */
+
+.typst-splitter {
+  width: 1px;
+  background: var(--hairline);
+  position: relative;
+  cursor: col-resize;
+  flex-shrink: 0;
+  z-index: 4;
+}
+
+.typst-splitter::after {
+  content: "";
+  position: absolute;
+  inset: 0 -5px;
+}
+
+.typst-splitter::before {
+  content: "";
+  position: absolute;
+  left: -1px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 28px;
+  border-radius: 2px;
+  background: transparent;
+  transition: background var(--t-fast);
+}
+
+.typst-splitter:hover::before {
+  background: var(--blue);
+}
+
+/* ── Preview Paper Stage ──────────────────────────────────────────────── */
+
+.typst-preview-pane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  background: var(--sidebar);
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+.typst-preview-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 24px 24px 48px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  position: relative;
+}
+
+.typst-preview-scroll.is-stale .typst-svg-stage {
+  opacity: 0.78;
+}
+
+.typst-stale-pill {
+  position: sticky;
+  top: 0;
+  align-self: flex-end;
+  z-index: 3;
+  margin-bottom: -24px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--yellow);
+  background: var(--bg-yellow);
+  padding: 3px 9px;
+  border-radius: 999px;
+}
+
+.typst-svg-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+}
+
+.typst-svg-stage svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  background: #ffffff;
+  border-radius: 3px;
+  box-shadow: var(--shadow-island);
+}
+
+.typst-loading-state {
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--ink-3);
+  text-align: center;
+  max-width: 340px;
+}
+
+.typst-loading-state--err {
+  color: var(--danger);
+}
+
+.typst-retry-btn {
+  border: 0;
+  background: var(--elevated);
+  color: var(--ink);
+  box-shadow: var(--shadow-card);
+  border-radius: 6px;
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.typst-retry-btn:hover {
+  background: var(--fill-hover);
+}
+
+@keyframes typstSpin {
+  to { transform: rotate(360deg); }
+}
+
+.typst-spin {
+  animation: typstSpin 900ms linear infinite;
+}
+
+/* ── Quiet 32px Footer Status Strip ──────────────────────────────────── */
+
+.typst-status-strip {
+  height: 34px;
+  padding: 0 12px;
+  flex-shrink: 0;
+  border-top: 1px solid var(--hairline);
+  background: var(--paper);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-3);
+  user-select: none;
+  overflow-x: auto;
+}
+
+.typst-status-btn {
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 5px;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.typst-status-btn:hover,
+.typst-status-btn.is-on {
+  background: var(--fill-hover);
+  color: var(--ink-strong);
+}
+
+.typst-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.typst-dot--ok { background: var(--green); }
+.typst-dot--err { background: var(--danger); }
+.typst-dot--busy { background: var(--blue); }
+
+.typst-status-meta {
+  font-family: var(--heinote-font-code);
+  font-size: 11.5px;
+  color: var(--ink-3);
+  white-space: nowrap;
+  padding: 0 4px;
+}
+
+.typst-status-spacer {
+  flex: 1;
+}
+
+.typst-view-seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--fill);
+  gap: 1px;
+}
+
+.typst-view-seg button {
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.typst-view-seg button:hover {
+  color: var(--ink);
+}
+
+.typst-view-seg button.is-on {
+  background: var(--elevated);
+  color: var(--ink-strong);
+  box-shadow: 0 1px 2px rgba(15, 15, 15, 0.08);
+}
+
+.typst-zoom-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.typst-zoom-val {
+  min-width: 38px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  color: var(--ink-2);
+}
+
+.typst-pdf-btn {
+  border: 0;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 5px;
+  background: var(--ink-strong);
+  color: var(--paper);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.typst-pdf-btn:hover {
+  opacity: 0.88;
+}
+
+.typst-pdf-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* ── Attachments Popover ──────────────────────────────────────────────── */
+
+.typst-att-pop {
+  position: fixed;
+  z-index: var(--z-popover, 85);
+  width: 292px;
+  max-height: 360px;
+  display: flex;
+  flex-direction: column;
+  background: var(--elevated);
+  border-radius: 10px;
+  box-shadow: var(--shadow-pop);
+  padding: 6px;
+}
+
+.typst-att-pop__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 6px 6px;
+}
+
+.typst-att-pop__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.typst-att-pop__head-actions {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.typst-att-pop__mini-btn {
+  border: 0;
+  background: var(--fill);
+  color: var(--ink);
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+}
+
+.typst-att-pop__mini-btn:hover {
+  background: var(--fill-hover);
+}
+
+.typst-att-pop__create {
+  display: flex;
+  gap: 6px;
+  padding: 4px 6px 8px;
+}
+
+.typst-att-pop__input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 12px;
+  font-family: var(--heinote-font-code);
+}
+
+.typst-att-pop__confirm {
+  border: 0;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  background: var(--blue);
+  color: var(--blue-ink);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.typst-att-pop__list {
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.typst-att-pop__sep {
+  height: 1px;
+  background: var(--hairline);
+  margin: 4px 6px;
+}
+
+.typst-att-pop__empty {
+  padding: 12px 8px;
+  font-size: 12px;
+  color: var(--ink-3);
+  line-height: 1.5;
+}
+
+.typst-att-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 6px;
+  padding-right: 4px;
+}
+
+.typst-att-row:hover {
+  background: var(--fill-hover);
+}
+
+.typst-att-row__main {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 6px 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  cursor: pointer;
+  color: var(--ink);
+}
+
+.typst-att-row__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.typst-att-row__name {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-strong);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.typst-att-row__meta {
+  font-size: 11px;
+  color: var(--ink-3);
+}
+
+.typst-att-row__act {
+  border: 0;
+  background: transparent;
+  color: var(--blue);
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 3px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.typst-att-row__act:hover {
+  background: var(--blue-tint);
+}
+
+.typst-att-row__del {
+  border: 0;
+  background: transparent;
+  color: var(--ink-3);
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.typst-att-row__del:hover {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
+@media (max-width: 720px) {
+  .typst-status-meta,
+  .typst-zoom-group {
+    display: none;
+  }
+}

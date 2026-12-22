@@ -232,7 +232,7 @@ export interface ChatRealtimeEvent {
   run?: ChatAgentRunStatus;
 }
 
-export const CHAT_SUPPORTED_KINDS = new Set<NotePage["kind"]>(["document", "database", "app", "canvas"]);
+export const CHAT_SUPPORTED_KINDS = new Set<NotePage["kind"]>(["document", "database", "app", "canvas", "typst"]);
 
 export function supportsPageChat(kind: string | undefined): boolean {
   return typeof kind === "string" && CHAT_SUPPORTED_KINDS.has(kind as NotePage["kind"]);

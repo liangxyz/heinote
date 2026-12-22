@@ -136,8 +136,9 @@ const pageAppearanceArgs = {
 
 const createPageArgsSchema = z.object({
   title: z.string().max(500),
-  kind: z.enum(["document", "canvas"]).optional(),
+  kind: z.enum(["document", "canvas", "typst"]).optional(),
   markdown: z.string().max(100000).optional(),
+  text: z.string().max(100000).optional(),
   ...pageAppearanceArgs,
   parentId: z.string().min(1).max(256).optional(),
   spaceId: z.string().min(1).max(256).optional(),
@@ -147,6 +148,7 @@ const editPageArgsSchema = z.object({
   pageId: z.string().min(1).max(256),
   action: z.enum(["append", "replace", "rename", "decorate"]),
   markdown: z.string().max(100000).optional(),
+  text: z.string().max(100000).optional(),
   title: z.string().max(500).optional(),
   ...pageAppearanceArgs,
   baseRevision: z.string().min(1).max(100).optional(),
@@ -521,15 +523,16 @@ const TOOLS: ToolDefinition[] = [
   },
   {
     name: "create_page",
-    description: "在个人空间、指定父页面或团队知识库中创建文档页面（默认）或画布页面（kind: \"canvas\"）。",
+    description: "在个人空间、指定父页面或团队知识库中创建文档页面（默认）、画布页面（kind: \"canvas\"）或 Typst 排版页面（kind: \"typst\"）。",
     readOnly: false,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       type: "object",
       properties: {
         title: { type: "string", description: "页面标题" },
-        kind: { type: "string", enum: ["document", "canvas"], description: "可选：页面类型（默认 document，传 canvas 创建无限画布页）" },
+        kind: { type: "string", enum: ["document", "canvas", "typst"], description: "可选：页面类型（默认 document；canvas 为无限画布；typst 为 Typst 排版文档）" },
         markdown: { type: "string", description: "可选：Markdown 格式正文（仅 document）" },
+        text: { type: "string", description: "可选：纯文本正文或 Typst 源码（用于 document 或 typst）" },
         icon: { type: ["string", "null"], description: "可选：页面 emoji 图标（与 iconImage 互斥）" },
         iconImage: { type: ["object", "null"], description: "可选：已上传至目标空间的图片 StoredFile，作为页面图标" },
         cover: { type: ["string", "null"], enum: [...COVER_IDS, "", null], description: "可选：页面预设渐变封面（slate/dawn/moss/tide/orchid/clay/ink/paper，与 coverImage 互斥）" },
@@ -545,6 +548,7 @@ const TOOLS: ToolDefinition[] = [
         title: input.title,
         ...(input.kind !== undefined ? { kind: input.kind } : {}),
         ...(input.markdown !== undefined ? { markdown: input.markdown } : {}),
+        ...(input.text !== undefined ? { text: input.text } : {}),
         ...(input.icon !== undefined ? { icon: input.icon } : {}),
         ...(input.iconImage !== undefined ? { iconImage: input.iconImage } : {}),
         ...(input.cover !== undefined ? { cover: input.cover } : {}),
@@ -572,7 +576,8 @@ const TOOLS: ToolDefinition[] = [
       properties: {
         pageId: { type: "string", description: "目标页面 ID" },
         action: { type: "string", enum: ["append", "replace", "rename", "decorate"], description: "编辑方式（decorate 用于修改图标或封面）" },
-        markdown: { type: "string", description: "append 或 replace 时提供的 Markdown 正文" },
+        markdown: { type: "string", description: "append 或 replace 时提供的 Markdown 正文（document）" },
+        text: { type: "string", description: "replace 时提供的 Typst 源码或纯文本（typst / document）" },
         title: { type: "string", description: "rename、replace 或 decorate 时的新标题" },
         icon: { type: ["string", "null"], description: "可选：页面 emoji 图标，传空串或 null 清空图标" },
         iconImage: { type: ["object", "null"], description: "可选：图片 StoredFile 作为图标，传 null 清空图片图标" },
@@ -617,7 +622,18 @@ const TOOLS: ToolDefinition[] = [
       const baseRevision = input.baseRevision ?? currentRev;
 
       if (input.action === "replace") {
-        if (found.page.kind !== "document") fail(400, "只有文档页面支持整页 Markdown 替换。", "bad_request");
+        if (found.page.kind === "typst") {
+          const source = input.text ?? input.markdown;
+          if (source === undefined) fail(400, "replace 操作必须提供 text（Typst 源码）。", "bad_request");
+          const dto = patchDocumentPage(store, who, input.pageId, {
+            baseRevision,
+            text: source,
+            ...(input.title !== undefined ? { title: input.title } : {}),
+            ...appearancePatch,
+          });
+          return { id: dto.id, title: dto.title, revision: dto.revision };
+        }
+        if (found.page.kind !== "document") fail(400, "只有文档或 Typst 页面支持整页替换。", "bad_request");
         if (input.markdown === undefined) fail(400, "replace 操作必须提供 markdown。", "bad_request");
         const dto = patchDocumentPage(store, who, input.pageId, {
           baseRevision,

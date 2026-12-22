@@ -30,6 +30,7 @@ const PEEK_LINK_SURFACE: LinkSurface = { kind: "peek" };
 
 const AppPage = lazy(() => import("../artifact/AppPage").then((module) => ({ default: module.AppPage })));
 const CanvasPage = lazy(() => import("../canvas/CanvasPage").then((module) => ({ default: module.CanvasPage })));
+const TypstPage = lazy(() => import("../editor/typst/TypstPage").then((module) => ({ default: module.TypstPage })));
 const DatabaseSheet = lazy(() => import("./DatabasePage").then((module) => ({ default: module.DatabaseSheet })));
 import { PropertyEditor, PropertyIcon } from "./properties";
 import { propertyName, rowValues } from "./database-model";
@@ -272,6 +273,12 @@ export function SidePeek({
         <div style={{ flex: 1, minHeight: 360, display: "flex", height: "100%" }}>
           <Suspense fallback={null}>
             <CanvasPage page={drawn as typeof drawn & { block_tree: NonNullable<typeof drawn.block_tree> }} readOnly={Boolean(shareToken) || !canEdit(drawn.id)} shareToken={shareToken} />
+          </Suspense>
+        </div>
+      ) : drawn.kind === "typst" ? (
+        <div style={{ flex: 1, minHeight: 360, display: "flex", height: "100%" }}>
+          <Suspense fallback={null}>
+            <TypstPage page={drawn as typeof drawn & { block_tree: NonNullable<typeof drawn.block_tree> }} readOnly={Boolean(shareToken) || !canEdit(drawn.id)} shareToken={shareToken} />
           </Suspense>
         </div>
       ) : (

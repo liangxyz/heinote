@@ -54,6 +54,7 @@ import {
 import { attachShareJoinRequests, pendingJoinRequestsForOwner } from "./share-join-requests.ts";
 import { hash, HttpError, Store } from "./store.ts";
 import { attachTodos } from "./todos.ts";
+import { attachTypstAssetRoutes } from "./typst-assets.ts";
 import { reconcileUpdateOnBoot, type UpdateConfig } from "./update.ts";
 import { attachAgentWebhooks, WebhookManager, type WebhookManagerOptions } from "./webhooks.ts";
 
@@ -321,6 +322,7 @@ function attachCoreApiRoutes(
   attachUpdateRoutes(app, { admin, tracker, appVersion, dataDir: core.dataDir, updateConfig: core.updateConfig, desktopUpdate, desktopStorage, backups, getServerPort });
   attachSpaceRoutes(app, { store, actor, presenceHub, remoteMounts });
   attachRecordRoutes(app, { store, actor, notifyJoinRequestsUpdated });
+  attachTypstAssetRoutes(app, { dataDir: core.dataDir });
   const { handleExport } = attachFileRoutes(app, { store, actor });
   attachTokenRoutes(app, {
     store, actor, webhooks, runners, publicUrl,

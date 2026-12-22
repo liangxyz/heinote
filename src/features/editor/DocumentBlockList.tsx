@@ -1,4 +1,4 @@
-import { AppWindow, Frame, Link2 } from "lucide-react";
+import { AppWindow, Frame, Link2, Type } from "lucide-react";
 import {
   lazy,
   Suspense,
@@ -148,7 +148,7 @@ export function linkLineForBlock(
   return {
     target,
     label: view.label,
-    mark: view.icon || (view.glyph === "database" ? <DatabaseIcon size={16} /> : view.glyph === "app" ? <AppWindow size={16} /> : view.glyph === "canvas" ? <Frame size={16} /> : <PageIcon size={16} />),
+    mark: view.icon || (view.glyph === "database" ? <DatabaseIcon size={16} /> : view.glyph === "app" ? <AppWindow size={16} /> : view.glyph === "canvas" ? <Frame size={16} /> : view.glyph === "typst" ? <Type size={16} /> : <PageIcon size={16} />),
     count: view.state === "missing" ? 0 : linksOf(target).length,
     still: Boolean(view.state),
   };

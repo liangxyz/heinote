@@ -474,6 +474,7 @@ export const INFRASTRUCTURE_ROUTE_PREFIXES: readonly string[] = [
   "/api/records/",
   "/api/collaboration/",
   "/api/files/",
+  "/api/typst/",
   "/api/tokens",
   "/api/shares",
   "/api/public/",

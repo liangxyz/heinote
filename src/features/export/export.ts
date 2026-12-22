@@ -1,6 +1,7 @@
 import { pageName } from "../../core/block-tree";
 import { inTrash } from "../../core/page-tree";
 import { blockTreeToMarkdown, canvasTreeToMarkdown, wikilinkDescriber } from "../../core/export-markdown";
+import { typstPageToMarkdown } from "../../core/typst";
 import { safeName } from "../../core/export-names";
 import { ZipStream } from "../../core/zip";
 import type { DatabaseProperty, NotePage, StoredFile } from "../../core/types";
@@ -75,7 +76,9 @@ export function pageMarkdown(page: NotePage, dir: string, pages: Map<string, Not
   const markdown = page.block_tree
     ? (page.kind === "canvas"
         ? canvasTreeToMarkdown(page.block_tree, titleOf, fileHref, wikilinkDescriber(titleOf))
-        : blockTreeToMarkdown(page.block_tree, titleOf, fileHref, wikilinkDescriber(titleOf)))
+        : page.kind === "typst"
+          ? typstPageToMarkdown({ block_tree: page.block_tree })
+          : blockTreeToMarkdown(page.block_tree, titleOf, fileHref, wikilinkDescriber(titleOf)))
     : "";
   const name = pageName(page);
   if (page.kind === "database" && page.database) {

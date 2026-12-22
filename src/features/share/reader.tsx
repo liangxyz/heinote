@@ -1,4 +1,4 @@
-import { FileText, Frame } from "lucide-react";
+import { FileText, Frame, Type } from "lucide-react";
 import { Fragment, useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { AudioPlayer } from "../../components/AudioPlayer";
 import { lineLink, orderedBlocks, pageFirstLine } from "../../core/block-tree";
@@ -447,5 +447,6 @@ export function ReaderPageIcon({ page, context, size = 16 }: { page: NotePage; c
   }
   if (icon?.kind === "emoji") return <span aria-hidden="true">{icon.emoji}</span>;
   if (page.kind === "canvas") return <Frame size={size} aria-hidden="true" />;
+  if (page.kind === "typst") return <Type size={size} aria-hidden="true" />;
   return <FileText size={size} aria-hidden="true" />;
 }

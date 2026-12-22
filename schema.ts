@@ -347,7 +347,7 @@ export default schema({
         id: t.string(),
         title_content: t.richText().describe("Its name: the only place it is kept."),
         icon: t.string(),
-        kind: t.choice("document", "database", "app", "canvas", "memo", "todo"),
+        kind: t.choice("document", "database", "app", "canvas", "typst", "memo", "todo"),
         /** Whether a memo card or todo item is pinned at the top. */
         pinned: t.bool().optional(),
         /** Extracted #tag paths for memo cards (personal scope only). */
@@ -545,7 +545,7 @@ export default schema({
         icon: t.string(64).optional().describe("An emoji."),
         text: t.string(32000).optional().describe("Its first paragraph."),
         parent_id: t.id().optional().describe("The page or database it goes in; left out, the top level."),
-        kind: t.choice("document", "database", "app", "canvas").default("document").describe("A page of words, a database, an HTML app, or an infinite canvas."),
+        kind: t.choice("document", "database", "app", "canvas", "typst").default("document").describe("A page of words, a database, an HTML app, an infinite canvas, or a Typst typesetting document."),
         view: t.choice(...VIEW_KINDS).optional().describe("A database's first view."),
         expanded: t.bool().optional().describe("Its link in its parent page shows it in place, as a block."),
         locked: t.bool().optional().describe("Its link in its parent page keeps it read only there; with expanded, on a database, the link pins its first view — a linked view."),
